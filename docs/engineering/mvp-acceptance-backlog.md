@@ -109,7 +109,7 @@ environment and remaining limits, and update the current stage and next run.
         reopen. The earlier pointer run and built-Electron keyboard run
         provide the fixture and focus expectations.
         [Packaged removal](./phase-5-packaged-noobai-component-remove-research.md)
-        · [Keyboard focus](./phase-4-model-removal-usage-research.md#keyboard-focus)
+        · [Keyboard focus](./phase-4-model-removal-usage-research.md#keyboard-focus-after-local-resource-removal)
   - [x] The stock AppImage kept Trash across workspace removal and restart,
         refused Restore with a different folder registered, and restored the
         exact Project after native selection of the original folder.
