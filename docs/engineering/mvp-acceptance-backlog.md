@@ -14,9 +14,10 @@ reference still failed to localize yellow body appearance in either engine
 after removing the color adjective. The user accepted both ordinary controls
 and all four Anima tabletop placements on seeds 123 and 124. The image-wide
 scarf negative preserved both scarves even with the accessory omitted from
-the positives.
-The table-only Smart Inpaint edit in both engines preserved all protected
-pixels and kept the table edges intact. The apple insertion still failed.
+the positives. A separate TXT control left the apple visible under an
+image-wide weighted negative in Studio and in the current Invoke denoiser.
+The table-only and wall-only Smart Inpaint recipes preserved all protected
+pixels in Studio and installed InvokeAI. Both engines failed useful insertion.
 Explicit Refresh and indexed restart passed local
 256-project checks. Early selection, preview and Open also passed with
 one workspace. Broader complete-discovery performance remains open in step 2.
@@ -55,6 +56,11 @@ environment and remaining limits, and update the current stage and next run.
         engines preserved all 234,084 zero-contribution pixels and the
         two table edges. Neither produced the grounded apple.
         [Table-only mask comparison](./phase-4-illustrious-smart-tabletop-research.md#table-only-mask)
+  - [x] Tested insertion of one yellow star on an empty wall in ordinary
+        Smart Inpaint. Both engines preserved all 197,652 zero-contribution
+        pixels with byte-identical final masks. Neither produced a
+        recognizable star.
+        [Wall-star comparison](./phase-4-illustrious-smart-tabletop-research.md#wall-star-insertion)
   - [x] Checked responsiveness to the Anima apple negative across the full
         image. The apple remained recognizable with the image-wide phrase
         and both earlier local assignments. The local suppression gate
@@ -65,6 +71,11 @@ environment and remaining limits, and update the current stage and next run.
         both red scarves remained in Studio and on the current Invoke
         denoiser. This recipe leaves the local negative criterion open.
         [Optional scarf comparison](./phase-4-anima-negative-spatial-utility-research.md#image-wide-negative-with-optional-scarves)
+  - [x] Removed the starting image latent by running the ordinary Anima
+        tabletop TXT recipe. Appending `(red apple)2.0` left the apple
+        recognizable in Studio and under the current Invoke denoiser.
+        The local-negative criterion stays open.
+        [TXT negative control](./phase-4-anima-apple-negative-research.md#image-wide-negative-from-noise)
   - [x] Compared the failed Illustrious two-plinth assignment and swap
         with installed InvokeAI. Both engines failed recognizable
         placement on the held recipe.
@@ -91,6 +102,14 @@ environment and remaining limits, and update the current stage and next run.
         [Color adjective comparison](./phase-4-regional-reference-placement-research.md#remove-the-gray-adjective)
 - [ ] **2. Close remaining UI and data checks.** Finish the keyboard, focus,
       contrast and Home performance checks on the candidate.
+  - [ ] On a freshly pinned stock AppImage, use trusted native keyboard
+        input to cancel and then confirm removal of an owned managed
+        embedding. Verify acknowledgement, focus return, the exact
+        file and reference changes, and the unchanged Project on cold
+        reopen. The earlier pointer run and built-Electron keyboard run
+        provide the fixture and focus expectations.
+        [Packaged removal](./phase-5-packaged-noobai-component-remove-research.md)
+        · [Keyboard focus](./phase-4-model-removal-usage-research.md#keyboard-focus)
   - [x] The stock AppImage kept Trash across workspace removal and restart,
         refused Restore with a different folder registered, and restored the
         exact Project after native selection of the original folder.

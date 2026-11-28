@@ -360,3 +360,56 @@ model file digests.
 PNG, two blind reports, request, saved Project, closed SQLite and
 audit. Cleanup removed six owned temporary paths and reclaimed
 6,139,904 allocated bytes after checking all 30 retained files.
+
+## Image-wide negative from noise
+
+Studio `dd2f8cf4ef86326152108c6f7df9bb81ff4e1f74` reran the ordinary
+seed-123 TXT recipe from the
+[human-accepted two-seed placement panel](./phase-4-anima-countertop-separation-research.md#human-review-of-the-two-seed-placement).
+The control has one red apple and one blue mug separated by empty
+tabletop. Both the retained control and the new request use
+Cyberfalafel, Qwen3 and the Wan VAE, Euler 20, CFG 4, 512×512 and
+no regions or starting image latent. The positive still explicitly
+names both objects. The only change in generation inputs was appending
+`(red apple)2.0` to the existing `(blur)0.75, noise` global negative.
+The installed worker completed 20 steps in a 53.557 s scope and
+reached 7,014 MiB sampled worker VRAM. The cgroup reached its 12 GiB
+limit with 1,778 `max` events, zero swap and zero OOM events.
+
+The current Invoke source was clean at
+`64ff2c600f04d220e470fdaeec570bd402af42a7`. The fresh check covered
+`invokeai/frontend/webv2/src/features/generation/core/graph.ts::buildAnimaGraph`,
+the canvas `compileCanvasGraph.ts` and `addRegionalGuidance.ts` callers,
+`invokeai/app/invocations/text_encoder/anima_text_encoder.py`,
+`invokeai/app/invocations/anima/anima_denoise.py::_run_diffusion` and
+`invokeai/backend/anima/{prompt_weighting,regional_prompting,anima_transformer_patch}.py`.
+The comparator uses the original Invoke backbone and denoiser with
+shared Qwen and VAE transport. It exercises the denoising code from
+the current checkout outside the Invoke application graph.
+
+The Invoke ordinary and weighted-negative TXT requests used identical
+initial noise and unmasked global positive and negative banks. The
+runner verified the normalized Studio requests and checked that
+the compiled prompt spans, Qwen token IDs, masks and states, and
+T5 token IDs and weights matched on all three strings. The added
+phrase has span `[14,23)` at weight 2.0. Preregistration verified
+61 source and 111 input pins. Its contract SHA-256 is
+`20423a483744424682a66343c06ab0b2549a5ffa3af502c3b31ca240858fe6b6`.
+Both Invoke runs completed in a 34.272 s scope with zero swap and
+zero OOM events. Report and decoded PNG digests were checked after
+physical exit.
+
+Both ordinary controls and both treatments show a recognizable red
+apple and blue mug with an empty gap. The weighted negative changes
+the apple's appearance and leaves it recognizable in both engines.
+The global suppression criterion fails on this seed and recipe.
+The user's earlier tabletop placement decision still applies.
+Local-negative utility remains open. A follow-up local test needs a
+phrase and scene that first show the intended image-wide response.
+
+`runs/anima-countertop-separate-subjects/20261128-negative-txt-scout-r1`
+and `runs/anima-countertop-global-subjects-invoke/20261129-negative-txt-r1`
+retain the actual requests, PNGs, contracts, visual observations and
+physical-exit receipts. The Studio archive keeps the owned Project
+and database. Cleanup reclaimed 8,261,632 allocated bytes from owned
+raw paths, and released this comparison's temporary pins.

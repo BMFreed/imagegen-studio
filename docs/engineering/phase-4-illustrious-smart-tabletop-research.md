@@ -139,3 +139,56 @@ The two `20261128-r1` runs under `runs/illustrious-smart-tabletop` and
 sheet, request and source receipts, and verified payload archives.
 Cleanup reclaimed 15,732,736 allocated bytes from the owned raw paths
 after physical exit. The shared model and runtime were reused.
+
+## Wall-star insertion
+
+On Studio `dd2f8cf4ef86326152108c6f7df9bb81ff4e1f74` and installed
+InvokeAI 6.14.3, a new recipe asks for one bright yellow five-point
+sticker on an empty wall. It keeps the exact 512×512 source and official
+Illustrious XL v0.1 checkpoint, embedded Auto VAE, seed 123, Euler
+ancestral Normal with 25 nominal steps, strength 0.8, CFG 5 and 8-pixel
+fade. The new raw rectangle is `[144,368) × [72,296)` in the blank wall.
+Both requests are ordinary and have no regional resources. The previous
+negative, including `floating object` and `watermark`, is held. The
+positive and the mask both change from the tabletop recipe.
+
+The clean local Invoke checkout was
+`64ff2c600f04d220e470fdaeec570bd402af42a7`. The fresh read covered
+`invokeai/frontend/webv2/src/features/generation/core/canvas/compileCanvasGraph.ts`
+and callers of `graftInpaint` and `graftMaskTail`,
+`invokeai/app/invocations/sd/{create_gradient_mask,denoise_latents}.py`,
+`invokeai/app/invocations/image.py::ExpandMaskWithFadeInvocation`,
+`invokeai/app/invocations/composition-nodes.py::InvokeImageBlendInvocation`
+and `invokeai/backend/stable_diffusion/diffusers_pipeline.py::AddsMaskGuidance`.
+The app ran the original installed 12-node, 20-edge Invoke graph with
+the same authored inputs. Each engine used its own denoising path.
+Preregistered SHA-256 values are
+`995ccfbfadf819056ddf65f06f6ec0972bd820758a3c42f419557139195a16ea`
+for Studio and
+`d4ffb97745303fdcb7b40d59f84075557409dde26b49db28985ef50c478c77cf`
+for Invoke.
+
+Each completed one request with 20 actual steps, zero swap and zero OOM
+events. Studio took 50.806 s and reached 8,424 MiB sampled worker VRAM.
+Invoke took 38.917 s. Independent readback reconciled the exact request
+receipts, the saved Studio `.igs`, both SQLite databases, and the
+physical exit of five process identities. It verified all 262,144
+decoded alpha bytes after converting the Invoke KEEP mask to
+contribution polarity, including 6,892 partially blended pixels.
+Both RGB composites preserved all 197,652 zero-contribution pixels
+and every one of the 196,608 pixels in the literal protection regions.
+The independent audit checked checkpoint identity against native
+receipts. It rehashed 16 PNGs and both sets of support pins.
+
+Both visual readers found the table edges continuous and the table
+empty. They saw a faint patch on the Studio wall and small light flecks
+on the Invoke wall. The recognizable yellow star criterion failed in
+both engines on this recipe. Human acceptance of useful insertion
+remains open.
+
+The `20261128-wall-star-r1` runs under `runs/illustrious-smart-tabletop`
+and `runs/illustrious-smart-tabletop-invoke` retain exact PNGs, contracts,
+visual observations, the independent audit and verified payload
+archives. The Invoke archive keeps the original DB, WAL and SHM
+together. Cleanup reclaimed 15,089,664 allocated bytes of owned raw
+payloads and scratch after both scopes and the auditor exited.

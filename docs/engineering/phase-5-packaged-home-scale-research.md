@@ -1893,10 +1893,12 @@ The receipts are under `runs/packaged-home-scale/20261128-r6` and
 and revised archives, embedded thumbnail bodies, both closed R6 SQLite
 bodies and screenshots remain. AppImageLauncher briefly integrated the
 R6 binary during package inspection. The binary, generated desktop entry
-and six icons were moved back into the run's custody. The daemon still
-holds read-only descriptors to that AppImage. The lifecycle record pins
-the binary until those descriptors close. This covers bounded thumbnail
-correctness on one host. The supported-host speed target remains open.
+and six icons were moved back into the run's custody. A later check
+found that all read-only descriptors had closed. The exact AppImage
+was then released and reclaimed 147,075,072 allocated bytes. The R6
+run keeps the file identity and release proof in `package-pin-release.json`.
+This covers bounded thumbnail correctness on one host. The supported-host
+speed target remains open.
 
 ### Layered catalogs with shared and distinct WebPs
 
