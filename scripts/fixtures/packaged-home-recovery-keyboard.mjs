@@ -71,7 +71,7 @@ async function connectX11(pid) {
     },
     async key(key) {
       assert.equal(await xdo('getwindowfocus'), windowId)
-      await xdo('key', '--clearmodifiers', key)
+      await xdo('key', '--clearmodifiers', key === 'Space' ? 'space' : key)
     },
   }
 }
@@ -202,7 +202,7 @@ export async function connectNativeInput(state, record, root) {
       await input.key(key)
       const nativeKey = key.split('+').at(-1)
       const expected = {
-        key: { Down: 'ArrowDown', Return: 'Enter' }[nativeKey] ?? nativeKey,
+        key: { Down: 'ArrowDown', Return: 'Enter', Space: ' ' }[nativeKey] ?? nativeKey,
         shiftKey: key.startsWith('shift+'),
         trusted: true,
       }

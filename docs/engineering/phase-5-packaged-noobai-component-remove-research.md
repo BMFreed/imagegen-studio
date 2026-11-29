@@ -82,3 +82,75 @@ The stock gate uses an empty queue with one unshared installed
 embedding. Affected pending cancellation, active worker refusal,
 shared ownership, partial filesystem failure, reinstall after removal
 and the shipping matrix remain separate cases.
+
+## Trusted keyboard removal
+
+Studio `59ca60897f9cad841536b4e54a00334de44a52c4` built an unsigned
+stock Electron 44.4.5 AppImage with SHA-256
+`75d7d9ff21008ef430973b3e1d09cf78c76a35a056c8c831fcf2a0500e965890`.
+The embedded ASAR matched the unpacked build.
+Two fresh profiles used that same AppImage through extract-and-run
+in private software-rendered KDE Wayland on local ext4. The renderer
+was 900 × 620 at DPR 1. The normal package smoke runner used the
+new keyboard opt-in and the same protected Project, closed catalog
+and embedding described above.
+
+The clean local InvokeAI checkout was
+`64ff2c600f04d220e470fdaeec570bd402af42a7`. The fresh read covered
+`invokeai/frontend/webv2/src/platform/ui/ConfirmDialog.tsx`,
+`features/models/ui/shared/ModelActionsMenu.tsx`,
+`features/models/ui/library/ModelRowContextMenu.tsx`,
+`features/models/ui/manager/DetailPane.tsx` and
+`features/models/ui/detail/useModelActions.ts` under the same
+frontend source root. Backend callers were checked in
+`invokeai/app/api/routers/model_manager.py::delete_model` and
+`invokeai/app/services/model_install/model_install_default.py`
+at `delete`, `unconditionally_delete` and `unregister`.
+The addition is confined to qualification. Product code is unchanged.
+
+Pointer input selected the Project and model before the keyboard
+sequence. Native Tab reached **Remove Local Resource**. The three
+Enter-opened reviews started on **Cancel** with **Remove permanently**
+disabled and the acknowledgement unchecked. Escape in the first
+review and Enter on Cancel in the second returned to the exact
+trigger and preserved the managed file, catalog and Project.
+Shift+Tab reached the acknowledgement in the third review. A
+distinct Space checked it. Tab and Enter then confirmed removal.
+The trace records the actual trusted keys and focused controls.
+
+After the review closed, focus moved to **Search installed models**
+and a success message appeared. Cancel and search both have a clear
+green focus border in the screenshots. A second run recorded a
+matched blurred-trigger control using native Shift+Tab and Tab.
+The restored removal trigger uses a subtle background change.
+The dominant trigger pixels changed from RGB `57,41,44` out of
+focus to `65,45,48` in focus, with a measured luminance ratio of
+1.08:1 between the fills. The label stayed the same. This is a weak
+cue when focus returns. The broader focus-contrast check remains open.
+
+Reopening the Project after a normal close retained the exact
+accepted Raster and `.igs` bytes. The managed file and its three
+catalog rows were gone, the retired identity tuple persisted, and
+Compare still showed **Missing resource**. Both runs had two normal
+physical closes and zero launcher exits. No GPU worker was used.
+Independent readback checked the embedded ASAR, 30 migrations,
+the three protected inputs and the retained databases and Projects.
+It confirmed 20 exited process identities in each run and reconciled
+13 trusted key events in R1 and 15 in R2.
+The focused packaging, process bounds and Main removal suites
+passed 83 tests with zero failures or skips.
+
+Use the [private Wayland launcher](../../scripts/fixtures/packaged-project-chooser-wayland.py)
+and [package smoke runner](../../scripts/smoke-linux-package.mjs) with
+`IMAGEGEN_LINUX_PACKAGE_NOOBAI_COMPONENT_REMOVE=keyboard`,
+`IMAGEGEN_WAYLAND_KEYBOARD_HELPER` pointing to the compiled native
+helper, and `IMAGEGEN_COMPONENT_REMOVE_PACKAGE_PROOF_SHA256` pinned to
+the sibling `package-proof.json`. The AppImage and owned output path
+are supplied as for the other packaged smoke modes. The two retained
+run directories are `runs/packaged-noobai-component-remove/20261129-keyboard-r1`
+and `20261129-keyboard-r2`. They record launcher commands, exact
+source pins, the native trace, screenshots, closed SQLite snapshots
+and unchanged Project copies. After those checks, cleanup released
+543,723,520 allocated bytes of owned package and scratch payloads.
+The checks cover an idle unshared embedding and its accepted
+reference on one KDE host.

@@ -3,7 +3,16 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
-import { copyFile, lstat, mkdir, readFile, realpath, unlink, writeFile } from 'node:fs/promises'
+import {
+  appendFile,
+  copyFile,
+  lstat,
+  mkdir,
+  readFile,
+  realpath,
+  unlink,
+  writeFile,
+} from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
 
@@ -242,6 +251,127 @@ async function openModels(page) {
   return { manager, row }
 }
 
+async function exerciseKeyboardRemoval({
+  first,
+  root,
+  removeButton,
+  dialog,
+  acknowledge,
+  removePermanently,
+  assertInitialReview,
+  assertDismissed,
+  retainBefore,
+}) {
+  const { connectNativeInput } = await import('./packaged-home-recovery-keyboard.mjs')
+  const { page } = first
+  const trace = path.join(root, 'remove-keyboard.ndjson')
+  await writeFile(trace, '', { flag: 'wx', mode: 0o600 })
+  const record = (entry) => appendFile(trace, JSON.stringify(entry) + '\n')
+  const input = await connectNativeInput(first, record, root)
+  await input.resize(900, 620)
+  const viewport = await page.evaluate(() => [innerWidth, innerHeight, devicePixelRatio])
+  assert.deepEqual(viewport, [900, 620, 1])
+  const cancel = dialog.getByRole('button', { name: 'Cancel', exact: true })
+  const search = page.getByPlaceholder('Search installed models', { exact: true })
+  const observations = {}
+  const screenshots = {}
+
+  async function screenshot(phase) {
+    const filename = path.join(root, `remove-keyboard-${phase}.png`)
+    await page.screenshot({ animations: 'disabled', path: filename, scale: 'css' })
+    screenshots[phase] = filename
+  }
+
+  async function observeFocus(locator, phase) {
+    const focused = () =>
+      locator.evaluate((element) => {
+        const { left, top, right, bottom, width, height } = element.getBoundingClientRect()
+        const style = getComputedStyle(element)
+        return {
+          focused: document.hasFocus() && element === document.activeElement,
+          focusVisible: element.matches(':focus-visible'),
+          inViewport:
+            width > 0 &&
+            height > 0 &&
+            left >= 0 &&
+            top >= 0 &&
+            right <= innerWidth &&
+            bottom <= innerHeight,
+          box: { left, top, width, height },
+          outline: style.outline,
+          boxShadow: style.boxShadow,
+        }
+      })
+    await expect(locator).toBeVisible()
+    await expect.poll(focused, { message: phase }).toMatchObject({
+      focused: true,
+      focusVisible: true,
+      inViewport: true,
+    })
+    observations[phase] = await focused()
+    await record({ phase, focus: observations[phase] })
+  }
+
+  async function reachByKey(locator, key, phase) {
+    await expect(locator).toBeEnabled()
+    for (let attempt = 0; attempt < 36; attempt++) {
+      if (await locator.evaluate((element) => element === document.activeElement)) break
+      await input.press(key, `reach-${phase}`)
+    }
+    await observeFocus(locator, phase)
+  }
+
+  const opener = await removeButton.elementHandle()
+  assert.ok(opener)
+  try {
+    await reachByKey(removeButton, 'Tab', 'trigger')
+    for (const [label, key] of [
+      ['escape', 'Escape'],
+      ['cancel', 'Return'],
+    ]) {
+      await input.press('Return', `open-${label}-review`)
+      await assertInitialReview()
+      await observeFocus(cancel, `initial-cancel-${label}`)
+      await screenshot(`initial-cancel-${label}`)
+      await input.press(key, `dismiss-review-${label}`)
+      await assertDismissed()
+      await observeFocus(removeButton, `restored-trigger-${label}`)
+      assert.equal(await opener.evaluate((element) => document.activeElement === element), true)
+      await screenshot(`restored-trigger-${label}`)
+    }
+
+    await input.press('shift+Tab', 'blur-trigger-control')
+    await expect(removeButton).not.toBeFocused()
+    await screenshot('blurred-trigger')
+    await input.press('Tab', 'return-to-trigger')
+    await observeFocus(removeButton, 'trigger-after-control')
+
+    await input.press('Return', 'open-fresh-review')
+    await assertInitialReview()
+    await observeFocus(cancel, 'fresh-cancel')
+    await reachByKey(acknowledge, 'shift+Tab', 'acknowledgement')
+    await expect(acknowledge).not.toBeChecked()
+    await expect(removePermanently).toBeDisabled()
+    await input.press('Space', 'acknowledge-removal')
+    await expect(acknowledge).toBeChecked()
+    await expect(removePermanently).toBeEnabled()
+    await retainBefore()
+
+    await reachByKey(removePermanently, 'Tab', 'confirm-button')
+    await screenshot('confirm-button')
+    await input.press('Return', 'confirm-removal')
+    await expect(dialog).toBeHidden()
+    await observeFocus(search, 'catalog-search')
+    await screenshot('catalog-search')
+    return { observations, screenshots, trace, viewport }
+  } catch (error) {
+    await screenshot('failure').catch(() => {})
+    throw error
+  } finally {
+    await opener.dispose()
+  }
+}
+
 async function assertQueueReadback(page, rows) {
   const { counts, items, nextCursor } = await call(page, 'projects', 'getGenerationQueue', null)
   const readback = items
@@ -325,11 +455,13 @@ async function verifyRetainedQueueFiles(appData, exact, identity) {
 
 export async function runNoobaiComponentLifecycle({
   mode,
+  componentRemoveKeyboard,
   liveToken,
   root,
   appData,
   ownedRunRoot,
   packageBefore,
+  packageProof,
   launch,
   closeNormally,
   retainOwnStore,
@@ -344,19 +476,30 @@ export async function runNoobaiComponentLifecycle({
       ? 'packaged-noobai-queue-remove'
       : 'packaged-noobai-component-remove'
   assert.equal(path.dirname(datedRun), path.join(ownedRunRoot, suite))
-  assert.match(path.basename(datedRun), /^\d{8}(?:-r[1-9]\d*)?$/)
+  assert.match(
+    path.basename(datedRun),
+    componentRemoveKeyboard ? /^\d{8}-keyboard-r[1-9]\d*$/ : /^\d{8}(?:-r[1-9]\d*)?$/,
+  )
   assert.equal(path.basename(root), repairing ? 'repair' : 'remove')
   assert.equal(await realpath(root), root)
   assert.equal(appData, path.join(root, 'data/imagegen-studio'))
-  assert.deepEqual(packageBefore, {
-    path: path.join(
-      ownedRunRoot,
-      'packaged-noobai-preview/20261120/package-work/live/output',
-      'imagegen-studio-0.1.0-dev.1-x86_64.AppImage',
-    ),
-    sizeBytes: 147139886,
-    sha256: '555c6a7985ef1cad3b0427d97862aa3db94da3cbf0d4ffdc7a67da5201bfc5d8',
-  })
+  if (componentRemoveKeyboard) {
+    assert.equal(mode, '1')
+    assert.ok(process.env.IMAGEGEN_CHOOSER_KWIN_PID)
+    assert.ok(process.env.IMAGEGEN_WAYLAND_KEYBOARD_HELPER)
+    assert.deepEqual(packageBefore, packageProof)
+    await pinnedFile(packageProof, identity)
+  } else {
+    assert.deepEqual(packageBefore, {
+      path: path.join(
+        ownedRunRoot,
+        'packaged-noobai-preview/20261120/package-work/live/output',
+        'imagegen-studio-0.1.0-dev.1-x86_64.AppImage',
+      ),
+      sizeBytes: 147139886,
+      sha256: '555c6a7985ef1cad3b0427d97862aa3db94da3cbf0d4ffdc7a67da5201bfc5d8',
+    })
+  }
   const original = {
     path: path.join(
       ownedRunRoot,
@@ -510,21 +653,37 @@ export async function runNoobaiComponentLifecycle({
   const { manager, row } = await openModels(page)
   const removeButton = manager.getByRole('button', { name: 'Remove Local Resource', exact: true })
   const dialog = page.getByRole('dialog', { name: 'Remove Local Resource', exact: true })
+  const acknowledge = dialog.getByRole('checkbox', {
+    name: 'I understand that referenced settings will become unavailable',
+    exact: true,
+  })
   const removePermanently = dialog.getByRole('button', { name: 'Remove permanently', exact: true })
-  await removeButton.click()
-  await expect(dialog).toBeVisible()
-  await expect(dialog).toContainText(reference.displayName)
-  await expect(dialog).toContainText('1 unshared managed files will be deleted.')
-  await expect(dialog).toContainText('No running jobs use this resource.')
-  await expect(removePermanently).toBeDisabled()
-  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
-  await expect(dialog).toBeHidden()
-  assert.deepEqual(readSnapshot(), before)
-  await pinnedFile(model, identity)
-  await pinnedFile(project, identity)
-  await expect(row).toBeVisible()
+  async function assertInitialReview() {
+    await expect(dialog).toBeVisible()
+    await expect(dialog).toContainText(reference.displayName)
+    await expect(dialog).toContainText('1 unshared managed files will be deleted.')
+    await expect(dialog).toContainText('No running jobs use this resource.')
+    await expect(removePermanently).toBeDisabled()
+    await expect(acknowledge).not.toBeChecked()
+  }
+
+  async function assertDismissed() {
+    await expect(dialog).toBeHidden()
+    assert.deepEqual(readSnapshot(), before)
+    await pinnedFile(model, identity)
+    await pinnedFile(project, identity)
+    await expect(row).toBeVisible()
+  }
+
+  if (!componentRemoveKeyboard) {
+    await removeButton.click()
+    await assertInitialReview()
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await assertDismissed()
+  }
 
   let controls
+  let keyboard
   let queue
   let reviewed
   let retainedAtRemoval
@@ -542,6 +701,11 @@ export async function runNoobaiComponentLifecycle({
   async function retainBefore() {
     if (controls) await assertUnchanged()
     reviewed = readSnapshot()
+    if (componentRemoveKeyboard) {
+      assert.deepEqual(reviewed, before)
+      await pinnedFile(model, identity)
+      await pinnedFile(project, identity)
+    }
     await backupLiveDatabase(database, beforeDb)
     assert.deepEqual(readSnapshot(beforeDb), reviewed)
   }
@@ -568,13 +732,21 @@ export async function runNoobaiComponentLifecycle({
         assertUnchanged,
         retainBefore,
       })
+    } else if (componentRemoveKeyboard) {
+      keyboard = await exerciseKeyboardRemoval({
+        first,
+        root,
+        removeButton,
+        dialog,
+        acknowledge,
+        removePermanently,
+        assertInitialReview,
+        assertDismissed,
+        retainBefore,
+      })
     } else {
       await removeButton.click()
       await expect(removePermanently).toBeDisabled()
-      const acknowledge = dialog.getByRole('checkbox', {
-        name: 'I understand that referenced settings will become unavailable',
-        exact: true,
-      })
       await expect(acknowledge).not.toBeChecked()
       await acknowledge.check()
       await expect(removePermanently).toBeEnabled()
@@ -670,6 +842,7 @@ export async function runNoobaiComponentLifecycle({
       before,
       removed,
       reopened,
+      ...(keyboard && { keyboard }),
       ...(queue && { queue: { ...queue, retainedAtRemoval, retry } }),
       comparison: { before: 'Removed', after: 'Missing resource', restarted: 'Missing resource' },
     },

@@ -102,14 +102,13 @@ environment and remaining limits, and update the current stage and next run.
         [Color adjective comparison](./phase-4-regional-reference-placement-research.md#remove-the-gray-adjective)
 - [ ] **2. Close remaining UI and data checks.** Finish the keyboard, focus,
       contrast and Home performance checks on the candidate.
-  - [ ] On a freshly pinned stock AppImage, use trusted native keyboard
-        input to cancel and then confirm removal of an owned managed
-        embedding. Verify acknowledgement, focus return, the exact
-        file and reference changes, and the unchanged Project on cold
-        reopen. The earlier pointer run and built-Electron keyboard run
-        provide the fixture and focus expectations.
-        [Packaged removal](./phase-5-packaged-noobai-component-remove-research.md)
-        · [Keyboard focus](./phase-4-model-removal-usage-research.md#keyboard-focus-after-local-resource-removal)
+  - [x] On the freshly built stock AppImage, trusted KDE Wayland keys
+        dismissed the embedding removal with Escape and Cancel, returned
+        focus to the original trigger, acknowledged with Space, and
+        confirmed with Enter. The managed file was removed, catalog
+        search gained focus, and cold Open preserved the accepted
+        Project and its missing-reference identity.
+        [Native keyboard removal](./phase-5-packaged-noobai-component-remove-research.md#trusted-keyboard-removal)
   - [x] The stock AppImage kept Trash across workspace removal and restart,
         refused Restore with a different folder registered, and restored the
         exact Project after native selection of the original folder.

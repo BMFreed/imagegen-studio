@@ -61,6 +61,13 @@ const portableLocate = process.env.IMAGEGEN_LINUX_PACKAGE_PORTABLE_LOCATE
 const portableChooser = portableImport ?? portableLocate
 const kdeChooser = process.env.IMAGEGEN_CHOOSER_KWIN_PID !== undefined
 const componentRemove = process.env.IMAGEGEN_LINUX_PACKAGE_NOOBAI_COMPONENT_REMOVE
+const componentRemoveKeyboard = componentRemove === 'keyboard'
+const componentRemoveProofSha256 = process.env.IMAGEGEN_COMPONENT_REMOVE_PACKAGE_PROOF_SHA256
+assert.equal(componentRemoveProofSha256 !== undefined, componentRemoveKeyboard)
+if (componentRemoveKeyboard) {
+  assert.ok(kdeChooser, 'Use a private KDE Wayland session for keyboard removal.')
+  assert.match(componentRemoveProofSha256, /^[0-9a-f]{64}$/)
+}
 const componentRepair = process.env.IMAGEGEN_LINUX_PACKAGE_NOOBAI_COMPONENT_REPAIR
 const componentAction = componentRepair !== undefined ? 'repair' : componentRemove
 const offlineProject = process.env.IMAGEGEN_LINUX_PACKAGE_OFFLINE_PROJECT
@@ -110,6 +117,7 @@ const softwareRenderer =
   runtimeInstallationWarmRecheck === '1' ||
   runtimeSetupReviewKeyboard ||
   queueHistoryKeyboard ||
+  componentRemoveKeyboard ||
   updatesKeyboard ||
   savedResultsKeyboard
 assert.ok(
@@ -142,6 +150,7 @@ const nativeWaylandKeyboard =
     modelInstallHistory ||
     runtimeSetupReviewKeyboard ||
     queueHistoryKeyboard ||
+    componentRemoveKeyboard ||
     updatesKeyboard ||
     savedResultsKeyboard ||
     homeScale)
@@ -279,7 +288,7 @@ if (legacyNoobaiFixture !== undefined || privateDesktop !== undefined) {
   assert.ok(legacyNoobaiFixture === undefined || privateDesktop === undefined)
   assert.ok(
     componentRemove === undefined ||
-      (['1', 'queue'].includes(componentRemove) && portableChooser === undefined),
+      (['1', 'queue', 'keyboard'].includes(componentRemove) && portableChooser === undefined),
   )
   assert.ok(
     componentRepair === undefined ||
@@ -903,7 +912,12 @@ if (portableLocateHarness)
 if (componentHarness)
   sourcePaths.push(
     path.join(repo, 'scripts/fixtures/packaged-noobai-component-remove.mjs'),
-    path.join(repo, 'scripts/fixtures/packaged-project-chooser-x11.py'),
+    path.join(
+      repo,
+      componentRemoveKeyboard
+        ? 'scripts/fixtures/packaged-home-recovery-keyboard.mjs'
+        : 'scripts/fixtures/packaged-project-chooser-x11.py',
+    ),
   )
 if (componentRepair)
   sourcePaths.push(
@@ -1236,6 +1250,16 @@ if (noobaiMatrix) {
 const sourceBefore = await Promise.all(sourcePaths.map(identity))
 const recoveryPublication = await readRecoveryPublication()
 const packageBefore = recoveryPublication?.original.bytes ?? (await identity(appImage))
+let componentRemovePackage
+if (componentRemoveKeyboard) {
+  const proof = await readFile(path.join(path.dirname(root), 'package-proof.json'))
+  assert.equal(createHash('sha256').update(proof).digest('hex'), componentRemoveProofSha256)
+  const { schemaVersion, package: expected, asarSha256 } = JSON.parse(proof.toString('utf8'))
+  assert.equal(schemaVersion, 1)
+  assert.match(asarSha256, /^[0-9a-f]{64}$/)
+  assert.deepEqual(packageBefore, expected)
+  componentRemovePackage = expected
+}
 const fusePackageProof = appImageFuse
   ? JSON.parse(await readFile(path.join(path.dirname(root), 'package-proof.json'), 'utf8'))
   : null
@@ -2199,7 +2223,9 @@ async function runOwnedProjectProfile() {
   }
   if (componentHarness) {
     return await componentHarness.runNoobaiComponentLifecycle({
-      mode: componentAction,
+      mode: componentRemoveKeyboard ? '1' : componentAction,
+      componentRemoveKeyboard,
+      packageProof: componentRemovePackage,
       liveToken: componentRepair ? await readNoobaiCredential() : undefined,
       root,
       appData,
@@ -2701,7 +2727,9 @@ try {
         : noobaiComponentRemove
           ? noobaiComponentRemove.queue
             ? 'Actual stock AppImage blocks affected running work and removes a managed embedding only after exact pending cancellation consent.'
-            : 'Actual stock AppImage removes the managed embedding and retains immutable accepted settings through restart.'
+            : componentRemoveKeyboard
+              ? 'Stock AppImage cancels and confirms managed embedding removal with native Wayland keys and preserves accepted settings through restart.'
+              : 'Actual stock AppImage removes the managed embedding and retains immutable accepted settings through restart.'
           : portableNoobaiLocate
             ? 'Actual stock AppImage locates the exact saved Project through the system picker and reopens the same local identity after restart.'
             : queueHistoryKeyboard
@@ -2937,7 +2965,9 @@ console.log(
       : componentRemove
         ? componentRemove === 'queue'
           ? 'PASS packaged Remove with queue, exact cancellation and two normal physical closes'
-          : 'PASS packaged NoobAI component removal, accepted provenance and two normal physical closes'
+          : componentRemoveKeyboard
+            ? 'PASS packaged native keyboard removal, accepted provenance and two normal physical closes'
+            : 'PASS packaged NoobAI component removal, accepted provenance and two normal physical closes'
         : portableLocate
           ? 'PASS native NoobAI Locate Project and three normal physical closes'
           : queueHistoryKeyboard
