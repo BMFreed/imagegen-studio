@@ -321,6 +321,15 @@ environment and remaining limits, and update the current stage and next run.
         retained current image. The saved copy reopened the exact Project
         revision and reported recovery clear with no artifact transfer.
         [Recovery after a publisher error](./phase-5-application-update-interruption-research.md#save-a-verified-local-copy-after-a-publisher-error)
+  - [x] After successful signed metadata, the AppImage download returned
+        HTTP 503. Explicit Retry fetched the same signed B. KDE saved it
+        to a fresh path and the copy reopened the exact Project revision.
+        [Retry after a failed artifact download](./phase-5-public-appimage-recovery-research.md#retry-download-of-a-signed-recovery-appimage)
+  - [x] SIGKILL after fresh-path publication and before private-link
+        removal preserved both exact names of the published inode.
+        Current-source capture refused the two-link file. A fresh
+        destination received an independent verified single-link copy.
+        [Fresh-path publication cut](./phase-5-application-recovery-fresh-path-research.md#sigkill-before-private-link-removal)
   - [x] During the real KDE Save dialog, a same-byte replacement of the
         current AppImage triggered a stale refusal. It preserved the stage
         and the open draft. After explicit Project Save and normal exit,

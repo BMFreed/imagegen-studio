@@ -1,17 +1,24 @@
 /** Real signed publication on a private local filesystem with non-runnable AppImage fixtures. */
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
+import { once } from 'node:events'
 import nodeFs from 'node:fs'
 import * as fs from 'node:fs/promises'
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { createInterface } from 'node:readline'
 import { test, type TestContext } from 'node:test'
+import { fileURLToPath } from 'node:url'
 
 import type { ApplicationReleaseTrust } from './application-release.js'
 
 import { canonicalRuntimeReleaseJson } from '../runtime/runtime-release.js'
-import { publishVerifiedApplicationRecovery } from './application-update-staging.js'
+import {
+  captureApplicationUpdateCurrentSource,
+  publishVerifiedApplicationRecovery,
+} from './application-update-staging.js'
 
 const host = { skip: process.platform !== 'linux' || process.arch !== 'x64' }
 const occupied = { code: 'APPLICATION_UPDATE_RECOVERY_DESTINATION_EXISTS' }
@@ -160,6 +167,174 @@ test(
     await assert.rejects(publishVerifiedApplicationRecovery(f.input), occupied)
     assert.deepEqual(await witness(destinationAppImage), published)
     assert.deepEqual(await f.preserved(), before)
+  },
+)
+
+test(
+  'SIGKILL before recovery alias removal preserves both links and requires a fresh destination',
+  host,
+  async (t) => {
+    const f = await fixture(t)
+    const signedDigest = sha512(f.body)
+    const lock = `${f.retainedStage}.lock`
+    await fs.writeFile(lock, '', { flag: 'wx', mode: 0o600 })
+    const before = await f.preserved()
+    const lockBefore = await witness(lock)
+    const childEntry = fileURLToPath(
+      new URL('./test-fixtures/application-update-recovery-interruption-child.ts', import.meta.url),
+    )
+    const child = spawn(process.execPath, ['--import', 'tsx', childEntry], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    const closed = once(child, 'close')
+    const lines = createInterface({ input: child.stdout })
+    let childError = ''
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+      childError = (childError + chunk).slice(-4096)
+    })
+    child.stdin.on('error', (error) => {
+      childError = (childError + String(error)).slice(-4096)
+    })
+    const pendingCut = Promise.race([
+      once(lines, 'line', { signal: AbortSignal.timeout(10_000) }),
+      closed.then(([code, signal]) =>
+        assert.fail(
+          `Recovery publisher exited before its cut (${String(code)}, ${String(signal)}). ${childError}`,
+        ),
+      ),
+    ])
+    child.stdin.end(JSON.stringify(f.input))
+
+    const { destinationAppImage, sourceAppImage } = f.input
+    const readStartTicks = async () => {
+      const stat = await fs.readFile(`/proc/${child.pid}/stat`, 'utf8')
+      return stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]
+    }
+    let receipt: {
+      candidatePath: string
+      cut: string
+      destinationPath: string
+      dev: string
+      ino: string
+      nlink: string
+      pid: number
+      startTicks: string
+    }
+    let linked: Awaited<ReturnType<typeof witness>>
+    try {
+      const [line] = await pendingCut
+      receipt = JSON.parse(line)
+      assert.equal(receipt.cut, 'before-private-unlink')
+      assert.equal(receipt.pid, child.pid)
+      assert.match(receipt.startTicks, /^\d+$/)
+      assert.equal(await readStartTicks(), receipt.startTicks)
+      assert.equal(receipt.destinationPath, destinationAppImage)
+      const temporary = path.dirname(receipt.candidatePath)
+      assert.equal(path.dirname(temporary), f.destinationDir)
+      assert.match(path.basename(temporary), /^\.igs-app-recovery-[\da-f-]{36}$/)
+      assert.equal(receipt.candidatePath, path.join(temporary, 'candidate.AppImage'))
+      assert.equal((await witness(temporary)).mode, 0o700)
+      linked = await witness(destinationAppImage)
+      assert.equal(linked.identity, `${receipt.dev}:${receipt.ino}`)
+      assert.equal(receipt.nlink, '2')
+      assert.equal(linked.nlink, 2n)
+      assert.equal(linked.mode, 0o755)
+      assert.ok('sha512' in linked)
+      assert.equal(linked.sha512, signedDigest)
+      assert.deepEqual(await witness(receipt.candidatePath), linked)
+      assert.equal(await readStartTicks(), receipt.startTicks)
+      assert.ok(child.kill('SIGKILL'))
+    } finally {
+      lines.close()
+      if (!child.killed && child.exitCode === null && child.signalCode === null) {
+        child.kill('SIGKILL')
+      }
+      await closed
+    }
+    const [code, signal] = await closed
+    assert.equal(code, null, childError)
+    assert.equal(signal, 'SIGKILL', childError)
+    await readStartTicks().then(
+      (actual) => assert.notEqual(actual, receipt.startTicks),
+      (error: NodeJS.ErrnoException) => assert.equal(error.code, 'ENOENT'),
+    )
+
+    const retained = async () => {
+      assert.deepEqual(await witness(destinationAppImage), linked)
+      assert.deepEqual(await witness(receipt.candidatePath), linked)
+      assert.deepEqual(await f.preserved(), before)
+      assert.deepEqual(await witness(lock), lockBefore)
+    }
+    await retained()
+    await assert.rejects(publishVerifiedApplicationRecovery(f.input), occupied)
+    const next = path.join(f.destinationDir, 'Next-Recovery.AppImage')
+    await assert.rejects(
+      publishVerifiedApplicationRecovery({
+        ...f.input,
+        destinationAppImage: next,
+        sourceAppImage: destinationAppImage,
+      }),
+      unsafe,
+    )
+    await assert.rejects(fs.lstat(next), { code: 'ENOENT' })
+    await retained()
+
+    const borrowed = await fs.open(sourceAppImage, 'r')
+    const capture = (currentAppImage: string) =>
+      captureApplicationUpdateCurrentSource({
+        archiveFd: borrowed.fd,
+        archivePath: sourceAppImage,
+        currentAppImage,
+        executableFd: borrowed.fd,
+        executablePath: sourceAppImage,
+      })
+    try {
+      assert.throws(
+        () => capture(destinationAppImage).dispose(),
+        {
+          code: 'APPLICATION_UPDATE_CURRENT_SOURCE_CHANGED',
+        },
+        'Current-source capture must reject the two-link recovery image.',
+      )
+      const published = await publishVerifiedApplicationRecovery({
+        ...f.input,
+        destinationAppImage: next,
+      })
+      assert.equal(published.destinationAppImage, next)
+      const nextImage = await witness(next)
+      assert.notEqual(nextImage.identity, linked.identity)
+      assert.equal(nextImage.nlink, 1n)
+      assert.equal(nextImage.mode, 0o755)
+      assert.deepEqual(await fs.readFile(next), f.body)
+      const admitted = capture(next)
+      try {
+        const current = await admitted.complete()
+        assert.equal(current.currentImage.sha512, signedDigest)
+        assert.equal(current.currentImage.identity.nlink, '1')
+      } finally {
+        admitted.dispose()
+      }
+    } finally {
+      await borrowed.close()
+    }
+    await retained()
+    assert.deepEqual(
+      (await fs.readdir(f.destinationDir)).sort(),
+      [destinationAppImage, next, path.dirname(receipt.candidatePath)]
+        .map((entry) => path.basename(entry))
+        .sort(),
+    )
+    t.diagnostic(
+      JSON.stringify({
+        cut: receipt.cut,
+        exit: signal,
+        freshLinkCount: 1,
+        pid: receipt.pid,
+        preservedInode: linked.identity,
+        startTicks: receipt.startTicks,
+        twoLinkSha512: signedDigest,
+      }),
+    )
   },
 )
 

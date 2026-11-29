@@ -124,4 +124,49 @@ Qualification covers the signed UI path on this host with a loopback
 publisher and no installed inference engine in the test profile. Production
 publisher configuration, real post-upgrade runtime validation, legacy
 process ownership and safe retirement of the original stage remain open.
+
+## Retry download of a signed recovery AppImage
+
+On base `a35bc825`, two qualification-signed AppImages built from the
+same current bundles exercised a separate failure after a successful
+publisher Check. The owned loopback server recorded exactly three
+GETs. Signed metadata returned 200, the matching B AppImage returned
+503, and the explicit **Retry download** fetched the same B pathname
+successfully with no Range request.
+
+After the 503, Updates showed **Download failed** and retained the
+exact signed version. The Save, Review and Install actions were
+absent and the output path was empty. After Retry, the cache held
+the exact verified B bytes. The KDE chooser then returned Cancel
+and Save in separate requests. A closed normally after publication.
+B started from the chosen new path, reported recovery clear and
+reopened the original Project ID and exact saved revision. Both
+process lifetimes closed normally. The original AppImage and its
+retained stage, backup and lock keep their exact identities.
+
+Fresh Launcher `c267bdb439519216b277a7a8c6ad408b9d79efce`
+`src/main/main-process-manager.ts` calls `src/main/updater.ts`
+on the window's initial ready state. The updater separates the
+availability check, user consent and `downloadUpdate()` and
+reports a download error before installation. The current
+ImageGen Studio Updates consumer and fresh-path publisher are
+exercised through their ordinary entry points in this fixture.
+
+The `runs/packaged-recovery-action/20261129-download-retry-r1`
+receipt records a 24.289 s scope with zero swap. Independent readback
+verified both signed images, 42 embedded bodies in each, 11 source
+pins, the exact cache and destination on independent inodes, both
+KDE responses, the six retained file witnesses, and 16 exited
+process identities. The two closed SQLite copies have 30 exact
+migrations and the same Project. The saved audit process receipt
+is 0 and its systemd result is success. The external tool poll
+reported a different exit value.
+
+Prepare with `scripts/prepare-packaged-recovery-action.mjs` and
+`--kde-save`, then run `scripts/qualify-packaged-recovery-action.mjs`
+with `--kde-save-download-retry` through the private KDE Wayland
+launcher. The case uses qualification trust and one synthetic Project.
+Cleanup released 1,512,267,776 allocated bytes of owned temporary
+package and scratch data. The report, signed identities, retained
+stage witnesses and closed Project and SQLite copies remain.
 All eight promise statuses remain **«Пока не обещать»**.

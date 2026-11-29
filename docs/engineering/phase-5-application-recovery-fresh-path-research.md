@@ -121,3 +121,55 @@ The initial native run at `20261118-r1` is a separate earlier positive.
 Together both runs disposed of 14 owned temporary paths after physical
 exit, reclaiming 660,848,640 allocated bytes. The shared source package
 and its dependency records remain retained.
+
+## SIGKILL before private-link removal
+
+The focused publication test uses the real
+`publishVerifiedApplicationRecovery()` on an owned ext4 fixture with
+signed, non-runnable AppImage bodies. The existing original image,
+stage, backup and stable lock are readback witnesses. The child takes
+the cut in `unlinkSync` for the exact private candidate, after the
+actual hardlink, destination-parent sync and path identity rechecks.
+It reports its PID, Linux start ticks and the two-link inode, then
+parks with a finite wait. The parent verifies the live process and
+both file names, sends SIGKILL and waits for physical exit before
+reading the files again.
+
+Both names still resolve to the same 0755 inode with `nlink=2` and
+the exact signed content. The same destination refuses a repeat,
+and the two-link copy refuses both publication-source and
+current-AppImage capture. A new explicit publication from the
+original signed source to an unused path produces exact bytes on a
+different inode with `nlink=1`. The normal current-source capture
+accepts that new copy. It uses controlled borrowed file descriptors
+for the archive and executable in this fixture. Both interrupted
+links and the original image, source, stage, backup and lock are
+preserved throughout.
+
+The fresh donor read used InvokeAI
+`64ff2c600f04d220e470fdaeec570bd402af42a7`. In
+`invokeai/app/util/no_replace.py::publish_noreplace` a successful
+hardlink leaves the source name for the caller to remove.
+`services/model_install/install_staging_ledger.py::_publish_claim`
+and `services/image_files/image_files_disk.py` use private source
+names for different managed objects. The database-copy caller
+`invokeai/app/util/database_copy.py::copy_to_sqlite` also publishes
+an independently prepared object. Studio's existing AppImage
+publisher already uses the hardlink mechanism. The test exercises
+that process-death boundary and the actual current-source refusal.
+Power-loss durability, native execution of the cut copy and
+retirement of the retained links remain outside the checked scope.
+
+The Linux application-update, release-signing and package-config
+selection recorded 680 passes and one existing unsupported-host skip.
+In an isolated source copy, relaxing only the
+current-image single-link guard caused the expected missing
+refusal after the child was killed. The ordinary publication
+neighbor passed. Both tests passed again after restoring the
+staging source byte for byte.
+
+Independent source review confirmed the cut and process readback.
+Full typecheck and scoped lint passed on the final test sources.
+Receipts are under `runs/application-update-recovery-publication/20261129`.
+Cleanup of the isolated source and test scratch released
+49,692,672 allocated bytes after both scopes exited.

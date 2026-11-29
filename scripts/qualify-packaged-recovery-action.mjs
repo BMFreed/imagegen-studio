@@ -48,6 +48,7 @@ assert.ok(
           '--kde-save-current-feed-error',
           '--kde-save-current-stale',
           '--kde-save-default',
+          '--kde-save-download-retry',
           '--kde-save-occupied',
         ].includes(rest[0]))),
 )
@@ -66,11 +67,13 @@ const kdeSaveCurrent =
   kdeSaveCurrentStale ||
   kdeRetireCurrent
 const kdeSaveOccupied = rest[0] === '--kde-save-occupied'
+const kdeSaveDownloadRetry = rest[0] === '--kde-save-download-retry'
 const kdeSaveDefault =
   rest[0] === '--kde-save-default' ||
   kdeInstallNext ||
   afterReplace ||
   kdeSaveCurrent ||
+  kdeSaveDownloadRetry ||
   kdeSaveOccupied
 const kdeSave = rest[0] === '--kde-save' || kdeSaveDefault || kdeLateStage
 const outputRoot = path.join(
@@ -583,6 +586,7 @@ const retained = kdeLateStage ? null : await retainedState()
 const requests = []
 const sockets = new Set()
 let offered = null
+let refuseArtifactDownload = kdeSaveDownloadRetry
 const server = http.createServer((request, response) => {
   const route = new URL(request.url, 'http://127.0.0.1').pathname
   const record = { method: request.method, range: request.headers.range ?? null, route }
@@ -607,6 +611,11 @@ const server = http.createServer((request, response) => {
   if (route !== '/' + path.basename(offered.filename)) {
     record.status = 404
     response.writeHead(404).end()
+    return
+  }
+  if (refuseArtifactDownload) {
+    record.status = 503
+    response.writeHead(503).end()
     return
   }
   const body = offered
@@ -2196,6 +2205,57 @@ async function exerciseStaleCurrentRecovery(old, updates, save, project, checked
   }
 }
 
+async function exerciseRecoveryDownloadRetry(page, updates, save, project, startupRecovery) {
+  const artifactRoute = '/' + path.basename(recoveryRelease.filename)
+  const retry = updates.getByRole('button', { name: 'Retry download', exact: true })
+  await expect(updates.getByText('Download failed', { exact: true })).toBeVisible({
+    timeout: 120_000,
+  })
+  await expect(retry).toBeEnabled()
+  await expect(save).toHaveCount(0)
+  for (const name of ['Review installation', 'Install and restart']) {
+    await expect(updates.getByRole('button', { name, exact: true })).toHaveCount(0)
+  }
+  const failed = await call(page, 'applicationUpdates', 'getStatus')
+  assert.equal(failed.status, 'download-error')
+  assert.equal(failed.availableVersion, recoveryVersion)
+  assert.equal(failed.verification, 'signed-release')
+  assert.equal(failed.downloadedBytes, null)
+  assert.equal(failed.totalBytes, null)
+  const failedRequests = [
+    { method: 'GET', range: null, route: '/latest-linux.yml', status: 200 },
+    { method: 'GET', range: null, route: artifactRoute, status: 503 },
+  ]
+  assert.deepEqual(requests, failedRequests)
+  assert.deepEqual(await call(page, 'applicationUpdates', 'getRecoveryStatus'), startupRecovery)
+  assert.deepEqual(await retainedState(), retained)
+  assert.equal(await hash(project.filename), project.sha256)
+  await assert.rejects(fs.lstat(newPath), { code: 'ENOENT' })
+  assert.ok(
+    (await events()).every(({ name }) => name !== 'recovery-response' && name !== 'relaunch'),
+  )
+  await page.screenshot({ path: path.join(run, 'recovery-download-failed.png') })
+
+  refuseArtifactDownload = false
+  await retry.click()
+  await expect(save).toBeEnabled({ timeout: 120_000 })
+  const downloaded = await call(page, 'applicationUpdates', 'getStatus')
+  assert.equal(downloaded.status, 'downloaded')
+  assert.equal(downloaded.availableVersion, failed.availableVersion)
+  assert.equal(downloaded.verification, failed.verification)
+  assert.equal(downloaded.downloadedBytes, recoveryRelease.sizeBytes)
+  assert.equal(downloaded.totalBytes, recoveryRelease.sizeBytes)
+  assert.deepEqual(requests, [
+    ...failedRequests,
+    { method: 'GET', range: null, route: artifactRoute, status: 200 },
+  ])
+  assert.deepEqual(await retainedState(), retained)
+  assert.equal(await hash(project.filename), project.sha256)
+  await assert.rejects(fs.lstat(newPath), { code: 'ENOENT' })
+  await page.screenshot({ path: path.join(run, 'recovery-download-retried.png') })
+  return { failed, downloaded, failedRequests, retriedRequests: structuredClone(requests) }
+}
+
 async function exerciseRecoveryAction() {
   const old = await launch(original, '0.1.0')
   const first = old.page
@@ -2228,7 +2288,8 @@ async function exerciseRecoveryAction() {
   assert.equal(packages.length, 1)
   const project = path.join(workspace, packages[0])
   const projectSha = await hash(project)
-  const beforeRecovery = kdeSaveCurrentFeedError ? (await readIgsPackage(project)).project : null
+  const beforeRecovery =
+    kdeSaveCurrentFeedError || kdeSaveDownloadRetry ? (await readIgsPackage(project)).project : null
   const mixedNeighbors = kdeRetireMixed ? await prepareMixedNeighbors(project) : null
   if (installedProject) {
     assert.equal(project, installedProject.filename)
@@ -2266,6 +2327,15 @@ async function exerciseRecoveryAction() {
       updates.getByRole('button', { name: 'Install and restart', exact: true }),
     ).toBeHidden()
     await first.screenshot({ path: path.join(run, 'retained-startup-status.png') })
+  }
+  if (kdeSaveDownloadRetry) {
+    report.downloadRetry = await exerciseRecoveryDownloadRetry(
+      first,
+      updates,
+      save,
+      { filename: project, sha256: projectSha },
+      recovery,
+    )
   }
   if (!kdeSaveCurrent) await expect(save).toBeEnabled({ timeout: 120_000 })
   const checked = await call(first, 'applicationUpdates', 'getStatus')
@@ -2444,10 +2514,13 @@ async function exerciseRecoveryAction() {
   await expect(projectTab(second)).toBeVisible()
   const recoveredTab = (await call(second, 'projects', 'open', projectId)).tab
   assert.equal(recoveredTab.dirty, false)
-  if (kdeSaveCurrentFeedError) {
+  if (beforeRecovery) {
     assert.equal(recoveredTab.documentId, beforeRecovery.documentId)
     assert.equal(recoveredTab.documentRevision, beforeRecovery.documentRevision)
-    report.currentRecoveryFeedError.reopened = {
+    const recoveryEvidence = kdeSaveCurrentFeedError
+      ? report.currentRecoveryFeedError
+      : report.downloadRetry
+    recoveryEvidence.reopened = {
       documentId: recoveredTab.documentId,
       documentRevision: recoveredTab.documentRevision,
       recovery: recoveryAfterReopen,
@@ -2595,6 +2668,8 @@ async function exerciseRecoveryAction() {
   }
   if (kdeSaveCurrent) {
     assert.deepEqual(requests, onlyMetadataRequest)
+  } else if (kdeSaveDownloadRetry) {
+    assert.deepEqual(requests, report.downloadRetry.retriedRequests)
   } else {
     for (const release of releases.slice(1)) {
       assert.ok(
