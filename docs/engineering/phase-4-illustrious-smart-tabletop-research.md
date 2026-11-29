@@ -226,3 +226,32 @@ the original SQLite DB, WAL and SHM. The native launcher returned 0,
 both process identities exited, and the 12 GiB zero-swap scope peaked at
 10,468,765,696 bytes with no OOM events. Cleanup reclaimed 10,530,816
 allocated bytes of owned scratch.
+
+### Wall-star at full denoising strength
+
+The next installed InvokeAI 6.14.3 run used the exact empty-negative recipe.
+It held the source PNG, KEEP, checkpoint, prompts, seed, CFG, sampler and
+fade. The only submitted graph delta was `denoise.denoising_start`, set
+to `0` for strength `1.0`. A pre-enqueue control rejected a changed CFG
+and accepted the restored strength-only graph.
+
+The clean checkout was `64ff2c600f04d220e470fdaeec570bd402af42a7`.
+The reread covered `compileCanvasGraph.ts::setCanvasDenoisingRange`,
+`graftInpaint` and `graftMaskTail` under
+`invokeai/frontend/webv2/src/features/generation/core/canvas/` and
+`invokeai/app/invocations/sd/denoise_latents.py::init_scheduler`. The
+pinned installed Euler ancestral scheduler independently yielded the
+25 expected timesteps from 961 to 1. The completed queue item and the
+closed database verified that held schedule and the executed start at 0.
+
+All 262,144 decoded KEEP bytes and 197,652 protected RGB pixels stayed
+exact. The result showed green shapes and lettering-like strokes on the
+wall. Two unblinded engineering inspections found no recognizable yellow
+five-point star. The wooden table and its edges were intact. This one
+scene still fails useful insertion. The matching Studio run was skipped.
+
+`runs/illustrious-smart-tabletop-invoke/20261129-wall-star-strength1-r1`
+retains the exact graph, PNG, authored closed-state readback and verified
+SQLite, WAL and SHM archive. The wrapper returned 0, both process
+identities exited and the scope peaked at 9,268,146,176 bytes with zero
+swap and OOM events. Cleanup reclaimed 10,571,776 allocated bytes.

@@ -37,6 +37,7 @@ assert.ok(
       (rest.length === 1 &&
         [
           '--install-next',
+          '--kde-interrupt-download',
           '--kde-install-next',
           '--kde-late-stage',
           '--kde-recover-next',
@@ -57,6 +58,7 @@ const kdeLateStage = rest[0] === '--kde-late-stage'
 const kdeInstallNext = rest[0] === '--kde-install-next' || kdeRecoverNext
 const installNext = rest[0] === '--install-next' || kdeInstallNext
 const afterReplace = rest[0] === '--kde-save-after-replace'
+const kdeInterruptDownload = rest[0] === '--kde-interrupt-download'
 const kdeRetireMixed = rest[0] === '--kde-retire-mixed-current'
 const kdeRetireCurrent = rest[0] === '--kde-retire-current' || kdeRetireMixed
 const kdeSaveCurrentFeedError = rest[0] === '--kde-save-current-feed-error'
@@ -75,7 +77,7 @@ const kdeSaveDefault =
   kdeSaveCurrent ||
   kdeSaveDownloadRetry ||
   kdeSaveOccupied
-const kdeSave = rest[0] === '--kde-save' || kdeSaveDefault || kdeLateStage
+const kdeSave = rest[0] === '--kde-save' || kdeSaveDefault || kdeLateStage || kdeInterruptDownload
 const saveFocusFlag = process.env.IMAGEGEN_RECOVERY_QUALIFY_SAVE_FOCUS
 const kdeSaveFocus = saveFocusFlag === '1'
 if (saveFocusFlag !== undefined) {
@@ -595,6 +597,14 @@ const requests = []
 const sockets = new Set()
 let offered = null
 let refuseArtifactDownload = kdeSaveDownloadRetry
+const heldDownload = kdeInterruptDownload
+  ? {
+      prefixBytes: 4 * 1024 * 1024,
+      requestStarted: false,
+      responseClosed: null,
+      socketClosed: false,
+    }
+  : null
 const server = http.createServer((request, response) => {
   const route = new URL(request.url, 'http://127.0.0.1').pathname
   const record = { method: request.method, range: request.headers.range ?? null, route }
@@ -642,6 +652,22 @@ const server = http.createServer((request, response) => {
     'Content-Type': 'application/octet-stream',
     ...(match ? { 'Content-Range': `bytes ${start}-${end}/${body.sizeBytes}` } : {}),
   })
+  if (heldDownload && !heldDownload.requestStarted && !record.range) {
+    heldDownload.requestStarted = true
+    response.once('close', () => {
+      heldDownload.responseClosed = { finished: response.writableFinished }
+    })
+    request.socket.once('close', () => {
+      heldDownload.socketClosed = true
+    })
+    // Send real release bytes with the original complete Content-Length. Leave the
+    // response open until its client exits. The retry will get the full body.
+    const prefix = createReadStream(body.filename, { end: heldDownload.prefixBytes - 1 })
+    prefix.on('error', (error) => response.destroy(error))
+    response.once('close', () => prefix.destroy())
+    prefix.pipe(response, { end: false })
+    return
+  }
   void pipeline(createReadStream(body.filename, { start, end }), response).catch((error) =>
     response.destroy(error),
   )
@@ -2041,11 +2067,14 @@ async function installFromRecoveredPath(recovered, modal, project, trainedBefore
 }
 const report = {
   installNext,
+  ...(heldDownload ? { downloadInterruption: { transfer: heldDownload } } : {}),
   ...(interruption ? { interruption } : {}),
   outcome: 'FAIL',
   retainedBefore: retained,
   requests,
-  ...(kdeSave && !kdeLateStage ? { kdeSave: { portal: [], useDefaultName: kdeSaveDefault } } : {}),
+  ...(kdeSave && !kdeLateStage && !kdeInterruptDownload
+    ? { kdeSave: { portal: [], useDefaultName: kdeSaveDefault } }
+    : {}),
   ...(installedRuntime ? { installedRuntime } : {}),
 }
 
@@ -2284,6 +2313,171 @@ async function exerciseRecoveryDownloadRetry(page, updates, save, project, start
   await assert.rejects(fs.lstat(newPath), { code: 'ENOENT' })
   await page.screenshot({ path: path.join(run, 'recovery-download-retried.png') })
   return { failed, downloaded, failedRequests, retriedRequests: structuredClone(requests) }
+}
+
+async function exerciseInterruptedDownload() {
+  const evidence = report.downloadInterruption
+  const originalEntries = (await fs.readdir(applicationDir)).sort()
+  const originalWitnesses = async () => {
+    assert.deepEqual((await fs.readdir(applicationDir)).sort(), originalEntries)
+    assert.deepEqual(await retainedState(), retained)
+    assert.ok(
+      (await events()).every(({ name }) => name !== 'recovery-response' && name !== 'relaunch'),
+    )
+  }
+  const artifactName = path.basename(b.filename)
+  const artifactRoute = '/' + artifactName
+  const pendingCache = path.join(root, 'cache/imagegen-studio-recovery-qualification/pending')
+  const partialPath = path.join(pendingCache, `temp-${artifactName}`)
+  const verifiedPath = path.join(pendingCache, artifactName)
+  const cacheInfoPath = path.join(pendingCache, 'update-info.json')
+  const checkRequest = { method: 'GET', range: null, route: '/latest-linux.yml', status: 200 }
+  const artifactRequest = { method: 'GET', range: null, route: artifactRoute, status: 200 }
+  assert.ok(heldDownload && heldDownload.prefixBytes < b.sizeBytes)
+
+  const originalApp = await launch(original, '0.1.0')
+  const first = originalApp.page
+  const startupRecovery = await call(first, 'applicationUpdates', 'getRecoveryStatus')
+  assert.deepEqual(startupRecovery, {
+    status: 'required',
+    target: 'verified',
+    runtime: 'unverified',
+  })
+  assert.deepEqual(requests, [])
+  await createRecoveryProject(first)
+  const [summary] = await call(first, 'projects', 'list')
+  assert.equal(summary.title, title)
+  const prompt = 'Explicitly saved before closing during a signed application download'
+  await editPositivePrompt(first, summary.id, prompt)
+  await first.getByRole('button', { name: 'Save Project', exact: true }).click()
+  await expect
+    .poll(async () => (await call(first, 'projects', 'open', summary.id)).tab.dirty)
+    .toBe(false)
+  const [projectName, ...unexpected] = (await fs.readdir(workspace)).filter((file) =>
+    file.endsWith('.igs'),
+  )
+  assert.ok(projectName && unexpected.length === 0)
+  const projectPath = path.join(workspace, projectName)
+  const saved = await readIgsPackage(projectPath)
+  assert.equal(saved.project.generationDraft.positivePrompt.text, prompt)
+  const projectWitness = await fileWitness(projectPath)
+  evidence.project = {
+    documentId: saved.project.documentId,
+    revision: saved.project.documentRevision,
+    prompt,
+    witness: projectWitness,
+  }
+  assert.deepEqual(requests, [])
+
+  offered = b
+  const updates = await openUpdates(first)
+  await expect(updates.getByText('Downloading and verifying…', { exact: true })).toBeVisible()
+  await until(
+    async () => {
+      const size = await fs.stat(partialPath).then(
+        (stat) => stat.size,
+        (error) => {
+          if (error.code !== 'ENOENT') throw error
+          return 0
+        },
+      )
+      assert.ok(size <= heldDownload.prefixBytes)
+      return size === heldDownload.prefixBytes
+    },
+    'The native downloader did not write the held response prefix.',
+    15_000,
+  )
+  const partial = await fileWitness(partialPath)
+  const prefix = createHash('sha256')
+  for await (const chunk of createReadStream(b.filename, { end: heldDownload.prefixBytes - 1 })) {
+    prefix.update(chunk)
+  }
+  assert.equal(partial.sha256, prefix.digest('hex'))
+  const downloading = await call(first, 'applicationUpdates', 'getStatus')
+  assert.equal(downloading.status, 'downloading')
+  assert.equal(downloading.availableVersion, '0.2.0')
+  assert.equal(downloading.verification, 'signed-release')
+  evidence.beforeClose = { downloading, partial }
+  await first.screenshot({ path: path.join(run, 'before-interrupted-download-close.png') })
+  await updates.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(updates).toHaveCount(0)
+  assert.equal((await call(first, 'applicationUpdates', 'getStatus')).status, 'downloading')
+  assert.deepEqual(requests, [checkRequest, artifactRequest])
+  assert.equal(heldDownload.requestStarted, true)
+  assert.equal(heldDownload.responseClosed, null)
+  assert.equal(heldDownload.socketClosed, false)
+  await assert.rejects(fs.lstat(verifiedPath), { code: 'ENOENT' })
+  await assert.rejects(fs.lstat(cacheInfoPath), { code: 'ENOENT' })
+  await closeNormally(originalApp)
+  await until(
+    async () => heldDownload.socketClosed,
+    'The exited app left its download socket open.',
+    5_000,
+  )
+  assert.deepEqual(heldDownload.responseClosed, { finished: false })
+  await assert.rejects(fs.lstat(verifiedPath), { code: 'ENOENT' })
+  await assert.rejects(fs.lstat(cacheInfoPath), { code: 'ENOENT' })
+  evidence.afterClose = {
+    cacheEntries: (await fs.readdir(pendingCache)).sort(),
+    database: await retainClosedDatabase('interrupted-download-closed.sqlite'),
+    transfer: structuredClone(heldDownload),
+  }
+  const firstSnapshot = path.join(run, 'interrupted-download-closed.igs')
+  await fs.copyFile(projectPath, firstSnapshot, constants.COPYFILE_EXCL)
+  assert.equal(await hash(firstSnapshot), projectWitness.sha256)
+  assert.deepEqual(await fileWitness(projectPath), projectWitness)
+  await originalWitnesses()
+
+  const restartedApp = await launch(original, '0.1.0', '-download-reopen')
+  const second = restartedApp.page
+  assert.deepEqual(await call(second, 'applicationUpdates', 'getRecoveryStatus'), startupRecovery)
+  await second.getByRole('button', { name: `Open ${title}`, exact: true }).click()
+  await expect(projectTab(second)).toBeVisible()
+  const { tab } = await call(second, 'projects', 'open', summary.id)
+  assert.equal(tab.dirty, false)
+  assert.equal(tab.documentId, saved.project.documentId)
+  assert.equal(tab.documentRevision, saved.project.documentRevision)
+  assert.equal(tab.generationDraft.positivePrompt.text, prompt)
+  const cold = await call(second, 'applicationUpdates', 'getStatus')
+  assert.equal(cold.currentVersion, '0.1.0')
+  assert.equal(cold.status, 'idle')
+  assert.equal(cold.availableVersion, null)
+  assert.deepEqual(requests, [checkRequest, artifactRequest])
+  evidence.reopened = { cold, startupRecovery }
+
+  const retry = await openUpdates(second)
+  await expect(retry.getByText('Download completed', { exact: true })).toBeVisible({
+    timeout: 120_000,
+  })
+  const downloaded = await call(second, 'applicationUpdates', 'getStatus')
+  assert.equal(downloaded.status, 'downloaded')
+  assert.equal(downloaded.availableVersion, '0.2.0')
+  assert.equal(downloaded.verification, 'signed-release')
+  assert.equal(downloaded.downloadedBytes, b.sizeBytes)
+  assert.equal(downloaded.totalBytes, b.sizeBytes)
+  assert.deepEqual(requests, [checkRequest, artifactRequest, checkRequest, artifactRequest])
+  const artifact = await fileWitness(verifiedPath)
+  assert.equal(artifact.sizeBytes, b.sizeBytes)
+  assert.equal(artifact.sha256, b.sha256)
+  assert.equal(await hash(verifiedPath, 'sha512'), b.sha512)
+  const cacheInfoWitness = await fileWitness(cacheInfoPath)
+  assert.ok(cacheInfoWitness.sizeBytes > 0 && cacheInfoWitness.sizeBytes <= 16 * 1024)
+  const cacheInfo = JSON.parse(await fs.readFile(cacheInfoPath, 'utf8'))
+  assert.deepEqual(await fileWitness(cacheInfoPath), cacheInfoWitness)
+  assert.equal(cacheInfo.fileName, artifactName)
+  assert.equal(cacheInfo.sha512, b.sha512)
+  await assert.rejects(fs.lstat(partialPath), { code: 'ENOENT' })
+  evidence.afterRetry = { artifact, cacheInfo, cacheInfoWitness, downloaded }
+  await second.screenshot({ path: path.join(run, 're-downloaded-after-interruption.png') })
+  await retry.getByRole('button', { name: 'Close', exact: true }).click()
+  await closeNormally(restartedApp)
+  evidence.afterRetry.database = await retainClosedDatabase('interrupted-download-retried.sqlite')
+  const secondSnapshot = path.join(run, 'interrupted-download-retried.igs')
+  await fs.copyFile(projectPath, secondSnapshot, constants.COPYFILE_EXCL)
+  assert.equal(await hash(secondSnapshot), projectWitness.sha256)
+  assert.deepEqual(await fileWitness(projectPath), projectWitness)
+  assert.deepEqual(await fileWitness(verifiedPath), artifact)
+  await originalWitnesses()
 }
 
 async function exerciseRecoveryAction() {
@@ -2795,6 +2989,9 @@ try {
   if (kdeLateStage) {
     report.lateStage = await exerciseLateRetainedStage()
     report.outcome = 'PASS'
+  } else if (kdeInterruptDownload) {
+    await exerciseInterruptedDownload()
+    report.outcome = 'PASS'
   } else {
     await exerciseRecoveryAction()
   }
@@ -2834,7 +3031,11 @@ try {
       normalCode,
       pid,
       scopeExit,
-      ...(kdeRetireCurrent || kdeLateStage || kdeSaveCurrentStale || kdeSaveCurrentFeedError
+      ...(kdeRetireCurrent ||
+      kdeLateStage ||
+      kdeSaveCurrentStale ||
+      kdeSaveCurrentFeedError ||
+      kdeInterruptDownload
         ? { start }
         : {}),
       version,

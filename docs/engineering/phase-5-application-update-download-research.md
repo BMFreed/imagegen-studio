@@ -205,3 +205,58 @@ binary replacement/rollback, migration/protocol/clean-machine and full visual/MV
 acceptance remain open. Runtime setup already has an awaited installation barrier
 through `RuntimeManager.retryUnconfirmedGenerationExit`; it must not be duplicated.
 PP-001/005/007/008 and all other public promise statuses remain unchanged.
+
+## Quit during a signed download and download again after restart
+
+At Studio `e5cf0838a60dc01aed60a67ba2ddb53ddb07a2e0`, two normal
+lifetimes of the same qualification AppImage exercised a real signed
+transfer with a retained startup stage. The producer used a private
+loopback feed and test signing identity. The test used the existing
+download and native close owners. No production code changed.
+
+The fresh InvokeAI checkout was `64ff2c600f04d220e470fdaeec570bd402af42a7`.
+`docs/src/content/docs/start-here/installation.mdx` delegates desktop
+distribution to the Launcher. In Launcher `c267bdb439519216b277a7a8c6ad408b9d79efce`,
+`src/main/main-process-manager.ts` calls `src/main/updater.ts` and the
+ordinary quit path remains in `src/main/index.ts`. The package ships
+electron-updater 6.6.2. `AppImageUpdater.js`, `AppUpdater.js::executeDownload`
+and `DownloadedUpdateHelper.js::createTempUpdateFile` own the temporary
+file and its promotion. `builder-util-runtime` 9.3.1 `httpExecutor.js::doDownload`
+owns the request during the held response.
+
+The loopback server sent the first 4 MiB of signed release B with its
+complete declared length and held the rest. Studio reported Downloading
+and wrote the exact prefix to its native temporary cache. Closing
+Updates left the transfer active. Normal AppImage close released the
+client socket while the first response was still unfinished, before
+server teardown. The temporary prefix remained on disk. The verified
+filename and cache metadata were absent at that point.
+
+On cold reopen, the same original AppImage reported `idle` without
+contacting the feed and reopened the exact saved Project and prompt.
+Explicit Check and Download started a full request without a Range
+header. It replaced the incomplete entry with the verified 147,168,285
+byte release B. The full SHA-256 and SHA-512 matched the signed release,
+and the temporary name was absent. Each lifetime closed with code zero.
+The original AppImage, stage, backup and lock stayed exact. This covers
+process-exit interruption. An active-app Download Cancel remains outside
+the delivered flow.
+
+The bounded AppImage runner and 645 application-update tests passed.
+One test for unsupported host platforms was skipped on Linux x64.
+Scoped ESLint, syntax checks and the desktop AppImage build passed.
+`runs/packaged-recovery-action/20261129-download-interrupt-r1` records
+the closed Projects and SQLite snapshots, held-transfer and cache
+witnesses, and normal physical exit receipts. Replay by preparing
+the signed two-package fixture with `--kde-save` and running the
+private KDE qualifier with `--kde-interrupt-download`.
+
+The independent readback verified both signed AppImages, 42 compiled
+members per image, the exact cache body, six original image and stage
+witnesses, both closed SQLite/Project pairs and 16 exited process
+identities. It rederived the captured prefix hash from signed B. The
+socket close and lack of startup requests are observations from the
+native fixture before its server teardown. The exact signed metadata,
+cache information and closed data snapshots were retained. Removing
+the owned package and application scratch reclaimed 1,365,925,888
+allocated bytes.

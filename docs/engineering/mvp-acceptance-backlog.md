@@ -19,7 +19,8 @@ the positives. A separate TXT control left the apple visible under an
 image-wide weighted negative in Studio and in the current Invoke denoiser.
 The table-only and wall-only Smart Inpaint recipes preserved all protected
 pixels in Studio and installed InvokeAI. Both engines failed useful insertion.
-Clearing the wall-star negative in InvokeAI still failed the star criterion.
+The wall-star criterion also failed in InvokeAI with an empty negative
+at both tested denoising strengths.
 Explicit Refresh and indexed restart passed local
 256-project checks. Early selection, preview and Open also passed with
 one workspace. Broader complete-discovery performance remains open in step 2.
@@ -68,6 +69,11 @@ environment and remaining limits, and update the current stage and next run.
         stayed intact. The wall had letter-like fragments, and useful
         insertion remains open.
         [Empty-negative control](./phase-4-illustrious-smart-tabletop-research.md#wall-star-with-an-empty-negative)
+  - [x] Ran the same empty-negative wall-star recipe at full denoising
+        strength in installed InvokeAI. The queue completed all 25 steps
+        and kept the mask and protected pixels exact. No recognizable
+        yellow star appeared.
+        [Full-strength Smart Inpaint](./phase-4-illustrious-smart-tabletop-research.md#wall-star-at-full-denoising-strength)
   - [x] Checked responsiveness to the Anima apple negative across the full
         image. The apple remained recognizable with the image-wide phrase
         and both earlier local assignments. The local suppression gate
@@ -342,6 +348,10 @@ environment and remaining limits, and update the current stage and next run.
         HTTP 503. Explicit Retry fetched the same signed B. KDE saved it
         to a fresh path and the copy reopened the exact Project revision.
         [Retry after a failed artifact download](./phase-5-public-appimage-recovery-research.md#retry-download-of-a-signed-recovery-appimage)
+  - [x] Normal AppImage exit during a held signed download closed the
+        incomplete response. Cold Open preserved the exact saved Project.
+        Check and Download then fetched and verified the full release.
+        [Exit during a signed download](./phase-5-application-update-download-research.md#quit-during-a-signed-download-and-download-again-after-restart)
   - [x] SIGKILL after fresh-path publication and before private-link
         removal preserved both exact names of the published inode.
         Current-source capture refused the two-link file. A fresh

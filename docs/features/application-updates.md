@@ -295,6 +295,10 @@ drain is qualified. Check and status reads never initiate a download. Installati
 remains absent; automatic download/install-on-quit are explicitly disabled. The
 default build is unavailable until its own publisher configuration is supplied.
 The earlier Download checkpoint verifies integrity relative to metadata.
+During normal app exit an incomplete signed transfer stops with the
+process. After a cold launch, Check and Download are explicit again.
+The AppImage qualification held a real response and verified a new full
+transfer from the same signed source. [Exit during Download](../engineering/phase-5-application-update-download-research.md#quit-during-a-signed-download-and-download-again-after-restart)
 [Signed release trust](../engineering/phase-5-application-release-trust-research.md)
 adds the declaration/keyring and private artifact consumer described above; Root
 confirms 190 targeted and 323 browser PASS, typecheck/build and partitioned full
