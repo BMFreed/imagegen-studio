@@ -81,9 +81,14 @@ const homeRecoveryRecoverMode = process.env.IMAGEGEN_HOME_RECOVERY_RECOVER
 const homeRecoveryUnavailableMode = process.env.IMAGEGEN_HOME_RECOVERY_UNAVAILABLE
 const homeRecoveryRecover = homeRecoveryRecoverMode === 'staging'
 const homeRecoveryUnavailable = homeRecoveryUnavailableMode === 'staging'
-const homeRecoveryDiscard = homeRecoveryDiscardMode === '1' || homeRecoveryDiscardMode === 'staging'
+const homeRecoveryCombined = homeRecoveryDiscardMode === 'combined'
+const homeRecoveryDiscard =
+  homeRecoveryDiscardMode === '1' || homeRecoveryDiscardMode === 'staging' || homeRecoveryCombined
 const homeRecoveryStaging =
-  homeRecoveryDiscardMode === 'staging' || homeRecoveryRecover || homeRecoveryUnavailable
+  homeRecoveryDiscardMode === 'staging' ||
+  homeRecoveryCombined ||
+  homeRecoveryRecover ||
+  homeRecoveryUnavailable
 const homeRecoveryDecision = homeRecoveryUnavailable
   ? 'unavailable'
   : homeRecoveryRecover
@@ -102,7 +107,7 @@ assert.ok(
       offlineProject === 'home-recovery-keyboard' &&
       kdeChooser &&
       homeRecoveryDecision !== null),
-  'Use only one private KDE Home recovery mode: DISCARD=1 or staging, RECOVER=staging, or UNAVAILABLE=staging.',
+  'Use only one private KDE Home recovery mode: DISCARD=1, staging or combined, RECOVER=staging, or UNAVAILABLE=staging.',
 )
 const homeScale = offlineProject === 'home-scale'
 const updatesKeyboard = offlineProject === 'application-updates-keyboard'
@@ -698,11 +703,13 @@ const offlineProjectScope = {
     ? 'Stock AppImage opens the saved Project while staging is unavailable, then keeps the exact recovery bytes across normal close and a cold restart.'
     : homeRecoveryRecover
       ? 'Stock AppImage restores the selected Project’s exact temporary results by native keyboard, then checks explicit clean close and cold reopen.'
-      : homeRecoveryStaging
-        ? 'Stock AppImage discards the selected Project’s staged generation results without a document shadow through native keyboard input and reopens its exact saved Project.'
-        : homeRecoveryDiscard
-          ? 'Stock AppImage discards only the selected Project recovery through native keyboard input and reopens the exact saved Project.'
-          : 'Packaged Home opens by keyboard and Recovery contains and returns focus at the native minimum window size.',
+      : homeRecoveryCombined
+        ? 'Stock AppImage discards the selected Project’s autosave shadow and staged candidates together through native keyboard input and reopens its exact saved Project.'
+        : homeRecoveryStaging
+          ? 'Stock AppImage discards the selected Project’s staged generation results without a document shadow through native keyboard input and reopens its exact saved Project.'
+          : homeRecoveryDiscard
+            ? 'Stock AppImage discards only the selected Project recovery through native keyboard input and reopens the exact saved Project.'
+            : 'Packaged Home opens by keyboard and Recovery contains and returns focus at the native minimum window size.',
   'application-updates-keyboard':
     'Stock AppImage exercises the application Updates dialog with native keyboard input on its unavailable publisher path.',
   'home-scale':
@@ -2261,7 +2268,8 @@ async function runOwnedProjectProfile() {
       return await fixture.runPackagedHomeRecoveryKeyboard({
         ...args,
         decision: homeRecoveryDecision,
-        stageOnly: homeRecoveryStaging,
+        stageOnly: homeRecoveryStaging && !homeRecoveryCombined,
+        combined: homeRecoveryCombined,
       })
     }
     if (updatesKeyboard) {

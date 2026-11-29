@@ -607,6 +607,7 @@ const runtimeError = ref<string | null>(null)
 const runtimeActionError = ref<string | null>(null)
 const runtimePending = ref<'check' | 'install' | 'repair' | null>(null)
 const applicationUpdatesOpen = ref(false)
+let applicationUpdatesTrigger: HTMLButtonElement | null = null
 const applicationUpdatesPending = ref(false)
 const applicationUpdatesDownloadPending = ref(false)
 const applicationUpdatesSnapshot = shallowRef<ApplicationUpdateSnapshot | null>(null)
@@ -6017,6 +6018,9 @@ function dismissApplicationUpdates(force = false) {
   if ((applicationUpdateInstallPending.value || applicationRecoverySavePending.value) && !force) {
     return
   }
+  if (force) {
+    applicationUpdatesTrigger = null
+  }
   ++applicationUpdateInstallRequest
   applicationUpdateInstallPending.value = false
   applicationRecoverySavePending.value = false
@@ -6028,6 +6032,27 @@ function dismissApplicationUpdates(force = false) {
   applicationUpdatesPending.value = false
   applicationUpdatesDownloadPending.value = false
   clearApplicationUpdatePreview()
+}
+
+async function restoreApplicationUpdatesFocus() {
+  if (applicationUpdatesOpen.value) {
+    return
+  }
+  const trigger = applicationUpdatesTrigger
+  applicationUpdatesTrigger = null
+  const epoch = applicationUpdatesEpoch
+  // Naive's trap can return to its mount-time element again on unmount.
+  await nextTick()
+  if (
+    !rendererDisposed &&
+    !windowClosePending.value &&
+    !applicationUpdatesOpen.value &&
+    epoch === applicationUpdatesEpoch &&
+    trigger?.isConnected &&
+    !trigger.disabled
+  ) {
+    trigger.focus({ preventScroll: true })
+  }
 }
 
 async function saveApplicationRecovery(version: string) {
@@ -6284,7 +6309,7 @@ async function downloadApplicationUpdate(availableVersion: string) {
   }
 }
 
-function openApplicationUpdates() {
+function openApplicationUpdates(trigger: HTMLButtonElement | null) {
   if (
     rendererDisposed ||
     windowClosePending.value ||
@@ -6293,6 +6318,7 @@ function openApplicationUpdates() {
   ) {
     return
   }
+  applicationUpdatesTrigger = trigger
   applicationUpdatesOpen.value = true
   clearApplicationUpdatePreview()
   applicationUpdatesSnapshot.value = null
@@ -7035,6 +7061,7 @@ onBeforeUnmount(() => {
           :recoverySavePending="applicationRecoverySavePending"
           :recoverySaved="applicationRecoverySaved"
           :snapshot="applicationUpdatesSnapshot"
+          @afterLeave="restoreApplicationUpdatesFocus"
           @check="checkApplicationUpdates()"
           @dismiss="dismissApplicationUpdates"
           @download="downloadApplicationUpdate"

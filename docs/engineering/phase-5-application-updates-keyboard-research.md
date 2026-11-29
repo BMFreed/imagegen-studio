@@ -157,9 +157,8 @@ names, forward and reverse Tab focus, and return to Help after Escape
 and Close. The 900×620 capture shows both actions and visible focus.
 
 The harness uses Orca's installed event loop on a private runtime and
-session bus. Speech synthesis is disabled and the test checks Orca's
-generated text. Audible delivery and desktop-session interoperability
-remain open. AppImage and Orca exited normally. Independent readback
+session bus. This run disables synthesis and checks Orca's generated
+text. AppImage and Orca exited normally. Independent readback
 recomputed the package and source pins, matched the announcement to the
 raw speech log and native key sequence, and verified the system tree and
 physical exit. Evidence is under
@@ -167,3 +166,67 @@ physical exit. Evidence is under
 The AppImage and temporary profile were released after the candidate
 export run returned its package lease. The speech log, native trace,
 screenshots and verified closed SQLite copy remain available.
+
+### Synthesized audio and focus after dismissal
+
+The `orca-audio` mode starts the installed Speech Dispatcher 0.12.1 and
+eSpeak NG in the private session. It configures only the ALSA File and
+Null plugins, so synthesized PCM is retained without connecting to the
+user's sound server or speakers. The fixture matches the post-Return
+Orca utterance, strips SSML word marks for the text comparison, and
+requires the same output-module command to finish normally before the
+first separate AT-SPI query. It then extracts the exact PCM range from
+the private recording using the ALSA byte counts. See
+[Speech Dispatcher audio configuration](https://github.com/brailcom/speechd/blob/master/doc/speech-dispatcher.texi)
+and [ALSA PCM plugins](https://www.alsa-project.org/alsa-doc/alsa-lib/pcm_plugins.html#pcm_plugins_file).
+
+Two attempts used the stock `ae719af4` AppImage. In the first, Orca's
+default Say All on the initial document load began just after the dialog
+announcement and interrupted it. The fixture now waits for Orca to
+handle that first document-load event with its default preferences.
+The second attempt synthesized the full announcement, 459,266 bytes
+of mono 16-bit PCM at 22,050 Hz. It kept both Tab cycles in the dialog,
+then returned to **Open Home** on Escape. Both DOM focus and the native
+tree confirmed the wrong target. The opening Return trace had captured
+Open Home as the incidental active element immediately before the
+modal opened from Help. The browser control reproduces the same wrong
+focus by switching that incidental element before mount. A first fix
+after the visibility update still failed the browser assertion after
+the modal unmounted.
+
+Naive's modal delegates restoration to vueuc, which stores the active
+element at trap mount and can restore it again at transition teardown.
+The application captures the actual Help trigger when selecting the
+menu item and restores it after the modal leaves. A forced app close
+clears that return target. A reopened dialog or disconnected trigger
+cannot receive restoration from the old dismissal.
+
+The current InvokeAI checkout at `64ff2c600f04d220e470fdaeec570bd402af42a7`
+uses explicit final focus for its command palette in
+`invokeai/frontend/webv2/src/workbench/palette/CommandPaletteDialog.tsx`
+and `paletteStore.ts`. Its `invokeai/frontend/webv2/src/platform/ui/Menu.tsx`
+also retains the actual menu anchor. Studio applies the same focus
+ownership to the existing Naive modal lifecycle.
+
+The final AppImage (SHA-256
+`9e7d1ad2ae34c7ad3b40dda60a1a2d722510b1311ffa1fb49b84b96e38c0cdb0`)
+passed both native Tab cycles and returned visible focus to Help on
+Escape and keyboard Close. The final native opening had Help focused
+at mount. The browser control injects the different mount-time focus
+for both dismissal paths and checks Help after the modal is removed.
+The private WAV contains the complete 10.406-second Updates announcement
+with the version and unavailable status. It uses 458,888 PCM bytes
+from the exact application session. AppImage, Orca and Speech Dispatcher
+exited normally. Physical speaker output and other desktop or
+screen-reader combinations remain open.
+
+The full prototype suite passed all 386 tests with two workers, including
+the two-path focus regression. Typecheck, changed-file lint, the desktop
+build and AppImage packaging passed. Independent native readback matched
+the PCM to the WAV and verified all 42 embedded files, 24 trusted keys,
+seven native tree observations and 17 exited processes.
+
+The two native failures, two browser failures and final result are under
+`runs/packaged-application-updates-keyboard/20261130-r5` through
+`20261130-r8`. The final run retains `updates-announcement.wav`, the
+raw speech and keyboard traces and the exact source and package pins.

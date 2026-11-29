@@ -30,6 +30,7 @@ const props = defineProps<{
 }>()
 const show = defineModel<boolean>('show', { required: true })
 const emit = defineEmits<{
+  afterLeave: []
   check: []
   dismiss: []
   download: [availableVersion: string]
@@ -201,6 +202,7 @@ function close() {
     :maskClosable="false"
     :show
     :zIndex="AppLayer.dialog"
+    @afterLeave="$emit('afterLeave')"
     @update:show="!$event && close()"
   >
     <NCard

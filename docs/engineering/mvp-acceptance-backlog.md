@@ -167,9 +167,14 @@ environment and remaining limits, and update the current stage and next run.
   - [x] On a stock AppImage launch in isolated KDE Wayland, Orca enabled
         accessibility and generated the Updates title and unavailable
         status before the first separate accessibility probe. The native
-        tree confirmed both action names and return to Help. Audible
-        delivery and desktop-session interoperability remain open.
+        tree confirmed both action names and return to Help.
         [Stock launch with Orca](./phase-5-application-updates-keyboard-research.md#stock-launch-with-orca)
+  - [x] Orca, Speech Dispatcher and eSpeak NG produced the complete
+        Updates announcement in a private audio capture. The corrected
+        AppImage returns to Help on Escape and Close. A browser control
+        verifies the same return when another chrome action had focus
+        at mount. Physical audio output and other desktops remain open.
+        [Audio capture and focus fix](./phase-5-application-updates-keyboard-research.md#synthesized-audio-and-focus-after-dismissal)
   - [x] The AppImage restores visible focus to Save after KDE cancels
         recovery publication and moves it to Close after success. The
         browser checks also verify refusals and preserve an explicit
@@ -194,6 +199,12 @@ environment and remaining limits, and update the current stage and next run.
         retained its candidate, all three completed queue records remained,
         and cold Open preserved the selected Project's accepted Raster.
         [Staging-only Recovery Discard](./phase-5-packaged-home-recovery-wayland-keyboard-research.md#discard-temporary-generation-results-without-an-autosave-shadow)
+  - [x] When both recovery sources were present, Escape and Cancel kept
+        the dirty drafts and staged candidates. Explicit keyboard
+        Discard removed the selected draft and both of its staging
+        sessions. Cold Open kept the accepted Raster and the neighbor's
+        recovery stayed available.
+        [Combined Recovery Discard](./phase-5-packaged-home-recovery-wayland-keyboard-research.md#discard-a-dirty-draft-and-staged-results-together)
   - [x] Keyboard Recover reopened the saved Project and served both exact
         temporary PNGs. Escape preserved them when closing was canceled.
         Explicit Discard and Close revoked their URLs, preserved the

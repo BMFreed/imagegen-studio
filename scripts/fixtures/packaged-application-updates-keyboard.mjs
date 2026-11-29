@@ -132,7 +132,7 @@ export async function runPackagedApplicationUpdatesKeyboard({
   const atspi = process.env.IMAGEGEN_APPLICATION_UPDATES_ATSPI
   assert.ok(
     atspi === undefined ||
-      (['1', 'forced', 'orca', 'orca-forced'].includes(atspi) && strict === '1'),
+      (['1', 'forced', 'orca', 'orca-forced', 'orca-audio'].includes(atspi) && strict === '1'),
   )
   const proofPath = path.join(path.dirname(root), 'package-proof.json')
   assert.equal(await realpath(proofPath), proofPath)
@@ -153,8 +153,10 @@ export async function runPackagedApplicationUpdatesKeyboard({
   const tracePath = path.join(root, 'application-updates-keyboard.ndjson')
   await writeFile(tracePath, '', { flag: 'wx', mode: 0o600 })
   const record = async (entry) => await appendFile(tracePath, JSON.stringify(entry) + '\n')
-  const usesOrca = atspi === 'orca' || atspi === 'orca-forced'
+  const capturesAudio = atspi === 'orca-audio'
+  const usesOrca = capturesAudio || atspi === 'orca' || atspi === 'orca-forced'
   const speechLog = path.join(path.dirname(root), 'orca-debug.log')
+  const dispatcherLog = path.join(path.dirname(root), 'speech-dispatcher/speech-dispatcher.log')
   const accessibility = atspi
     ? {
         rendererAccessibilityForced: atspi === 'forced' || atspi === 'orca-forced',
@@ -164,6 +166,7 @@ export async function runPackagedApplicationUpdatesKeyboard({
         observations: [],
       }
     : null
+  if (capturesAudio) assert.equal(accessibility.status.capture.output, 'alsa-file')
   const state = await launch('application-updates-keyboard')
   const { page } = state
   const help = page.getByRole('button', { exact: true, name: 'Help menu' })
@@ -241,6 +244,17 @@ export async function runPackagedApplicationUpdatesKeyboard({
   try {
     const input = await connectNativeInput(state, record, root)
     await input.resize(900, 620)
+    if (capturesAudio) {
+      // The initial Chromium document load can start Orca's default Say All.
+      // Let it reach the screen reader before opening a separate dialog.
+      const startupLoad = /FINISHED [^\n]*OBJECT EVENT DOCUMENT:LOAD-COMPLETE/
+      await expect
+        .poll(async () => startupLoad.test(await readFile(speechLog, 'utf8')), {
+          message: 'Orca did not finish handling the initial document load.',
+          timeout: 8_000,
+        })
+        .toBe(true)
+    }
     async function openKeyboard(captureSpeech = false) {
       for (let count = 0; count < 60; count++) {
         if (await help.evaluate((element) => document.activeElement === element)) break
@@ -254,14 +268,16 @@ export async function runPackagedApplicationUpdatesKeyboard({
       await input.press('Return', 'open-help')
       await expect(option).toBeVisible()
       await input.press('Down', 'select-updates-menu-option')
-      const speechOffset = captureSpeech ? (await readFile(speechLog)).length : null
+      const offset = captureSpeech ? (await lstat(speechLog)).size : null
+      const playbackOffset =
+        captureSpeech && capturesAudio ? (await lstat(dispatcherLog)).size : null
       await input.press('Return', 'open-application-updates')
       await expect(dialog).toBeVisible()
       await expect(unavailable).toBeVisible()
       await expect(unavailableCopy).toBeVisible()
       await expect(checkAgain).toBeEnabled()
       await expect(dialog.getByRole('button')).toHaveCount(2)
-      return speechOffset
+      return { offset, playbackOffset }
     }
     async function returnedToHelp(choice) {
       await expect(dialog).toBeHidden()
@@ -276,7 +292,7 @@ export async function runPackagedApplicationUpdatesKeyboard({
       await readAtspi(`after-${choice}`, false, 'Help menu')
     }
 
-    const speechOffset = await openKeyboard(usesOrca)
+    const { offset: speechOffset, playbackOffset } = await openKeyboard(usesOrca)
     ariaModal = await dialog.getAttribute('aria-modal')
     // Do not request a CDP accessibility tree in the real Orca lane.
     // The system tree must be observable without a DevTools AX client.
@@ -344,6 +360,45 @@ export async function runPackagedApplicationUpdatesKeyboard({
         .toBe(true)
         .catch(() => {})
       accessibility.spokenBeforeAtspiProbe = { offset: speechOffset, line: line ?? null }
+      if (capturesAudio) {
+        let command
+        await expect
+          .poll(
+            async () => {
+              const log = (await readFile(dispatcherLog)).subarray(playbackOffset).toString('utf8')
+              const spoken = log.matchAll(
+                /Command sent to output module: \|<speak>[^\r\n]*<\/speak>\|/g,
+              )
+              const found = [...spoken].find(([entry]) =>
+                /Application Updates .*Updates unavailable/.test(entry.replace(/<[^>]+>/g, '')),
+              )
+              if (!found) return false
+              const playback = log.slice(found.index + found[0].length)
+              const end = playback.indexOf('ALSA: End of playback on ALSA')
+              if (end < 0) return false
+              const segment = playback.slice(0, end)
+              if (
+                !/ALSA: \d+ bytes to be played/.test(segment) ||
+                !segment.includes('Event from output module while speaking: |702 END') ||
+                segment.includes('Event from output module while speaking: |703 STOP')
+              )
+                return false
+              command = found[0]
+              return true
+            },
+            { timeout: 5_000 },
+          )
+          .toBe(true)
+          .catch(() => {})
+        accessibility.spokenBeforeAtspiProbe.playback = {
+          offset: playbackOffset,
+          command: command ?? null,
+        }
+        check(
+          Boolean(command),
+          'Speech Dispatcher did not complete ALSA playback of the Updates announcement.',
+        )
+      }
       await record({ phase: 'updates-orca-speech', ...accessibility.spokenBeforeAtspiProbe })
       check(Boolean(line), 'Orca did not announce the Updates dialog.')
     }

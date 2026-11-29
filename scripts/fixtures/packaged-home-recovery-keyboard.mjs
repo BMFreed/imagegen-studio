@@ -323,7 +323,14 @@ async function assertRecoveryActions(dialog) {
   return geometry
 }
 
-async function prepareRecoveryNeighbor(root, workspace, autosave, shadow, identity, bbox) {
+async function prepareRecoveryNeighbor(
+  root,
+  workspace,
+  autosave,
+  shadow,
+  identity,
+  { bbox, withShadow },
+) {
   const filename = path.join(workspace, `${neighborTitle}.igs`)
   const session = await ProjectSession.create(
     filename,
@@ -338,9 +345,8 @@ async function prepareRecoveryNeighbor(root, workspace, autosave, shadow, identi
   )
   const saved = session.document
   const directory = path.join(autosave, rawPathDerivedProjectRecoveryKey(filename))
-  const recovery = bbox
-    ? { witness: [], dirtyRevision: null }
-    : await prepareRecoveryShadow(
+  const recovery = withShadow
+    ? await prepareRecoveryShadow(
         root,
         filename,
         directory,
@@ -348,6 +354,7 @@ async function prepareRecoveryNeighbor(root, workspace, autosave, shadow, identi
         await readIgsPackage(filename),
         'prepared-neighbor-shadow',
       )
+    : { witness: [], dirtyRevision: null }
   const savedCopy = path.join(root, 'recovery-neighbor-prepared.igs')
   await copyFile(filename, savedCopy, constants.COPYFILE_EXCL)
   const original = await identity(filename)
@@ -404,6 +411,7 @@ async function prepareStagedRecovery({
   neighbor,
   identity,
   distinctCandidates,
+  retainManifests,
 }) {
   // Replay retained ordinary inference bytes through the current queue and staging owners.
   // The stock consumer starts offline and never opens a model file or requests inference.
@@ -505,7 +513,25 @@ async function prepareStagedRecovery({
     ]
     const preserved = await publish(neighbor.filename, ...control)
     assert.equal(new Set([...selected, preserved].map((item) => item.stagingSessionId)).size, 3)
-    return { selected, preserved, sources, evidence: await identity(evidence) }
+    const retainedManifests = []
+    if (retainManifests) {
+      const directory = path.join(root, 'prepared-staging-manifests')
+      await mkdir(directory, { mode: 0o700 })
+      for (const { manifest, stagingSessionId } of [...selected, preserved]) {
+        const retainedPath = path.join(directory, `${stagingSessionId}.json`)
+        await copyFile(manifest.path, retainedPath, constants.COPYFILE_EXCL)
+        const retained = await identity(retainedPath)
+        assert.deepEqual(retained, { ...manifest, path: retainedPath })
+        retainedManifests.push(retained)
+      }
+    }
+    return {
+      selected,
+      preserved,
+      sources,
+      evidence: await identity(evidence),
+      ...(retainManifests && { retainedManifests }),
+    }
   } finally {
     await database.close()
   }
@@ -884,6 +910,7 @@ export async function runPackagedHomeRecoveryKeyboard({
   identity,
   decision = null,
   stageOnly = false,
+  combined = false,
 }) {
   assert.ok(
     decision === null ||
@@ -891,6 +918,8 @@ export async function runPackagedHomeRecoveryKeyboard({
       ((decision === 'recover' || decision === 'unavailable') && stageOnly),
   )
   assert.ok(!stageOnly || decision)
+  assert.ok(!combined || (decision === 'discard' && !stageOnly))
+  const withStaging = stageOnly || combined
   const recovering = decision === 'recover'
   const candidateExportMode = process.env.IMAGEGEN_HOME_RECOVERY_EXPORT_CANDIDATE
   const exportCandidate = candidateExportMode === '1'
@@ -966,16 +995,12 @@ export async function runPackagedHomeRecoveryKeyboard({
     witness,
   })
   const neighbor = decision
-    ? await prepareRecoveryNeighbor(
-        root,
-        workspace,
-        autosave,
-        shadow,
-        identity,
-        stageOnly ? base.project.primaryBbox : undefined,
-      )
+    ? await prepareRecoveryNeighbor(root, workspace, autosave, shadow, identity, {
+        bbox: withStaging ? base.project.primaryBbox : undefined,
+        withShadow: !stageOnly,
+      })
     : null
-  const preparedStaging = stageOnly
+  const preparedStaging = withStaging
     ? await prepareStagedRecovery({
         appData,
         root,
@@ -983,13 +1008,14 @@ export async function runPackagedHomeRecoveryKeyboard({
         project,
         neighbor,
         identity,
-        distinctCandidates: exportCandidate,
+        distinctCandidates: exportCandidate || combined,
+        retainManifests: combined,
       })
     : null
-  const beforeStageRecovery = stageOnly
+  const beforeStageRecovery = withStaging
     ? await retainOwnStore('before-stage-recovery', filename)
     : null
-  const storageBaseline = stageOnly
+  const storageBaseline = withStaging
     ? stagingSnapshot(beforeStageRecovery.databaseFiles[0].path, true)
     : null
   if (preparedStaging) {
@@ -1077,6 +1103,12 @@ export async function runPackagedHomeRecoveryKeyboard({
   const trigger = selection(page)
   const dismissals = []
 
+  const assertNeighborBytes = async () => {
+    assert.deepEqual(await identity(neighbor.filename), neighbor.original)
+    const { dev, ino } = await regularFile(neighbor.filename)
+    assert.deepEqual([String(dev), String(ino)], [neighbor.device, neighbor.inode])
+  }
+
   const assertPreserved = async () => {
     assert.equal(await page.getByRole('tab', { name: title, exact: true }).count(), 0)
     assert.deepEqual(indexSnapshot(database), baseline)
@@ -1086,6 +1118,7 @@ export async function runPackagedHomeRecoveryKeyboard({
     await assertOriginalBytes(project, identity)
     const now = await regularFile(project)
     assert.deepEqual([now.dev, now.ino], [originalFile.dev, originalFile.ino])
+    if (combined) await assertNeighborBytes()
   }
 
   const assertDismissals = () => {
@@ -1108,6 +1141,19 @@ export async function runPackagedHomeRecoveryKeyboard({
           exact: false,
         }),
       ).toBeVisible()
+    if (combined) {
+      await expect(
+        modal.getByText('Unsaved Project changes are available for recovery.'),
+      ).toBeVisible()
+      await expect(
+        modal.getByText(
+          "Discard Recovery removes this project's unsaved changes and all temporary",
+          {
+            exact: false,
+          },
+        ),
+      ).toBeVisible()
+    }
     const cancel = modal.getByRole('button', { name: 'Cancel', exact: true })
     await expect(cancel).toBeFocused()
     const ariaModal = await modal.getAttribute('aria-modal')
@@ -1177,7 +1223,7 @@ export async function runPackagedHomeRecoveryKeyboard({
     await assertOpened(second, id)
     await expect(modal).toHaveCount(0)
     const assertNoTemporaryResults = async (state) => {
-      if (!stageOnly) return
+      if (!withStaging) return
       const results = await state.page.evaluate(
         (projectId) => globalThis.api.projects.listGenerationResults(projectId),
         id,
@@ -1196,9 +1242,7 @@ export async function runPackagedHomeRecoveryKeyboard({
           discarded,
           identity,
         )
-      assert.deepEqual(await identity(neighbor.filename), neighbor.original)
-      const { dev, ino } = await regularFile(neighbor.filename)
-      assert.deepEqual([String(dev), String(ino)], [neighbor.device, neighbor.inode])
+      await assertNeighborBytes()
       await assertOriginalBytes(original.path, identity)
       await assertOriginalBytes(project, identity)
       const selected = await regularFile(project)
@@ -1320,6 +1364,7 @@ export async function runPackagedHomeRecoveryKeyboard({
       cold,
       neighbor: { id: neighborId, ...neighbor },
       ...(preparedStaging && { staging: { ...preparedStaging, beforeStageRecovery } }),
+      ...(combined && { combined: { selectedDirtyRevision: dirtyRevision } }),
     }
     return {
       saved,

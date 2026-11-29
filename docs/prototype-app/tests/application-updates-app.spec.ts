@@ -429,6 +429,37 @@ async function openUpdates(page: Page) {
   await expect(dialog(page)).toBeVisible()
 }
 
+test('Updates returns focus to Help when another chrome action had focus at modal mount', async ({
+  page,
+}) => {
+  await mountUpdatesApp(page)
+  const help = page.getByRole('button', { exact: true, name: 'Help menu' })
+  const option = page.getByText('Check for Updates…', { exact: true })
+  const modal = dialog(page)
+
+  for (const dismissal of ['escape', 'close']) {
+    await help.click()
+    await expect(option).toBeVisible()
+    await option.evaluate((element) => {
+      const home = document.querySelector<HTMLButtonElement>('button[aria-label="Open Home"]')
+      if (!home) {
+        throw new Error('Missing the Home action.')
+      }
+      home.focus()
+      if (document.activeElement !== home) {
+        throw new Error('Could not focus the Home action.')
+      }
+      ;(element as HTMLElement).click()
+    })
+    await expect(modal).toBeVisible()
+    await (dismissal === 'escape'
+      ? page.keyboard.press('Escape')
+      : modal.getByRole('button', { exact: true, name: 'Close' }).click())
+    await expect(page.locator('.application-updates-modal')).toHaveCount(0)
+    await expect(help).toBeFocused()
+  }
+})
+
 async function calls(page: Page) {
   return await page.evaluate(() => {
     const {

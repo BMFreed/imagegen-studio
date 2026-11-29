@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Photo as ImageIcon } from '@vicons/tabler'
 import { NButton, NDropdown, NIcon } from 'naive-ui'
-import { computed } from 'vue'
+import { computed, useTemplateRef } from 'vue'
 
 import logoUrl from '../../../docs/assets/brand/imagegen-studio-logo-horizontal-no-bg.svg'
 
@@ -15,7 +15,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   acceptedResults: []
-  applicationUpdates: []
+  applicationUpdates: [trigger: HTMLButtonElement | null]
   exportImage: [region: 'bbox' | 'canvas']
   home: []
   models: []
@@ -24,6 +24,12 @@ const emit = defineEmits<{
   redo: []
   undo: []
 }>()
+const helpButton = useTemplateRef<InstanceType<typeof NButton>>('helpButton')
+
+function selectApplicationUpdates() {
+  const trigger = helpButton.value?.$el
+  emit('applicationUpdates', trigger instanceof HTMLButtonElement ? trigger : null)
+}
 
 const fileOptions = computed(() => [
   { disabled: !props.canExportImage, key: 'canvas', label: 'Export As…' },
@@ -83,9 +89,9 @@ function selectEditAction(key: number | string) {
     <NDropdown
       :options="[{ key: 'application-updates', label: 'Check for Updates…' }]"
       trigger="click"
-      @select="$emit('applicationUpdates')"
+      @select="selectApplicationUpdates"
     >
-      <NButton aria-label="Help menu" class="chrome-menu" text>Help</NButton>
+      <NButton ref="helpButton" aria-label="Help menu" class="chrome-menu" text>Help</NButton>
     </NDropdown>
     <NButton
       aria-label="Open saved generations"

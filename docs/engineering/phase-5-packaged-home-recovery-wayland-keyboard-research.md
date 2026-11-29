@@ -198,6 +198,42 @@ AppImage in a separate profile. It passed all three normal lifetimes with
 the original autosave-only recipe and preserved the neighboring draft.
 Its receipts are under `runs/packaged-home-recovery-keyboard/20261129-r31`.
 
+### Discard a dirty draft and staged results together
+
+The stock AppImage from `ae719af4` (SHA-256
+`ad26194cc64304e45c550ba468da8fc21f0db5dd227411f161f3d906736e9b48`)
+ran `IMAGEGEN_HOME_RECOVERY_DISCARD=combined` on 2026-11-30. Both Projects
+had a dirty autosave shadow. Two completed staging sessions belonged to
+the selected Project, with distinct candidate bytes. One belonged to
+the neighbor.
+
+At 900×620, the real Recovery dialog described both sources of temporary
+data. Trusted Escape and focused Cancel preserved both shadows, all
+three staging sessions and the saved Projects. Trusted Enter on
+**Discard Recovery and Open Saved** removed the selected shadow and its
+two staging sessions, then opened the exact saved `.igs`. The neighbor's
+shadow, staging and saved file remained exact. After cold restart,
+normal Open preserved the selected saved revision and its accepted
+Raster. The native trace contains 106 trusted key events and three
+normal app exits.
+
+Fresh InvokeAI `64ff2c600f04d220e470fdaeec570bd402af42a7` reads covered
+`invokeai/frontend/webv2/src/workbench/projects/components/OpenProjectDialog.tsx`,
+`useProjectActions.ts`, `durableSyncedPersistence.ts`,
+`invokeai/app/api/routers/session_queue.py` and
+`invokeai/app/services/session_queue/session_queue_default.py`. InvokeAI
+hydrates a durable client draft and manages its queue through separate
+controls. The fixture exercises Studio's existing explicit Discard
+through the local Project shadow and staging owners.
+
+Independent readback checked all 42 embedded files, 1,150 production
+pins, both retained shadows, all three staged manifests and four closed
+SQLite bodies. Queue, receipt and seed counts stayed at 3, 3 and 2,
+respectively, with two exact selected-session tombstones and an empty
+acceptance journal. The runtime assertions checked the intermediate
+Escape and Cancel states. Compact witnesses are under
+`runs/packaged-home-recovery-keyboard/20261130-r6`.
+
 ## Recover temporary generation results and close explicitly
 
 The `IMAGEGEN_HOME_RECOVERY_RECOVER=staging` case uses the same staged-only
