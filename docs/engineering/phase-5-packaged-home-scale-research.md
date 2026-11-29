@@ -2009,3 +2009,66 @@ Replay with `IMAGEGEN_HOME_SCALE_PROGRESSIVE_SEARCH=1`,
 under the isolated Wayland launcher. The opt-in records
 `progressive-search.json` and reports an inconclusive early phase if
 discovery settles before a pending miss can be observed.
+
+### Complete discovery under two CPU quotas on Ryzen
+
+The current Ryzen 5 7600X host ran the ordinary startup fixture with
+an empty index, then with the closed index from that lifetime.
+Both profiles used the same stock AppImage built from `0cdc0516`,
+SHA-256 `418ab8ee950ea6173b402b5f6d9e797b3a66ee478c7a7df5da87373a660a79a5`.
+The embedded ASAR matched the unpacked build and the previous
+qualification package. The single ext4 workspace held 256 Projects
+with 1,024 distinct Raster bodies. Both runs used a private KDE
+Wayland QPainter session, a 4 GiB scope and zero swap. The test used
+the existing 120% scope quota first, then 400%. The first-card and
+all-card observers ran without early search, Open, preview or
+thumbnail timing interactions. The all-card boundary requires
+all exact titles and two renderer frames.
+
+| Boundary | 120% CPU | 400% CPU |
+| --- | ---: | ---: |
+| AppImage spawn to visible Home, fresh index | 3.02 s | 2.91 s |
+| AppImage spawn to first selectable page, fresh index | 7.71 s | 5.58 s |
+| AppImage spawn to all 256 cards, fresh index | 21.92 s | 12.83 s |
+| AppImage spawn to all 256 cards, indexed restart | 7.19 s | 5.38 s |
+| Manual Refresh after indexed restart | 3.84 s | 2.44 s |
+
+The first page showed 60 cards in each fresh profile. The enclosing
+scope recorded throttling in 904 of 1,032 CPU periods at 120% and
+zero of 712 at 400%. Those counters include fixture preparation
+and ordinary post-start interactions. Each cell is one observation
+in fixed order. The fixture creates its archives before spawn and
+the test does not clear the system cache. The pair shows shorter
+complete discovery with the larger test quota on this host. The
+per-stage CPU breakdown, speed target and supported host matrix
+remain open.
+
+The current InvokeAI checkout was clean at
+`64ff2c600f04d220e470fdaeec570bd402af42a7`. Projects read managed
+summaries through `invokeai/app/api/routers/projects.py::list_projects`,
+`services/project_records/project_records_default.py::list` and
+`services/shared/database/queries/projects.py::summaries` under
+`invokeai/app`. Gallery reads indexed pages via
+`services/gallery/gallery_default.py::list_items` and
+`services/shared/database/queries/gallery.py::page`. The closest
+file-scan comparison remains
+`services/fonts/fonts_default.py::_rescan_directory`, which checks
+size and exact content hash before reusing validation. Studio already
+uses that approach for saved Project indexing. The native pair uses
+the existing Project owners.
+
+Both runs passed Refresh, search and saved previews and closed cleanly
+twice. The independent readback checked 40 exited process identities,
+512 whole archives, identical ZIP member bodies across 256 paired
+Project slots, 256 archive witnesses per final index and all 30
+migrations in each closed database. Both scopes had zero OOM and
+zero swap. Peak scope memory was 3,050,487,808 and 3,362,865,152 bytes
+respectively.
+
+The individual receipts are under `runs/packaged-home-scale/20261129-r3`
+and `20261129-r4`. The serial plan, package and ASAR pins, combined
+timings and independent readback are under `20261129-envelope-package`.
+The retained data include the closed databases, a representative
+archive per case and the exact archive inventories. Cleanup released
+2,571,124,736 allocated bytes of owned profiles, scratch and the
+shared package.

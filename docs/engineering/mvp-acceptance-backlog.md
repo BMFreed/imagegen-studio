@@ -274,6 +274,13 @@ environment and remaining limits, and update the current stage and next run.
         query found the exact Project at completion. An absent name showed
         the settled empty state, and all 256 Projects survived cold restart.
         [Search during first discovery](./phase-5-packaged-home-scale-research.md#search-during-first-discovery)
+  - [x] Measured ordinary launch on the current Ryzen host with the same
+        AppImage and 256-Project fixture at two test CPU quotas. All
+        cards appeared in 21.92 s and 12.83 s from a fresh index, and
+        in 7.19 s and 5.38 s on indexed restart. Both profiles passed
+        archive and catalog readback. The speed target and supported
+        host coverage remain open.
+        [Current-host CPU quota comparison](./phase-5-packaged-home-scale-research.md#complete-discovery-under-two-cpu-quotas-on-ryzen)
 - [ ] **3. Finish interrupted application-update recovery.** Saving and
       launching a signed recovery copy and applying the next signed update from
       that path already passed locally. Manual archive procedures for
