@@ -104,3 +104,45 @@ check. Use [the private Wayland launcher](../../scripts/fixtures/packaged-projec
 inside the 4 GiB zero-swap scope with a 150-second ceiling. The final window,
 trace and database snapshots are under `20261121-r9` and `20261121-r10` in
 `runs/packaged-home-recovery-keyboard`.
+
+## Discard selected recovery and open saved
+
+The follow-up used the stock AppImage built from the `a095e60a` baseline
+with the Setup focus change. The AppImage SHA-256 was
+`6e8ecaa24aa83488b265bb51d246e6544ff8f2b860aea45729f1017f86b2c49e`.
+`IMAGEGEN_HOME_RECOVERY_DISCARD=1` extends the private Wayland Home replay
+above with a neighboring Project and a third cold launch.
+
+The fixture creates two real recovery shadows. The selected shadow changes
+the saved result-bearing NoobAI V Project's bounding box by eight pixels
+and advances its revision. The neighboring shadow also contains a distinct
+unsaved revision. Escape and Cancel leave both shadows intact. At 900×620,
+trusted Return opens Recovery and Tab gives Discard visible focus. Return
+opens the exact saved Project and physically removes its recovery shadow.
+The neighboring saved file and dirty shadow stay intact. A third, cold
+AppImage lifetime opens the selected Project via the keyboard without a
+Recovery dialog. All three applications close normally.
+
+The donor at `64ff2c600f04d220e470fdaeec570bd402af42a7` scopes durable draft
+settlement to the selected Project. The fresh source check covered
+`invokeai/frontend/webv2/src/workbench/projects/components/OpenProjectDialog.tsx`,
+its `useProjectActions.ts` caller path, and `durableSyncedPersistence.ts`
+(`hydrateProjectFromServer`, `hydrateProjectWithDraft`, `deleteDraft` and
+`resolveConflictDiscard`). Studio's equivalent uses the portable `.igs`
+as its saved authority in `project-service.ts` and removes the selected
+shadow through `project-autosave.ts`. This extension changes the fixture.
+
+The independent audit checked 42 embedded assets, 918 production source
+hashes, 23 native report pins, 106 trusted key events and 30 exited process
+identities. It verified all three closed SQLite stores and saved Project
+copies, physical absence of the selected shadow and its tombstones, and
+the preserved neighboring shadow and file identity. The native run peaked
+at 1,340,039,168 bytes with zero swap and OOM. The case covers project
+shadow settlement on KDE Wayland. Recovery of staged generation candidates
+and screen reader behavior require separate cases.
+
+The screenshots, closed stores, package proof, independent audit and launch
+receipt are retained under `runs/packaged-home-recovery-keyboard/20261129-r1`.
+After the native and browser processes exited, cleanup reclaimed 553,197,568
+allocated bytes from the owned build, scratch and profiles. The retained
+files' hashes matched across cleanup.

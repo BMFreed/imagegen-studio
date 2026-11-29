@@ -212,3 +212,30 @@ source hashes reconstruct `semantic-mutations.json`; `mutations.json` remains
 the original outer check receipt. No executed outcome or raw payload was lost.
 The subsequent full membership/byte audit and exact disposal completed. This
 finalization incident is not a semantic RED or independent audit.
+
+## Focus when Setup starts
+
+In the production renderer with a controlled runtime IPC peer, Tab and Enter
+selected Install. After the accepted operation reported running progress,
+Cancel was enabled and Chromium's active element was `BODY`. The reproduced
+regression failed at the assertion that Cancel held focus.
+
+The modal now remembers keyboard focus on Install or Repair together with
+the review token. When that operation first permits cancellation, it focuses
+the enabled Cancel button if focus has fallen back to the document body.
+The modal drops that intent on dismissal, submission end or a different
+operation. An explicit focus move is respected.
+
+The same test passed after the change. It verifies that Cancel holds visible
+focus, Enter requests cancellation exactly once for the active token, and
+the controlled operation settles as canceled. The 1280×720 screenshot shows
+a one-pixel outline at 9.03:1 against the adjacent surface across the sampled
+edge. The failing trace and passing screenshot are under
+`runs/runtime-setup-keyboard/{20261129-progress-red-r2,20261129-progress-green}`.
+The new case exercised Install in Chromium. Repair shares the same modal
+code. The native Setup result above covers the review before submission.
+
+Typecheck, changed-file lint, the app build and all 384 prototype tests
+passed. Playwright used two workers and peaked at 4,037,414,912 bytes
+in a 4 GiB scope with zero swap and OOM. The full test receipt is retained
+under `runs/packaged-home-recovery-keyboard/20261129-r1`.

@@ -89,6 +89,11 @@ environment and remaining limits, and update the current stage and next run.
         recognizable in Studio and under the current Invoke denoiser.
         The local-negative criterion stays open.
         [TXT negative control](./phase-4-anima-apple-negative-research.md#image-wide-negative-from-noise)
+  - [x] Tested image-wide color suppression on two separate vases in the
+        current Invoke denoiser. The left vase lost chroma. The reviewers
+        disagreed on the right, where measured chroma rose. The recipe
+        failed the prerequisite for testing local masks.
+        [Two-vase TXT control](./phase-4-anima-negative-spatial-utility-research.md#image-wide-chroma-scout-on-two-vases)
   - [x] Compared the failed Illustrious two-plinth assignment and swap
         with installed InvokeAI. Both engines failed recognizable
         placement on the held recipe.
@@ -155,6 +160,15 @@ environment and remaining limits, and update the current stage and next run.
         and Cancel. The returned outline measures 8.07:1 against the button
         fill. Browser controls also cover Repair and retained focus on Help.
         [Setup and Repair keyboard result](./phase-5-runtime-setup-ui-research.md#keyboard-dismissal-and-focus-return)
+  - [x] Starting Setup from the keyboard in Chromium gives the enabled
+        Cancel button visible focus. Enter sends one cancellation for that
+        operation. The sampled outline contrasts 9.03:1 with its surround.
+        [Setup progress focus](./phase-5-runtime-setup-ui-research.md#focus-when-setup-starts)
+  - [x] On the stock AppImage, keyboard Discard removed only the selected
+        Project's recovery draft and opened its saved revision. After cold
+        restart, the selected Project opened directly and the neighboring
+        recovery draft stayed intact.
+        [Recovery Discard result](./phase-5-packaged-home-recovery-wayland-keyboard-research.md#discard-selected-recovery-and-open-saved)
   - [x] On the stock AppImage, keyboard Clear history removed the completed
         row alone, then the exact failed and canceled rows after restart.
         Escape and Keep history preserved all inputs. The empty queue and

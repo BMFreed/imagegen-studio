@@ -3,7 +3,7 @@ import type { RuntimeSetupProgress } from '../../shared/runtime-setup-progress.j
 import type { RuntimeSetupMode, RuntimeSetupReview } from '../../shared/runtime-setup.js'
 
 import { NAlert, NButton, NCard, NModal, NProgress, NSpin } from 'naive-ui'
-import { computed } from 'vue'
+import { computed, useTemplateRef, watch } from 'vue'
 
 import { AppLayer } from '../../../docs/prototype-app/src/theme/app-layers.js'
 
@@ -17,6 +17,9 @@ const props = defineProps<{
 }>()
 const show = defineModel<boolean>('show', { required: true })
 const emit = defineEmits<{ cancelOperation: []; confirm: []; dismiss: [] }>()
+const confirmButton = useTemplateRef<InstanceType<typeof NButton>>('confirmButton')
+const cancelOperationButton = useTemplateRef<InstanceType<typeof NButton>>('cancelOperationButton')
+let pendingCancelFocus: string | null = null
 
 const title = computed(() =>
   props.mode === 'install' ? 'Set up image generation' : 'Repair image generation',
@@ -29,6 +32,27 @@ const canConfirm = computed(
 const cancelling = computed(() => props.cancelPending || props.progress?.state === 'cancelling')
 const canCancelOperation = computed(
   () => props.submitting && props.progress?.state === 'running' && !cancelling.value,
+)
+watch(
+  [show, () => props.submitting, () => props.progress?.operationId, canCancelOperation],
+  ([visible, submitting, operationId, canCancel]) => {
+    if (!visible || !submitting || (operationId && operationId !== pendingCancelFocus)) {
+      pendingCancelFocus = null
+      return
+    }
+    if (!pendingCancelFocus || !canCancel) {
+      return
+    }
+    pendingCancelFocus = null
+    // The focused review button leaves the modal before the operation can be canceled.
+    if (document.activeElement === document.body) {
+      const button = cancelOperationButton.value?.$el
+      if (button instanceof HTMLButtonElement && button.isConnected && !button.disabled) {
+        button.focus({ preventScroll: true })
+      }
+    }
+  },
+  { flush: 'post' },
 )
 const stageLabel = computed(() => {
   if (cancelling.value) {
@@ -92,6 +116,11 @@ function close() {
 
 function confirm() {
   if (canConfirm.value) {
+    const focused = document.activeElement
+    pendingCancelFocus =
+      focused?.matches(':focus-visible') && focused === confirmButton.value?.$el
+        ? (props.review?.token ?? null)
+        : null
     emit('confirm')
   }
 }
@@ -198,6 +227,7 @@ function formatBytes(bytes: number | null): string {
           <NButton
             v-if="submitting"
             key="n-button-1"
+            ref="cancelOperationButton"
             :disabled="!canCancelOperation"
             @click="cancel"
           >
@@ -207,6 +237,7 @@ function formatBytes(bytes: number | null): string {
           <NButton
             v-if="!submitting"
             key="n-button-3"
+            ref="confirmButton"
             :disabled="!canConfirm"
             type="primary"
             @click="confirm"

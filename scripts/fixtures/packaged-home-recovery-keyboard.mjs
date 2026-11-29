@@ -5,12 +5,14 @@ import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { copyFile, lstat, mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
 import { expect } from '@playwright/test'
 
 import { readIgsPackage } from '../../src/main/projects/igs-package.ts'
 import { rawPathDerivedProjectRecoveryKey } from '../../src/main/projects/project-identity.ts'
+import { ProjectSession } from '../../src/main/projects/project-session.ts'
 import { ProjectShadowStore } from '../../src/main/projects/project-shadow.ts'
 import { parseProjectDocumentV1 } from '../../src/shared/projects/project-schema.ts'
 import {
@@ -30,6 +32,7 @@ import {
 const execute = promisify(execFile)
 const title = 'Packaged trained noobai-v'
 const filename = 'Home keyboard recovery.igs'
+const neighborTitle = 'Independent Home Recovery'
 const dialogName = 'Recovery available'
 const actionNames = ['Cancel', 'Discard Recovery and Open Saved', 'Recover']
 const selection = (page) => page.getByRole('button', { name: `Select ${title}`, exact: true })
@@ -299,6 +302,49 @@ async function assertRecoveryActions(dialog) {
   return geometry
 }
 
+async function prepareRecoveryNeighbor(root, workspace, autosave, shadow, identity) {
+  const filename = path.join(workspace, `${neighborTitle}.igs`)
+  const session = await ProjectSession.create(filename, neighborTitle, {
+    placeholdersDir: fileURLToPath(
+      new URL('../../src/main/projects/placeholders/', import.meta.url),
+    ),
+    scratchDir: path.join(root, 'neighbor-scratch'),
+  })
+  const saved = session.document
+  const dirty = parseProjectDocumentV1({
+    ...saved,
+    documentRevision: randomUUID(),
+    primaryBbox: { ...saved.primaryBbox, x: saved.primaryBbox.x + 8 },
+  })
+  await shadow.write({ projectPath: filename, savedDocument: saved, document: dirty })
+  const directory = path.join(autosave, rawPathDerivedProjectRecoveryKey(filename))
+  const witness = await shadowFiles(directory, path.join(root, 'prepared-neighbor-shadow'))
+  assert.equal(witness.length, 2)
+  assert.equal(
+    (await shadow.inspect({ projectPath: filename, savedPackage: await readIgsPackage(filename) }))
+      .status,
+    'recoverable',
+  )
+  const savedCopy = path.join(root, 'recovery-neighbor-prepared.igs')
+  await copyFile(filename, savedCopy, constants.COPYFILE_EXCL)
+  const original = await identity(filename)
+  const retained = await identity(savedCopy)
+  assert.deepEqual(retained, { ...original, path: savedCopy })
+  const { dev, ino } = await regularFile(filename)
+  return {
+    filename,
+    directory,
+    witness,
+    original,
+    retained,
+    device: String(dev),
+    inode: String(ino),
+    documentId: saved.documentId,
+    savedRevision: saved.documentRevision,
+    dirtyRevision: dirty.documentRevision,
+  }
+}
+
 export async function runPackagedHomeRecoveryKeyboard({
   root,
   appData,
@@ -309,6 +355,7 @@ export async function runPackagedHomeRecoveryKeyboard({
   closeNormally,
   retainOwnStore,
   identity,
+  discardRecovery = false,
 }) {
   const proofPath = path.join(path.dirname(root), 'package-proof.json')
   const proof = JSON.parse(await readFile(proofPath, 'utf8'))
@@ -333,6 +380,7 @@ export async function runPackagedHomeRecoveryKeyboard({
   const workspace = path.join(appData, 'workspaces/Uncategorized')
   const database = path.join(appData, 'database/app.sqlite')
   const project = path.join(workspace, filename)
+  if (discardRecovery) assert.equal(appData, path.join(root, 'data/imagegen-studio'))
   await mkdir(workspace, { recursive: true, mode: 0o700 })
   assert.equal(await realpath(workspace), workspace)
   assert.deepEqual(await readdir(workspace), [])
@@ -381,11 +429,24 @@ export async function runPackagedHomeRecoveryKeyboard({
     dirtyRevision: dirty.documentRevision,
     witness,
   })
+  const neighbor = discardRecovery
+    ? await prepareRecoveryNeighbor(root, workspace, autosave, shadow, identity)
+    : null
 
   const second = await launch('recoverable-home-keyboard')
   const page = second.page
   const input = await connectNativeInput(second, record, root)
   await input.resize(900, 620)
+  let neighborId
+  if (neighbor) {
+    const { projects } = await readPorts(second)
+    assert.equal(projects.value.length, 2)
+    const other = projects.value.find((summary) => summary.title === neighborTitle)
+    assert.ok(other?.id && other.id !== id)
+    neighborId = other.id
+    assert.equal(other.recoveryStatus, 'recoverable')
+    assert.equal(projects.value.find((summary) => summary.id === id)?.recoveryStatus, 'recoverable')
+  }
   const baseline = indexSnapshot(database)
   const modal = recoveryDialog(page)
   const trigger = selection(page)
@@ -398,6 +459,16 @@ export async function runPackagedHomeRecoveryKeyboard({
     await assertOriginalBytes(project, identity)
     const now = await regularFile(project)
     assert.deepEqual([now.dev, now.ino], [originalFile.dev, originalFile.ino])
+  }
+
+  const assertDismissals = () => {
+    assert.ok(
+      dismissals.every((item) => item.returnedToTrigger && item.focus?.focusVisible),
+      `Both keyboard dismissals must return visible focus to the same Project selection button: ${JSON.stringify(dismissals)}`,
+    )
+    assert.ok(
+      dismissals.every((item) => item.ariaModal === 'true' && item.focus.outline === 'solid'),
+    )
   }
 
   await tabToSelection(second, input, record)
@@ -452,16 +523,82 @@ export async function runPackagedHomeRecoveryKeyboard({
     if (choice === 'Escape' && !returnedToTrigger) await tabToSelection(second, input, record)
   }
 
+  if (neighbor) {
+    assertDismissals()
+    const discard = modal.getByRole('button', { name: actionNames[1], exact: true })
+    await expect(trigger).toBeFocused()
+    await input.press('Return', 'open-recovery-for-discard')
+    await expect(modal.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused()
+    await input.press('Tab', 'reach-discard-recovery')
+    await expect(discard).toBeFocused()
+    assert.equal((await activeFocus(page)).focusVisible, true)
+    await page.screenshot({
+      path: path.join(root, 'recovery-discard-900x620.png'),
+      animations: 'disabled',
+    })
+    await input.press('Return', 'discard-selected-project-recovery')
+    await assertOpened(second, id)
+    await expect(modal).toHaveCount(0)
+
+    const assertDiscardedState = async (state) => {
+      await assert.rejects(lstat(shadowDirectory), { code: 'ENOENT' })
+      assert.deepEqual(await shadowFiles(neighbor.directory), neighbor.witness)
+      assert.deepEqual(await identity(neighbor.filename), neighbor.original)
+      const { dev, ino } = await regularFile(neighbor.filename)
+      assert.deepEqual([String(dev), String(ino)], [neighbor.device, neighbor.inode])
+      await assertOriginalBytes(original.path, identity)
+      await assertOriginalBytes(project, identity)
+      const selected = await regularFile(project)
+      assert.deepEqual([selected.dev, selected.ino], [originalFile.dev, originalFile.ino])
+      const { projects } = await readPorts(state)
+      assert.equal(projects.value.length, 2)
+      const selectedStatus = projects.value.find((summary) => summary.id === id)?.recoveryStatus
+      const neighborStatus = projects.value.find(
+        (summary) => summary.id === neighborId,
+      )?.recoveryStatus
+      assert.equal(selectedStatus, 'none')
+      assert.equal(neighborStatus, 'recoverable')
+      assert.deepEqual(indexSnapshot(database), baseline)
+      return { selectedStatus, neighborStatus }
+    }
+
+    const discarded = await assertDiscardedState(second)
+    await closeNormally(second)
+    const afterDiscard = await retainOwnStore('after-discard-recovery', filename)
+
+    const third = await launch('discarded-home-cold-reopen')
+    const cold = await assertDiscardedState(third)
+    const coldInput = await connectNativeInput(third, record, root)
+    await coldInput.resize(900, 620)
+    await tabToSelection(third, coldInput, record)
+    await coldInput.press('Return', 'open-discarded-project-after-cold-restart')
+    await assertOpened(third, id)
+    await expect(recoveryDialog(third.page)).toHaveCount(0)
+    await third.page.screenshot({
+      path: path.join(root, 'recovery-discard-cold-saved-project.png'),
+      animations: 'disabled',
+    })
+    await closeNormally(third)
+    const restarted = await retainOwnStore('discarded-recovery-restarted', filename)
+    return {
+      saved,
+      restarted,
+      offlineProjectResult: {
+        projectId: id,
+        trace: tracePath,
+        dismissals,
+        shadow: witness,
+        discard: { afterDiscard, discarded, cold, neighbor: { id: neighborId, ...neighbor } },
+      },
+    }
+  }
+
   await closeNormally(second)
   const restarted = await retainOwnStore('recovery-canceled-keyboard', filename)
   await assertOriginalBytes(original.path, identity)
   await assertOriginalBytes(project, identity)
   assert.deepEqual(await shadowFiles(shadowDirectory), witness)
-  assert.ok(
-    dismissals.every((item) => item.returnedToTrigger && item.focus?.focusVisible),
-    `Both keyboard dismissals must return visible focus to the same Project selection button: ${JSON.stringify(dismissals)}`,
-  )
-  assert.ok(dismissals.every((item) => item.ariaModal === 'true' && item.focus.outline === 'solid'))
+  assertDismissals()
   return {
     saved,
     restarted,

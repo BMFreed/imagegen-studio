@@ -205,3 +205,39 @@ requests, current source receipts, and the Studio Project and SQLite
 evidence. Cleanup removed 12,894,208 allocated bytes of owned scratch
 and review copies after the runs closed. This result is specific to
 the held source and recipe.
+
+## Image-wide chroma scout on two vases
+
+This control checks whether a color description in the global negative
+reduces the saturation of two otherwise recognizable objects. Both ordinary
+512×512 TXT cases use the exact same positive, initial noise, seed 123,
+Euler, 20 steps, CFG 4 and bfloat16. The positive calls for two plain,
+colorful ceramic vases on a light gray tabletop. The only prompt change is
+from an empty global negative to `(colorful, saturated colors, vibrant colors)1.75`.
+The recipe contains no source image, regions, masks or adapters.
+
+The local InvokeAI checkout was clean at
+`64ff2c600f04d220e470fdaeec570bd402af42a7`. The fresh donor check covered
+`invokeai/frontend/webv2/src/features/generation/core/graph.ts` and
+`core/canvas/addRegionalGuidance.ts` for the graph, then
+`invokeai/app/invocations/anima/anima_denoise.py`,
+`invokeai/app/invocations/text_encoder/anima_text_encoder.py` and
+`invokeai/backend/anima/{prompt_weighting,conditioning_data,scheduler_driver}.py`
+for encoding and denoising. The harness executed the current Invoke denoiser
+and backbone directly with the installed model, encoders and VAE. The native
+contract pins the complete sources and inputs for the direct run.
+
+Both readers saw two clearly separated vases. The left vase lost its orange
+color. The right vase shifted from green toward brown, and the readers
+disagreed on whether the body lost saturation. The two predeclared body
+windows contain 7,040 pixels each. Mean RGB chroma, measured as the distance
+between the largest and smallest channel values, changed from 46.02 to 21.79
+on the left and 20.20 to 25.04 on the right. This recipe failed the dual-body
+prerequisite, so the planned follow-up with local masks was skipped.
+
+R1 refused the previous block-device identity before loading any model.
+R2 verified all three model-file hashes in place before binding their
+current identities. Both 20-step calls completed, their noise digests
+matched, and the 12 GiB scope recorded a 9,354,248,192-byte host peak and
+zero swap or OOM. Both images, both visual records, the fixed-window reads
+and model receipts are retained under `runs/anima-vase-chroma-invoke/20261129-r2`.

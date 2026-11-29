@@ -824,6 +824,63 @@ async function publishSetupProgress(
   )
 }
 
+test('Setup hands keyboard focus from Install to the running Cancel action', async ({
+  page,
+}, testInfo) => {
+  await mountSetupApp(page, { operation: 'hold', runtimeCached: false })
+  const setup = notice(page).getByRole('button', { exact: true, name: 'Set up' })
+  await setup.focus()
+  await page.keyboard.press('Enter')
+  const review = dialog(page)
+  const install = review.getByRole('button', { exact: true, name: 'Install' })
+  const cancel = review.getByRole('button', { exact: true, name: 'Cancel' })
+  await expect(install).toBeEnabled()
+  await expect(cancel).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(install).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(install).toHaveCount(0)
+
+  const accepted = (await snapshot(page)).operations
+  expect(accepted).toHaveLength(1)
+  const token = accepted[0]!.token
+  expect(token).not.toBeNull()
+  await publishSetupProgress(page, {
+    bytesDownloaded: 1024 ** 2,
+    bytesTotal: 2 * 1024 ** 2,
+    stage: 'downloading-runtime',
+  })
+  await expect(review.getByRole('status')).toHaveText('Downloading image engine')
+  await expect(cancel).toBeEnabled()
+  expect((await snapshot(page)).cancels).toEqual([])
+  const focus = await review.evaluate((dialog) => {
+    const active = document.activeElement
+    return {
+      focusVisible: active?.matches(':focus-visible') ?? false,
+      insideDialog: dialog.contains(active),
+      tag: active?.tagName ?? null,
+    }
+  })
+  await testInfo.attach('running-setup-focus', {
+    body: JSON.stringify(focus),
+    contentType: 'application/json',
+  })
+  await expect(cancel).toBeFocused()
+  expect(await cancel.evaluate((button) => button.matches(':focus-visible'))).toBe(true)
+  await page.screenshot({
+    animations: 'disabled',
+    path: testInfo.outputPath('running-setup-cancel-focus.png'),
+  })
+  await page.keyboard.press('Enter')
+  await expect(review.getByRole('status')).toHaveText('Cancelling…')
+  expect((await snapshot(page)).cancels).toEqual([token])
+
+  await release(page, 'operation')
+  await expect(review).toHaveCount(0)
+  await expect(page.getByText('Runtime setup was canceled.', { exact: true })).toBeVisible()
+  expect((await snapshot(page)).operations).toEqual(accepted)
+})
+
 test('download bytes and Cancel stay attached to the accepted operation until cancellation settles', async ({
   page,
 }, testInfo) => {
