@@ -1924,6 +1924,7 @@ onBeforeUnmount(() => {
                       Open CivitAI source
                     </NButton>
                     <NButton
+                      class="remove-resource-button"
                       :disabled="Boolean(busy)"
                       secondary
                       type="error"
@@ -2342,6 +2343,10 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.remove-resource-button:focus-visible {
+  outline: 2px solid var(--app-text);
+  outline-offset: -2px;
+}
 .removal-actions {
   display: flex;
   justify-content: flex-end;

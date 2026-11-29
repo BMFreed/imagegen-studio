@@ -109,6 +109,11 @@ environment and remaining limits, and update the current stage and next run.
         search gained focus, and cold Open preserved the accepted
         Project and its missing-reference identity.
         [Native keyboard removal](./phase-5-packaged-noobai-component-remove-research.md#trusted-keyboard-removal)
+  - [x] The rebuilt AppImage shows a 2 px inset outline after Escape
+        and Cancel return focus to **Remove Local Resource**. The
+        sampled straight edges reached 9.94:1 against the same
+        positions without focus, at 900 × 620.
+        [Removal trigger focus](./phase-5-packaged-noobai-component-remove-research.md#visible-focus-on-the-removal-trigger)
   - [x] The stock AppImage kept Trash across workspace removal and restart,
         refused Restore with a different folder registered, and restored the
         exact Project after native selection of the original folder.

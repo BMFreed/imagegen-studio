@@ -154,3 +154,33 @@ and unchanged Project copies. After those checks, cleanup released
 543,723,520 allocated bytes of owned package and scratch payloads.
 The checks cover an idle unshared embedding and its accepted
 reference on one KDE host.
+
+### Visible focus on the removal trigger
+
+The Model Manager now draws the same 2 px inset outline used for
+keyboard selection in the Generation Queue. It uses the existing
+`--app-text` token and applies to the **Remove Local Resource** button
+when keyboard focus is visible.
+
+`20261129-keyboard-r3` and `20261129-keyboard-r4` replayed the same
+scenario at 900 × 620, DPR 1. The initial packaging attempt stopped
+at the unavailable local proxy. The successful builds used the
+cached Electron 44.4.5 distribution, verified against the installed
+Electron package checksum. R4 includes the lint-required template
+attribute order. Its stock AppImage SHA-256 is
+`26711900f62746d4247ba6d0c335b12ec4ee1fd68ec8a6c9e0a80546c34c0ac4`.
+The build receipt pins the source diff and the embedded ASAR.
+
+The same pixel check compared Escape and Cancel with the paired
+blurred state at the same geometry. The prior images never exceeded
+1.08:1 along the border. In the rebuilt AppImage the outline reached
+9.94:1 at every sampled position along the four straight edges.
+The outline appeared in both return states and disappeared on blur.
+The sampled center had no pixel change above 3:1. This is a
+measurement of this control on this host and appearance.
+
+Independent readback also reconciled 15 trusted keydowns, both normal
+physical closes and the same managed-file, catalog, retired identity
+and accepted Project results in each run. Typecheck, scoped lint
+and the final app build passed. The Home follow-up borrowed the
+R4 AppImage.
