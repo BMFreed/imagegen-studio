@@ -162,9 +162,14 @@ environment and remaining limits, and update the current stage and next run.
         [Native Updates result](./phase-5-application-updates-keyboard-research.md#packaged-verification)
   - [x] With Chromium accessibility explicitly enabled for the test,
         the system AT-SPI tree reported the Updates modal, both action
-        names and the focus transition back to Help. Automatic assistive
-        activation and spoken output remain open.
+        names and the focus transition back to Help.
         [AT-SPI readback](./phase-5-application-updates-keyboard-research.md#application-updates-on-at-spi)
+  - [x] On a stock AppImage launch in isolated KDE Wayland, Orca enabled
+        accessibility and generated the Updates title and unavailable
+        status before the first separate accessibility probe. The native
+        tree confirmed both action names and return to Help. Audible
+        delivery and desktop-session interoperability remain open.
+        [Stock launch with Orca](./phase-5-application-updates-keyboard-research.md#stock-launch-with-orca)
   - [x] The AppImage restores visible focus to Save after KDE cancels
         recovery publication and moves it to Close after success. The
         browser checks also verify refusals and preserve an explicit
@@ -194,6 +199,11 @@ environment and remaining limits, and update the current stage and next run.
         Explicit Discard and Close revoked their URLs, preserved the
         neighbor and left the saved revision available after cold restart.
         [Staging-only Recover and close](./phase-5-packaged-home-recovery-wayland-keyboard-research.md#recover-temporary-generation-results-and-close-explicitly)
+  - [x] KDE Cancel left the export directory empty. Saving a recovered
+        candidate published the exact selected PNG, preserved the Project
+        and staging, and kept the export readable after explicit discard
+        and cold restart.
+        [Recovered candidate export](./phase-5-packaged-home-recovery-wayland-keyboard-research.md#export-a-recovered-candidate-through-the-kde-save-dialog)
   - [x] When startup could not inspect staging, the stock AppImage still
         opened the saved Project with a warning. Keyboard Cancel and
         Close and Keep Recovery preserved both Projects' temporary data.

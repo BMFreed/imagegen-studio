@@ -106,7 +106,9 @@ assert.ok(
 )
 const homeScale = offlineProject === 'home-scale'
 const updatesKeyboard = offlineProject === 'application-updates-keyboard'
-const forceUpdatesAccessibility = process.env.IMAGEGEN_APPLICATION_UPDATES_ATSPI === 'forced'
+const forceUpdatesAccessibility = ['forced', 'orca-forced'].includes(
+  process.env.IMAGEGEN_APPLICATION_UPDATES_ATSPI,
+)
 assert.ok(!forceUpdatesAccessibility || (updatesKeyboard && kdeChooser))
 const largeLayeredHomeScale =
   homeScale &&
@@ -1181,6 +1183,7 @@ if (updatesKeyboard)
       'scripts/fixtures/packaged-application-updates-keyboard.mjs',
       'scripts/fixtures/packaged-home-recovery-keyboard.mjs',
       'scripts/fixtures/packaged-updates-atspi.py',
+      'scripts/fixtures/packaged-updates-orca.py',
       'src/renderer/App.vue',
       'src/renderer/components/AppChrome.vue',
       'src/renderer/components/ApplicationUpdatesModal.vue',

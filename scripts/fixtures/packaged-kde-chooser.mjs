@@ -20,6 +20,9 @@ const directoryTitles = new Set(['Add Workspace', 'Locate Workspace Folder'])
 const pngFilter = /^\s*string "\*\.(?:png|\[pP\]\[nN\]\[gG\])"$/m
 const appImageFilter =
   /^\s*string "\*\.(?:[aA][pP][pP][iI][mM][aA][gG][eE]|\[aA\]\[pP\]\[pP\]\[iI\]\[mM\]\[aA\]\[gG\]\[eE\])"$/m
+const candidateSaveTitle = 'Save Candidate Image'
+const candidateIdPattern =
+  /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
 const saveNames = new Map([
   ['Export As', 'canvas.png'],
   ['Export Generation BBox', 'generation-bbox.png'],
@@ -291,8 +294,10 @@ async function observeRequest(
   const request = { parent, requestPath, frontSender: front.sender, frontPid }
   if (method === 'SaveFile') {
     const recovery = windowTitle === 'Save Recovery AppImage'
+    const candidate = windowTitle === candidateSaveTitle
+    const filterName = recovery ? 'AppImage' : candidate ? 'PNG Images' : 'PNG image'
     for (const { body } of [front, backend]) {
-      assert.match(body, recovery ? /^\s*string "AppImage"$/m : /^\s*string "PNG image"$/m)
+      assert.ok(body.split('\n').some((line) => line.trim() === `string "${filterName}"`))
       assert.equal(readStringOption(body, 'current_name'), suggestedName)
       if (defaultDirectory) {
         assert.ok(
@@ -303,7 +308,8 @@ async function observeRequest(
     }
     const frontAcceptLabel = readStringOption(front.body, 'accept_label')
     assert.ok(
-      frontAcceptLabel === undefined || frontAcceptLabel === (recovery ? 'Save' : 'Export PNG'),
+      frontAcceptLabel === undefined ||
+        frontAcceptLabel === (recovery || candidate ? 'Save' : 'Export PNG'),
     )
     assert.equal(readStringOption(backend.body, 'accept_label'), frontAcceptLabel)
     return { ...request, acceptLabel: frontAcceptLabel ?? 'Save' }
@@ -405,12 +411,20 @@ export async function driveKdeSaveChooser({
   confirmExistingPng,
   confirmExistingRecovery,
   version,
+  candidateId,
 }) {
   const recovery = windowTitle === 'Save Recovery AppImage'
+  const candidate = windowTitle === candidateSaveTitle
   assert.ok(version === undefined || (recovery && ['0.1.0', '0.2.0', '0.4.0'].includes(version)))
-  const suggestedName = recovery
-    ? `ImageGen-Studio-${version ?? '0.2.0'}-Recovery.AppImage`
-    : saveNames.get(windowTitle)
+  assert.equal(candidateId !== undefined, candidate)
+  let suggestedName = saveNames.get(windowTitle)
+  if (recovery) suggestedName = `ImageGen-Studio-${version ?? '0.2.0'}-Recovery.AppImage`
+  if (candidate) {
+    assert.equal(process.env.IMAGEGEN_HOME_RECOVERY_EXPORT_CANDIDATE, '1')
+    assert.equal(state.name, 'recoverable-home-keyboard')
+    assert.match(candidateId, candidateIdPattern)
+    suggestedName = `generation-${candidateId.slice(0, 8)}.png`
+  }
   assert.ok(suggestedName, 'Use a qualified export or recovery dialog.')
   const root = process.env.IMAGEGEN_LINUX_PACKAGE_ARTIFACTS
   assert.ok(!(confirmExistingPng && confirmExistingRecovery))
@@ -474,7 +488,10 @@ export async function driveKdeSaveChooser({
     acceptDefault,
     confirmExistingPng,
     confirmExistingRecovery,
-    recoveryVersion: version,
+    dialogOptions: [
+      ...(version ? ['--recovery-version', version] : []),
+      ...(candidate ? ['--candidate-id', candidateId] : []),
+    ],
   })
 }
 
@@ -491,7 +508,7 @@ async function drive({
   acceptDefault,
   confirmExistingPng,
   confirmExistingRecovery,
-  recoveryVersion,
+  dialogOptions = [],
 }) {
   const session = await assertPrivateWayland()
   await assertWaylandPeer(state.mainPid, session)
@@ -553,7 +570,7 @@ async function drive({
           ...(acceptDefault && filename ? ['--accept-default'] : []),
           ...(confirmExistingPng ? ['--owned-existing-png'] : []),
           ...(confirmExistingRecovery ? ['--owned-existing-recovery'] : []),
-          ...(recoveryVersion ? ['--recovery-version', recoveryVersion] : []),
+          ...dialogOptions,
         ],
         { timeout: 15000 },
       )

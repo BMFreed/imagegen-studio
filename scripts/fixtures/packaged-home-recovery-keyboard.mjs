@@ -39,6 +39,7 @@ import {
   assertPrivateWayland,
   assertWaylandPeer,
   connectionPid,
+  driveKdeSaveChooser,
   sessionMethod,
 } from './packaged-kde-chooser.mjs'
 import {
@@ -395,7 +396,15 @@ function stagingSnapshot(database, closed = false) {
   }
 }
 
-async function prepareStagedRecovery({ appData, root, ownedRunRoot, project, neighbor, identity }) {
+async function prepareStagedRecovery({
+  appData,
+  root,
+  ownedRunRoot,
+  project,
+  neighbor,
+  identity,
+  distinctCandidates,
+}) {
   // Replay retained ordinary inference bytes through the current queue and staging owners.
   // The stock consumer starts offline and never opens a model file or requests inference.
   const from = path.join(
@@ -440,7 +449,7 @@ async function prepareStagedRecovery({ appData, root, ownedRunRoot, project, nei
       orphanedDirectoriesRemoved: 0,
     })
     assert.deepEqual(await staging.recoverAfterRestart(), { invalidCount: 0, reconciledCount: 0 })
-    async function publish(projectPath) {
+    async function publish(projectPath, bytes, pin) {
       const { project: document } = await readIgsPackage(projectPath)
       const { context, workerJob } = structuredClone(frozen)
       assert.deepEqual(context.bbox, document.primaryBbox)
@@ -469,7 +478,7 @@ async function prepareStagedRecovery({ appData, root, ownedRunRoot, project, nei
       })
       const claim = await queue.claimNextPending()
       assert.equal(claim?.item.id, item.id)
-      await writeFile(output, candidatePng, { flag: 'wx', mode: 0o600 })
+      await writeFile(output, bytes, { flag: 'wx', mode: 0o600 })
       const candidate = await staging.publishIllustriousTxt2Img({
         actualSeed: 0,
         expectedProvisionalRoot: stage,
@@ -477,19 +486,24 @@ async function prepareStagedRecovery({ appData, root, ownedRunRoot, project, nei
         provisionalOutputPath: output,
         queueItemId: item.id,
       })
-      assert.equal(candidate.image.sha256, sources[2].sha256)
+      assert.equal(candidate.image.sha256, pin.sha256)
       assert.equal(candidate.localProjectKey, rawPathDerivedProjectRecoveryKey(projectPath))
       assert.equal((await queue.getManagerEntry(item.id)).status, 'completed')
       const { assetPath, candidateId, localProjectKey, queueItemId, stagingSessionId } = candidate
       const asset = await identity(assetPath)
-      assert.deepEqual(asset, { ...sources[2], path: assetPath })
+      assert.deepEqual(asset, { ...pin, path: assetPath })
       const manifest = await identity(
         path.join(path.dirname(path.dirname(assetPath)), 'manifest.json'),
       )
       return { asset, candidateId, localProjectKey, manifest, queueItemId, stagingSessionId }
     }
-    const selected = [await publish(project), await publish(project)]
-    const preserved = await publish(neighbor.filename)
+    // A second valid PNG makes saving bytes from the wrong candidate observable.
+    const control = distinctCandidates ? [targetPngBytes, sources[1]] : [candidatePng, sources[2]]
+    const selected = [
+      await publish(project, candidatePng, sources[2]),
+      await publish(project, ...control),
+    ]
+    const preserved = await publish(neighbor.filename, ...control)
     assert.equal(new Set([...selected, preserved].map((item) => item.stagingSessionId)).size, 3)
     return { selected, preserved, sources, evidence: await identity(evidence) }
   } finally {
@@ -588,6 +602,60 @@ async function assertRecoveredResults(page, id, selected) {
     })
   }
   return { documentId: tab.documentId, documentRevision: tab.documentRevision, resources }
+}
+
+async function exportRecoveredCandidate({ state, root, candidate, identity, assertPreserved }) {
+  const { page } = state
+  const { asset, candidateId } = candidate
+  const tray = page.getByRole('region', { name: 'Generation Results', exact: true })
+  const actions = tray
+    .locator(`[data-candidate-id="${candidateId}"]`)
+    .getByRole('button', { name: /^Result \d+ actions$/ })
+  const trigger = page.getByRole('menuitem', { name: 'Save Candidate Image', exact: true })
+  const feedback = page.locator('.export-feedback')
+  const directory = path.join(root, 'candidate-exports')
+  await mkdir(directory, { mode: 0o700 })
+  const fileName = 'recovered generation result.png'
+  const destination = path.join(directory, fileName)
+  const expected = await readFile(asset.path)
+
+  async function choose(destination) {
+    await expect(actions).toBeEnabled()
+    await actions.click()
+    await expect(trigger).toBeVisible()
+    const dialog = await driveKdeSaveChooser({
+      state,
+      destination,
+      candidateId,
+      windowTitle: 'Save Candidate Image',
+      trigger,
+      onPresented: async () => await expect(actions).toBeDisabled(),
+    })
+    // The renderer must have received the IPC outcome after the native response.
+    await expect(actions).toBeEnabled()
+    await expect(trigger).toBeHidden()
+    await assertPreserved()
+    return dialog
+  }
+
+  const canceled = await choose(null)
+  assert.equal(canceled.responseCode, 1)
+  await expect(feedback).toHaveCount(0)
+  assert.deepEqual(await readdir(directory), [])
+
+  const saved = await choose(destination)
+  assert.equal(saved.responseCode, 0)
+  assert.notEqual(saved.requestPath, canceled.requestPath)
+  await expect(feedback).toContainText(
+    `Saved ${fileName}. Candidate stays in temporary results; not added to Project.`,
+  )
+  assert.deepEqual(await readdir(directory), [fileName])
+  const file = await regularFile(destination)
+  assert.equal(file.mode & 0o777, 0o600)
+  assert.deepEqual(await readFile(destination), expected)
+  const published = await identity(destination)
+  assert.deepEqual(published, { ...asset, path: destination })
+  return { candidateId, canceled, saved, published }
 }
 
 async function tabToControl(input, control, phase, fromUnavailableProject = false) {
@@ -824,6 +892,9 @@ export async function runPackagedHomeRecoveryKeyboard({
   )
   assert.ok(!stageOnly || decision)
   const recovering = decision === 'recover'
+  const candidateExportMode = process.env.IMAGEGEN_HOME_RECOVERY_EXPORT_CANDIDATE
+  const exportCandidate = candidateExportMode === '1'
+  assert.ok(candidateExportMode === undefined || (exportCandidate && recovering && stageOnly))
   const proofPath = path.join(path.dirname(root), 'package-proof.json')
   const proof = JSON.parse(await readFile(proofPath, 'utf8'))
   assert.equal(proof.schemaVersion, 1)
@@ -905,7 +976,15 @@ export async function runPackagedHomeRecoveryKeyboard({
       )
     : null
   const preparedStaging = stageOnly
-    ? await prepareStagedRecovery({ appData, root, ownedRunRoot, project, neighbor, identity })
+    ? await prepareStagedRecovery({
+        appData,
+        root,
+        ownedRunRoot,
+        project,
+        neighbor,
+        identity,
+        distinctCandidates: exportCandidate,
+      })
     : null
   const beforeStageRecovery = stageOnly
     ? await retainOwnStore('before-stage-recovery', filename)
@@ -1137,6 +1216,7 @@ export async function runPackagedHomeRecoveryKeyboard({
     }
 
     let recovered
+    let candidateExport
     if (recovering) {
       const preserved = await assertRecoveryOwners(second, false)
       const opened = await assertRecoveredResults(page, id, preparedStaging.selected)
@@ -1146,6 +1226,25 @@ export async function runPackagedHomeRecoveryKeyboard({
         path: path.join(root, 'recovery-opened-temporary-results-900x620.png'),
         animations: 'disabled',
       })
+      if (exportCandidate) {
+        const [candidate, control] = preparedStaging.selected
+        assert.notEqual(candidate.asset.sha256, control.asset.sha256)
+        assert.notEqual(candidate.asset.sha256, preparedStaging.preserved.asset.sha256)
+        candidateExport = await exportRecoveredCandidate({
+          state: second,
+          root,
+          candidate,
+          identity,
+          assertPreserved: async () => {
+            await assertOpened(second, id)
+            assert.deepEqual(await assertRecoveryOwners(second, false), preserved)
+            assert.deepEqual(
+              await assertRecoveredResults(page, id, preparedStaging.selected),
+              opened,
+            )
+          },
+        })
+      }
 
       const cancel = await askToCloseRecoveredProject(page, input, 'to-cancel')
       await input.press('Escape', 'cancel-close-after-recover')
@@ -1200,6 +1299,14 @@ export async function runPackagedHomeRecoveryKeyboard({
     await assertOpened(third, id)
     await expect(recoveryDialog(third.page)).toHaveCount(0)
     await assertNoTemporaryResults(third)
+    if (candidateExport) {
+      const { path: destination } = candidateExport.published
+      await regularFile(destination)
+      const coldPublished = await identity(destination)
+      assert.deepEqual(coldPublished, candidateExport.published)
+      assert.deepEqual(await readFile(destination), await readFile(preparedStaging.evidence.path))
+      candidateExport = { ...candidateExport, coldPublished }
+    }
     await third.page.screenshot({
       path: path.join(root, `recovery-${decision}-cold-saved-project.png`),
       animations: 'disabled',
@@ -1223,7 +1330,15 @@ export async function runPackagedHomeRecoveryKeyboard({
         dismissals,
         shadow: witness,
         ...(recovering
-          ? { recover: { ...final, recovered, closed: discarded, afterClose: afterDecision } }
+          ? {
+              recover: {
+                ...final,
+                recovered,
+                closed: discarded,
+                afterClose: afterDecision,
+                ...(candidateExport && { candidateExport }),
+              },
+            }
           : { discard: { ...final, discarded, afterDiscard: afterDecision } }),
       },
     }

@@ -136,7 +136,34 @@ package and source pins, 30 migrations and 10 exited process identities.
 
 The explicit switch is a diagnostic supported by
 [Chromium's accessibility tooling](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/tools/accessibility/inspect/README.md).
-The run changed only its private D-Bus properties. Automatic assistive
-activation on a normal user session and actual screen reader speech remain
-unqualified. Receipts are under
+The run changed only its private D-Bus properties. Receipts are under
 `runs/packaged-application-updates-keyboard/20261130-r{1,2,3}`.
+
+### Stock launch with Orca
+
+On 2026-11-30, the stock AppImage from `1a0b5607` (SHA-256
+`fc83b47616c6f80bc849467412029601939dbde4e6dcbbec40bcd855ca4c26f0`)
+ran at 900×620 in an isolated KDE Wayland session with installed Orca 50.3.
+Orca enabled accessibility on the private bus before AppImage launch.
+The launcher left Chromium's accessibility flags at their defaults and
+the fixture made no CDP accessibility queries.
+
+After the trusted Return that opened Updates, Orca generated an
+announcement with the dialog title, version and unavailable status.
+The assertion reads new bytes in Orca's own speech log after the
+pre-Return offset and before the first separate AT-SPI probe. Seven
+subsequent observations confirmed modal semantics, both enabled action
+names, forward and reverse Tab focus, and return to Help after Escape
+and Close. The 900×620 capture shows both actions and visible focus.
+
+The harness uses Orca's installed event loop on a private runtime and
+session bus. Speech synthesis is disabled and the test checks Orca's
+generated text. Audible delivery and desktop-session interoperability
+remain open. AppImage and Orca exited normally. Independent readback
+recomputed the package and source pins, matched the announcement to the
+raw speech log and native key sequence, and verified the system tree and
+physical exit. Evidence is under
+`runs/packaged-application-updates-keyboard/20261130-r4`.
+The AppImage and temporary profile were released after the candidate
+export run returned its package lease. The speech log, native trace,
+screenshots and verified closed SQLite copy remain available.

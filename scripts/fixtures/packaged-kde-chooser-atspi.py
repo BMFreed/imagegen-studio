@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 from pwd import getpwuid
+import re
 import stat
 import time
 
@@ -19,11 +20,13 @@ OPEN_TITLES = ("Import Project", "Locate Project")
 DIRECTORY_TITLES = ("Add Workspace", "Locate Workspace Folder")
 DIRECTORY_ACCEPT = "OK"
 RECOVERY_TITLE = "Save Recovery AppImage"
+CANDIDATE_TITLE = "Save Candidate Image"
+CANDIDATE_ID = re.compile(r"[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}")
 SAVE_NAMES = {
     "Export As": "canvas.png",
     "Export Generation BBox": "generation-bbox.png",
 }
-SAVE_TITLES = (*SAVE_NAMES, RECOVERY_TITLE)
+SAVE_TITLES = (*SAVE_NAMES, RECOVERY_TITLE, CANDIDATE_TITLE)
 OVERWRITE_TITLE = "Overwrite File?"
 COLLISION_NAME = "primary generation box.png"
 
@@ -281,6 +284,7 @@ def main():
     parser.add_argument("--owned-existing-png", action="store_true")
     parser.add_argument("--owned-existing-recovery", action="store_true")
     parser.add_argument("--recovery-version", choices=("0.1.0", "0.2.0", "0.4.0"))
+    parser.add_argument("--candidate-id")
     args = parser.parse_args()
     if args.pid <= 1 or not os.environ.get("AT_SPI_BUS_ADDRESS"):
         parser.error("Supply the owned portal PID and its isolated AT-SPI bus.")
@@ -293,16 +297,27 @@ def main():
     if not saving and not directory and args.accept_label is not None:
         parser.error("The OpenFile action label is fixed for file dialogs.")
     recovery = args.title == RECOVERY_TITLE
+    candidate = args.title == CANDIDATE_TITLE
     if args.recovery_version is not None and not recovery:
         parser.error("A recovery version requires the recovery Save dialog.")
     if recovery and args.accept_label != "Save":
         parser.error("The recovery dialog must use the native Save action.")
     if args.accept_default and (not recovery or args.select is None):
         parser.error("Default-name acceptance requires an owned recovery destination.")
+    if (args.candidate_id is not None) != candidate:
+        parser.error("Supply the candidate ID only for the candidate Save dialog.")
     suggested_name = (
         f"ImageGen-Studio-{args.recovery_version or '0.2.0'}-Recovery.AppImage"
         if recovery else SAVE_NAMES.get(args.title)
     )
+    if candidate:
+        if (
+            os.environ.get("IMAGEGEN_HOME_RECOVERY_EXPORT_CANDIDATE") != "1"
+            or os.environ.get("IMAGEGEN_HOME_RECOVERY_RECOVER") != "staging"
+            or args.accept_label != "Save" or not CANDIDATE_ID.fullmatch(args.candidate_id)
+        ):
+            parser.error("Use the owned candidate qualification with a candidate UUID and Save action.")
+        suggested_name = f"generation-{args.candidate_id[:8]}.png"
     if args.owned_existing_png and (
         args.title != "Export As" or os.environ.get("IMAGEGEN_LINUX_PACKAGE_PROJECT_EXPORT") != "1"
     ):

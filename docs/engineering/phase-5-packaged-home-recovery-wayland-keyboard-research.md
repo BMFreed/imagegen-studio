@@ -234,6 +234,47 @@ and 30 exited process identities. The two returned PNG digests match the
 staged input bytes and selected session identities. The physical removal
 and two exact tombstones corroborate the reported 404 responses.
 
+### Export a recovered candidate through the KDE Save dialog
+
+On 2026-11-30, the stock AppImage from `1a0b5607` (SHA-256
+`fc83b47616c6f80bc849467412029601939dbde4e6dcbbec40bcd855ca4c26f0`)
+ran `IMAGEGEN_HOME_RECOVERY_RECOVER=staging` with
+`IMAGEGEN_HOME_RECOVERY_EXPORT_CANDIDATE=1`. The fixture recovers two
+selected results and uses different source PNG bytes for the chosen
+candidate and the next card.
+
+**Save Candidate Image** opened the real KDE SaveFile portal twice, with
+the suggested PNG filename and filter. Cancel produced portal response
+1 and an empty destination directory. Save produced response 0 on a
+separate request. The app published a 126,590-byte PNG with SHA-256
+`b7a812342329445a0061608beed72d90cba527d53498619e8ce636f88becedeb`.
+Its bytes matched the chosen candidate through cold reopen. Both dialog
+outcomes preserved the staging sessions, queue records, receipts, seed
+cursors, saved Project and accepted Raster. Explicit **Discard Candidates
+and Close** then removed only the selected staging and revoked both
+URLs. The neighboring candidate and the export survived three normal
+AppImage lifetimes.
+
+The InvokeAI checkout at `64ff2c600f04d220e470fdaeec570bd402af42a7`
+provided the original-image contract via
+`invokeai/frontend/webv2/src/workbench/image-actions/ImageContextMenu.tsx`,
+`useImageActions.ts`, `invokeai/frontend/webv2/src/platform/browser/downloadBlob.ts`,
+`invokeai/app/api/routers/images.py`,
+`invokeai/app/services/images/images_default.py` and
+`invokeai/app/services/urls/urls_default.py`. InvokeAI's browser publishes
+the stored bytes through an object URL. The qualification uses Studio's
+existing Electron export and calls the installed KDE portal.
+Independent readback matched both raw portal responses, compared the
+export against the distinct candidate inputs and verified four closed
+SQLite bodies. It found exactly two selected-session tombstones and
+unchanged counts of three queue rows, three receipts and two seed cursors.
+The focused desktop suite passed 700 tests and skipped the case for
+unsupported host platforms.
+Receipts, raw D-Bus responses and the exported PNG are under
+`runs/packaged-home-recovery-keyboard/20261130-r5`.
+The temporary profile was released after preserving the evidence and
+restoring all three borrowed-input lifecycle records.
+
 ## Open saved when staging is unavailable
 
 The `IMAGEGEN_HOME_RECOVERY_UNAVAILABLE=staging` fixture reuses the stock
