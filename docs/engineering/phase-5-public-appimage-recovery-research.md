@@ -214,3 +214,49 @@ Replay with `scripts/prepare-packaged-recovery-action.mjs --kde-save` and
 `scripts/qualify-packaged-recovery-action.mjs --kde-save-cache-loss` through
 the private KDE Wayland launcher. Receipts are under
 `runs/packaged-recovery-action/20261129-cache-loss-{r1,r2}`.
+
+### Direct retry after the cache loss
+
+The earlier refusal left the renderer showing Save and Download again even
+though Main had retired the artifact. In the production renderer with a
+controlled IPC peer, the 900×620 reproduction reached this stale state and
+failed at the missing Retry download button.
+
+After a stale or unavailable Save of a downloaded release, the renderer
+reads the existing Main status. It uses the result only when the same dialog
+request is current and Main reports the same signed release as a download
+error. The reason remains visible. The Retry control receives lost Save
+focus, and an explicit focus move is preserved. The read issues no Check
+and starts no transfer. Cancel, an occupied destination and Save success
+still use their existing actions.
+
+The regression passed with the same fixture. The first Enter sends Save,
+the refusal leaves no second Save action, Retry gains visible focus, and
+the next Enter requests one download of the same version. A new, explicit
+Save completes after the download. The failed trace and 900×620 captures
+are retained under `runs/recovery-save-retry-focus/20261130-r1`.
+
+The rebuilt AppImages exercised the actual cache loss and two real KDE
+Save choices. The loopback publisher saw one metadata request and two full
+HTTP 200 transfers of B, without Range. The refusal left the chosen path
+absent. Retry fetched the matching bytes, and Save published those bytes
+on a separate inode. Both application lifetimes closed normally, the
+original stage stayed intact, and the recovered copy reopened the exact
+saved Project. This case uses qualification trust. Its native receipts are
+under `runs/packaged-recovery-action/20261130-direct-retry-r3`.
+
+Independent readback verified 1,159 live source pins, 42 embedded files
+in each signed image, four separate B inodes, both closed Project and
+SQLite stores and 16 exited process identities. The 1380×900 native capture
+shows the explanation and Retry together. Two preceding fixture lint checks
+stopped before packaging or launching a native application.
+
+All 385 prototype tests passed with the new retry behavior. The full run
+used two workers, peaked at 4,114,731,008 bytes and recorded zero swap and
+OOM. At 900×620 the focused primary button had no separate outline in
+that build. Retry now uses the same two-pixel outline as Save when shown
+after a recovery error. Four focused browser cases, typecheck, app build
+and scoped lint passed with the final style. The sampled straight edge
+has 10.03:1 contrast against the adjacent dialog surface. The final
+screenshot and pixel receipt are in
+`runs/recovery-save-retry-focus/20261130-outline-r1`.

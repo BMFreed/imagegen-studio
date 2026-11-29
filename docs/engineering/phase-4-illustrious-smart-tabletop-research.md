@@ -298,3 +298,20 @@ The images, blind verdicts, graph, protected-pixel readback and closed SQLite
 archive are in `runs/illustrious-smart-tabletop-invoke/20261129-wall-star-scale1024-r1`.
 The run returned all six input ledgers byte-for-byte and released 11,747,328
 allocated bytes of owned payload and review copies.
+
+### Ordinary TXT control prepared
+
+The next discriminating control removes the source-image encode, mask,
+and composite through InvokeAI's ordinary SDXL TXT graph at 1024×1024.
+The same official Illustrious XL checkpoint and VAE, positive prompt,
+empty negative, seed 123, CFG 5, Euler ancestral/Normal and 25 steps
+remain pinned. The positive gate is one recognizable yellow five-point
+star. A pass would establish that this model and recipe can generate the
+concept from noise. A failure would leave the inpaint cause unresolved.
+
+The fixture compared eight nodes and 12 edges against the TXT contract,
+rejected four mutations and verified the 17 installed configuration inputs
+offline. Two GPU preflight windows showed repeated foreground graphics
+activity. No job was queued and no shared run was opened. The exact graph,
+preflight and deferred-launch receipt are under
+`runs/illustrious-smart-tabletop-invoke/20261130-wall-star-txt1024-r1`.

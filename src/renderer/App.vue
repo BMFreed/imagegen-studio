@@ -43,6 +43,7 @@ import {
   applicationUpdateRecoverySaveVersion,
   isApplicationUpdateRecoverySaveResult,
   isApplicationUpdateRecoverySnapshot,
+  isApplicationUpdateSnapshot,
 } from '../shared/application-updates.js'
 import type { PresetApplicationRequest } from '../shared/presets/preset-application.js'
 import type { PresetRecord } from '../shared/presets/preset-schema.js'
@@ -6049,6 +6050,7 @@ async function saveApplicationRecovery(version: string) {
   ) {
     return
   }
+  const requestedDownload = applicationUpdatesSnapshot.value?.status === 'downloaded'
   const epoch = ++applicationUpdatesEpoch
   applicationRecoverySavePending.value = true
   clearApplicationRecoverySaveFeedback()
@@ -6063,6 +6065,34 @@ async function saveApplicationRecovery(version: string) {
       applicationRecoverySaved.value = result.value.status === 'saved'
     } else {
       applicationRecoverySaveError.value = result && !result.ok ? result.error.message : failure
+      if (
+        requestedDownload &&
+        updates?.getStatus &&
+        result &&
+        !result.ok &&
+        (result.error.code === 'APPLICATION_UPDATE_RECOVERY_STALE' ||
+          result.error.code === 'APPLICATION_UPDATE_RECOVERY_UNAVAILABLE')
+      ) {
+        // Main can retire the downloaded artifact while refusing publication.
+        // Read its settled state without starting a new publisher check.
+        try {
+          const status = await updates.getStatus()
+          if (
+            currentApplicationUpdatesRequest(epoch) &&
+            status.ok &&
+            isApplicationUpdateSnapshot(status.value) &&
+            status.value.availableVersion === version &&
+            status.value.verification === 'signed-release' &&
+            status.value.status === 'download-error'
+          ) {
+            applicationUpdatesSnapshot.value = status.value
+            applicationRecoverySaveError.value =
+              'The verified download is no longer available. Download it again before saving.'
+          }
+        } catch {
+          // Keep the original Save diagnostic if the status read fails.
+        }
+      }
     }
   } catch {
     if (currentApplicationUpdatesRequest(epoch)) {

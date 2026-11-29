@@ -197,3 +197,39 @@ The neighboring `IMAGEGEN_HOME_RECOVERY_DISCARD=1` control used the same
 AppImage in a separate profile. It passed all three normal lifetimes with
 the original autosave-only recipe and preserved the neighboring draft.
 Its receipts are under `runs/packaged-home-recovery-keyboard/20261129-r31`.
+
+## Recover temporary generation results and close explicitly
+
+The `IMAGEGEN_HOME_RECOVERY_RECOVER=staging` case uses the same staged-only
+fixture. Two completed sessions belong to the selected saved Project and
+one to a separate neighbor. The AppImage is the stock build from base
+`d64763b1` with the Updates renderer change, SHA-256
+`e3c5bc3e232b1dc66d3eba09cab36c67142066889d78ad0cf974112c1ebabb61`.
+
+At 900×620, trusted Return opened Recovery, Shift+Tab focused Recover,
+and Return opened the exact saved document. It was clean with no Undo or
+Redo available. Both selected temporary results stayed available and their
+resource URLs returned the exact PNG bytes. The accepted Raster and saved
+archive stayed intact. Escape canceled the first Project close and preserved
+both candidates. A second close was confirmed through **Discard Candidates
+and Close**. That removed only the two selected staging sessions and revoked
+both URLs with HTTP 404. The neighbor remained recoverable. All three
+terminal queue records, three receipts and two seed cursors stayed exact.
+The third, cold application opened the same saved document directly.
+
+Fresh InvokeAI `64ff2c600f04d220e470fdaeec570bd402af42a7` reads covered
+`invokeai/frontend/webv2/src/workbench/projects/components/OpenProjectDialog.tsx`,
+`useProjectActions.ts`, `durableSyncedPersistence.ts` and
+`invokeai/app/api/routers/session_queue.py` with its
+`invokeai/app/services/session_queue/session_queue_default.py` consumers.
+The fixture goes through Studio's existing document, staged resource and
+explicit close owners. The closed-store snapshots, native traces and 900×620
+captures are under `runs/packaged-home-recovery-keyboard/20261130-r1`.
+All three applications closed normally. The scope recorded 131 trusted key
+events and a 1,544,716,288-byte peak with zero swap and OOM.
+
+Independent readback verified 42 embedded files, 1,150 production pins,
+33 native report pins, eight launch pins, four closed SQLite snapshots
+and 30 exited process identities. The two returned PNG digests match the
+staged input bytes and selected session identities. The physical removal
+and two exact tombstones corroborate the reported 404 responses.

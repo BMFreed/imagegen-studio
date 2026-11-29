@@ -79,6 +79,10 @@ environment and remaining limits, and update the current stage and next run.
         All 196,608 literal protected pixels stayed exact. Neither frame
         showed a recognizable yellow star in the blind comparison.
         [Scale Before Processing control](./phase-4-illustrious-smart-tabletop-research.md#wall-star-with-1024-processing)
+  - [ ] Run the prepared ordinary InvokeAI TXT control with the same 1024
+        recipe when the GPU is idle. This checks whether the model can
+        generate the star without source conditioning or a mask.
+        [Prepared TXT control](./phase-4-illustrious-smart-tabletop-research.md#ordinary-txt-control-prepared)
   - [x] Checked responsiveness to the Anima apple negative across the full
         image. The apple remained recognizable with the image-wide phrase
         and both earlier local assignments. The local suppression gate
@@ -179,6 +183,11 @@ environment and remaining limits, and update the current stage and next run.
         retained its candidate, all three completed queue records remained,
         and cold Open preserved the selected Project's accepted Raster.
         [Staging-only Recovery Discard](./phase-5-packaged-home-recovery-wayland-keyboard-research.md#discard-temporary-generation-results-without-an-autosave-shadow)
+  - [x] Keyboard Recover reopened the saved Project and served both exact
+        temporary PNGs. Escape preserved them when closing was canceled.
+        Explicit Discard and Close revoked their URLs, preserved the
+        neighbor and left the saved revision available after cold restart.
+        [Staging-only Recover and close](./phase-5-packaged-home-recovery-wayland-keyboard-research.md#recover-temporary-generation-results-and-close-explicitly)
   - [x] On the stock AppImage, keyboard Clear history removed the completed
         row alone, then the exact failed and canceled rows after restart.
         Escape and Keep history preserved all inputs. The empty queue and
@@ -381,6 +390,11 @@ environment and remaining limits, and update the current stage and next run.
         Check and Download fetched the same release. Save then published
         it to the chosen path and the copy opened the exact saved Project.
         [Cache loss during Recovery Save](./phase-5-public-appimage-recovery-research.md#verified-cache-loss-during-recovery-save)
+  - [x] After the same cache loss, the rebuilt AppImage offered Retry in
+        the open Updates dialog. The explicit retry fetched the signed
+        release without a second metadata request, and the saved copy
+        reopened the same Project. Chromium verified the keyboard transition.
+        [Direct Retry after Recovery Save](./phase-5-public-appimage-recovery-research.md#direct-retry-after-the-cache-loss)
   - [x] SIGKILL after fresh-path publication and before private-link
         removal preserved both exact names of the published inode.
         Current-source capture refused the two-link file. A fresh

@@ -2719,8 +2719,11 @@ async function exerciseRecoveryAction() {
     .toBe(1)
   await assert.rejects(fs.lstat(newPath), { code: 'ENOENT' })
   if (cacheLoss) {
-    await expect(updates.getByText(staleMessage, { exact: true })).toBeVisible()
+    await expect(
+      updates.getByText('The verified download is no longer available.', { exact: false }),
+    ).toBeVisible()
     await expect(updates.getByText('Recovery AppImage saved', { exact: true })).toBeHidden()
+    await expect(save).toHaveCount(0)
     cacheLoss.refused = (await nativeEvent('recovery-response', old.version)).result
     assert.deepEqual(cacheLoss.refused, firstSaveResult)
     cacheLoss.status = await call(first, 'applicationUpdates', 'getStatus')
@@ -2737,9 +2740,7 @@ async function exerciseRecoveryAction() {
     assert.equal(requests.length, downloadRequests)
     await first.screenshot({ path: path.join(run, 'recovery-download-lost.png') })
 
-    await updates.getByRole('button', { name: 'Check again', exact: true }).click()
-    await expect(updates.getByText('Update available', { exact: true })).toBeVisible()
-    await updates.getByRole('button', { name: 'Download', exact: true }).click()
+    await updates.getByRole('button', { name: 'Retry download', exact: true }).click()
     await expect(save).toBeEnabled({ timeout: 120_000 })
     cacheLoss.retried = await fileWitness(cacheLoss.download)
     assert.equal(cacheLoss.retried.sha256, cacheLoss.before.sha256)
@@ -3006,7 +3007,6 @@ async function exerciseRecoveryAction() {
         route: '/' + path.basename(recoveryRelease.filename),
         status: 200,
       },
-      ...onlyMetadataRequest,
       {
         method: 'GET',
         range: null,

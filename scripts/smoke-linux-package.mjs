@@ -77,12 +77,22 @@ const componentRepair = process.env.IMAGEGEN_LINUX_PACKAGE_NOOBAI_COMPONENT_REPA
 const componentAction = componentRepair !== undefined ? 'repair' : componentRemove
 const offlineProject = process.env.IMAGEGEN_LINUX_PACKAGE_OFFLINE_PROJECT
 const homeRecoveryDiscardMode = process.env.IMAGEGEN_HOME_RECOVERY_DISCARD
-const homeRecoveryStaging = homeRecoveryDiscardMode === 'staging'
-const homeRecoveryDiscard = homeRecoveryDiscardMode === '1' || homeRecoveryStaging
+const homeRecoveryRecoverMode = process.env.IMAGEGEN_HOME_RECOVERY_RECOVER
+const homeRecoveryRecover = homeRecoveryRecoverMode === 'staging'
+const homeRecoveryDiscard = homeRecoveryDiscardMode === '1' || homeRecoveryDiscardMode === 'staging'
+const homeRecoveryStaging = homeRecoveryDiscardMode === 'staging' || homeRecoveryRecover
+const homeRecoveryDecision = homeRecoveryRecover
+  ? 'recover'
+  : homeRecoveryDiscard
+    ? 'discard'
+    : null
 assert.ok(
-  homeRecoveryDiscardMode === undefined ||
-    (homeRecoveryDiscard && offlineProject === 'home-recovery-keyboard' && kdeChooser),
-  'Use IMAGEGEN_HOME_RECOVERY_DISCARD=1 or staging with the private KDE Home Recovery case.',
+  (homeRecoveryDiscardMode === undefined && homeRecoveryRecoverMode === undefined) ||
+    (offlineProject === 'home-recovery-keyboard' &&
+      kdeChooser &&
+      ((homeRecoveryDiscard && homeRecoveryRecoverMode === undefined) ||
+        (homeRecoveryRecover && homeRecoveryDiscardMode === undefined))),
+  'Use either IMAGEGEN_HOME_RECOVERY_DISCARD=1 or staging, or IMAGEGEN_HOME_RECOVERY_RECOVER=staging, with the private KDE Home Recovery case.',
 )
 const homeScale = offlineProject === 'home-scale'
 const updatesKeyboard = offlineProject === 'application-updates-keyboard'
@@ -124,7 +134,7 @@ assert.ok(
     (queueHistoryKeyboard && offlineProject === 'queue-startup-recovery'),
 )
 const softwareRenderer =
-  homeRecoveryDiscard ||
+  homeRecoveryDecision !== null ||
   homeScaleSoftware ||
   workspaceAddKeyboard ||
   workspaceTrashRestore ||
@@ -670,11 +680,13 @@ const offlineProjectScope = {
     'Stock AppImage upgrades twice around a manual selected SQLite backup restore, preserving the current WAL and the saved Project.',
   'result-preset':
     'Actual stock AppImage compares an immutable accepted result and saves its portable settings as a preset across restart.',
-  'home-recovery-keyboard': homeRecoveryStaging
-    ? 'Stock AppImage discards the selected Project’s staged generation results without a document shadow through native keyboard input and reopens its exact saved Project.'
-    : homeRecoveryDiscard
-      ? 'Stock AppImage discards only the selected Project recovery through native keyboard input and reopens the exact saved Project.'
-      : 'Packaged Home opens by keyboard and Recovery contains and returns focus at the native minimum window size.',
+  'home-recovery-keyboard': homeRecoveryRecover
+    ? 'Stock AppImage restores the selected Project’s exact temporary results by native keyboard, then checks explicit clean close and cold reopen.'
+    : homeRecoveryStaging
+      ? 'Stock AppImage discards the selected Project’s staged generation results without a document shadow through native keyboard input and reopens its exact saved Project.'
+      : homeRecoveryDiscard
+        ? 'Stock AppImage discards only the selected Project recovery through native keyboard input and reopens the exact saved Project.'
+        : 'Packaged Home opens by keyboard and Recovery contains and returns focus at the native minimum window size.',
   'application-updates-keyboard':
     'Stock AppImage exercises the application Updates dialog with native keyboard input on its unavailable publisher path.',
   'home-scale':
@@ -1094,7 +1106,7 @@ if (offlineProject === 'home-recovery-keyboard')
       'src/shared/projects/project-schema.ts',
     ].map((file) => path.join(repo, file)),
   )
-if (homeRecoveryDiscard)
+if (homeRecoveryDecision)
   sourcePaths.push(
     ...[
       'src/main/index.ts',
@@ -1116,6 +1128,15 @@ if (homeRecoveryStaging)
       'src/main/projects/generation-queue.ts',
       'src/main/projects/generation-staging.ts',
       'src/main/projects/project-temporary-recovery.ts',
+    ].map((file) => path.join(repo, file)),
+  )
+if (homeRecoveryRecover)
+  sourcePaths.push(
+    ...[
+      'src/main/projects/project-generation-close.ts',
+      'src/main/projects/project-generation-result-resource.ts',
+      'src/renderer/components/ProjectCanvas.vue',
+      'src/renderer/components/ProjectGenerationResultsTray.vue',
     ].map((file) => path.join(repo, file)),
   )
 if (homeScale)
@@ -2213,7 +2234,7 @@ async function runOwnedProjectProfile() {
     if (offlineProject === 'home-recovery-keyboard') {
       return await fixture.runPackagedHomeRecoveryKeyboard({
         ...args,
-        discardRecovery: homeRecoveryDiscard,
+        decision: homeRecoveryDecision,
         stageOnly: homeRecoveryStaging,
       })
     }
@@ -2741,10 +2762,14 @@ try {
       )
     } else if (updatesKeyboard) {
       assert.equal(lifetimes.length, 1)
-    } else if (homeRecoveryDiscard) {
+    } else if (homeRecoveryDecision) {
       assert.deepEqual(
         lifetimes.map(({ name }) => name),
-        ['clean-home-keyboard', 'recoverable-home-keyboard', 'discarded-home-cold-reopen'],
+        [
+          'clean-home-keyboard',
+          'recoverable-home-keyboard',
+          homeRecoveryRecover ? 'closed-results-home-cold-reopen' : 'discarded-home-cold-reopen',
+        ],
       )
     } else if (queueHistoryKeyboard) {
       assert.deepEqual(
@@ -2799,7 +2824,7 @@ try {
   }
   const packageAfter = await identity(appImage)
   if (
-    homeRecoveryDiscard ||
+    homeRecoveryDecision !== null ||
     noobaiCandidateMatrix ||
     runtimeSetupReviewKeyboard ||
     queueHistoryKeyboard ||

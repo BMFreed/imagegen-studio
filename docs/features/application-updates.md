@@ -567,7 +567,11 @@ The action saves to a new AppImage path and keeps the current application
 open. Cancel returns to Updates. If the chooser displaced focus from the Save
 button, Cancel or a save refusal returns focus to that button when available.
 After success, Close receives that focus. Focus already on another control
-is preserved. The occupied-path and uncertain-publication
+is preserved. When Main retires the signed download during a refused Save,
+Updates reads the settled status for that release and offers **Retry download**
+in the same dialog. It explains why the download must be repeated and moves
+lost Save focus to Retry. The status read starts no publisher check or transfer.
+The occupied-path and uncertain-publication
 messages preserve the chosen filesystem state for the user's inspection.
 After success the user closes Studio normally and opens the AppImage they
 saved. Main keeps the exact spelling returned by the native Save dialog.

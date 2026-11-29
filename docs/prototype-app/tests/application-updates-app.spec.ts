@@ -35,7 +35,7 @@ interface RecoveryPlan {
 
 interface RecoverySavePlan {
   hold?: boolean
-  result: 'canceled' | 'public-error' | 'saved' | 'throw'
+  result: 'canceled' | 'public-error' | 'saved' | 'stale' | 'throw'
 }
 
 interface UpdatesFixture {
@@ -393,6 +393,15 @@ async function mountUpdatesApp(page: Page, options: UpdatesOptions = {}) {
                       error: {
                         code: 'APP_UPDATE_RECOVERY_DESTINATION_EXISTS',
                         message: 'Choose a new AppImage name.',
+                      },
+                      ok: false,
+                    }
+                  }
+                  if (plan.result === 'stale') {
+                    return {
+                      error: {
+                        code: 'APPLICATION_UPDATE_RECOVERY_STALE',
+                        message: 'The recovery request changed. Open Updates and try again.',
                       },
                       ok: false,
                     }
@@ -1358,6 +1367,74 @@ test('recovery AppImage picker cancellation and a refused destination keep expli
     checkCalls: 0,
     mutationCalls: ['app-save-recovery', 'app-save-recovery', 'app-save-recovery'],
     recoverySaveVersions: ['0.2.0', '0.2.0', '0.2.0'],
+  })
+})
+
+test('a retired recovery download offers keyboard Retry in the same dialog', async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ height: 620, width: 900 })
+  const downloaded: ApplicationUpdateSnapshot = {
+    ...downloadStatus('downloaded', 4096, 4096),
+    verification: 'signed-release',
+  }
+  const retired: ApplicationUpdateSnapshot = {
+    ...downloaded,
+    downloadedBytes: null,
+    status: 'download-error',
+    totalBytes: null,
+  }
+  await mountUpdatesApp(page, {
+    recoveries: [{ snapshot: { runtime: 'unverified', status: 'required', target: 'verified' } }],
+    recoverySaves: [{ hold: true, result: 'stale' }, { result: 'saved' }],
+    status: downloaded,
+  })
+  await openUpdates(page)
+  const modal = dialog(page)
+  const save = modal.getByRole('button', { exact: true, name: 'Save recovery AppImage' })
+  await expect(save).toBeEnabled()
+  await save.focus()
+  await page.keyboard.press('Enter')
+  await expect(save).toBeDisabled()
+  await page.evaluate((next) => {
+    const fixture = (globalThis as UpdatesGlobal).applicationUpdatesFixture
+    fixture.setStatus(next)
+    fixture.releaseRecoverySave(1)
+  }, retired)
+  await expect(
+    modal.getByText('Recovery AppImage could not be saved', { exact: true }),
+  ).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('recovery-download-retired-900x620.png') })
+  const retry = modal.getByRole('button', { exact: true, name: 'Retry download' })
+  await expect(retry).toBeEnabled()
+  await expect(retry).toBeFocused()
+  await expect(modal.locator(':focus-visible')).toHaveText('Retry download')
+  await expect(retry).toHaveCSS('outline-width', '2px')
+  await expect(retry).toHaveCSS('outline-style', 'solid')
+  await page.screenshot({ path: testInfo.outputPath('recovery-retry-focused-900x620.png') })
+  await expect(save).toHaveCount(0)
+  await expect(modal).toContainText('The verified download is no longer available.')
+  await expect(
+    modal.getByRole('button', { name: /Review installation|Install and restart/ }),
+  ).toHaveCount(0)
+  await assertModalFits(page)
+  expect(await calls(page)).toMatchObject({
+    checkCalls: 0,
+    mutationCalls: ['app-save-recovery'],
+    recoveryCalls: 1,
+    statusCalls: 2,
+  })
+  await page.keyboard.press('Enter')
+  await expect(save).toBeEnabled()
+  await expect(modal).not.toContainText('The verified download is no longer available.')
+  await save.click()
+  await expect(modal.getByText('Recovery AppImage saved', { exact: true })).toBeVisible()
+  expect(await calls(page)).toMatchObject({
+    checkCalls: 0,
+    downloadVersions: ['0.2.0'],
+    mutationCalls: ['app-save-recovery', 'app-download', 'app-save-recovery'],
+    recoveryCalls: 1,
+    recoverySaveVersions: ['0.2.0', '0.2.0'],
   })
 })
 

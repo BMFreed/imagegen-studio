@@ -39,6 +39,7 @@ const emit = defineEmits<{
 }>()
 const recoverySaveButton = useTemplateRef<InstanceType<typeof NButton>>('recoverySaveButton')
 const closeButton = useTemplateRef<InstanceType<typeof NButton>>('closeButton')
+const downloadButton = useTemplateRef<InstanceType<typeof NButton>>('downloadButton')
 let restoreRecoveryFocus = false
 
 watch(
@@ -54,7 +55,10 @@ watch(
     restoreRecoveryFocus = false
     // A disabled Save button can leave focus on the body during the system chooser.
     if (document.activeElement === document.body) {
-      const button = (props.recoverySaved ? closeButton : recoverySaveButton).value?.$el
+      const target = props.recoverySaved
+        ? closeButton.value
+        : (recoverySaveButton.value ?? downloadButton.value)
+      const button = target?.$el
       if (button instanceof HTMLButtonElement && button.isConnected && !button.disabled) {
         button.focus({ preventScroll: true })
       }
@@ -450,7 +454,7 @@ function close() {
           </template>
         </NAlert>
         <NAlert
-          v-else-if="snapshot.status === 'download-error'"
+          v-else-if="snapshot.status === 'download-error' && !recoverySaveError"
           key="n-alert-5"
           title="Download failed"
           type="error"
@@ -549,6 +553,10 @@ function close() {
             <NButton
               v-if="canDownload"
               key="n-button-2"
+              ref="downloadButton"
+              :class="{
+                'recovery-retry-button': snapshot?.status === 'download-error' && recoverySaveError,
+              }"
               :type="canReview || recoverySaveVersion !== null ? 'default' : 'primary'"
               @click="download"
             >
@@ -661,7 +669,8 @@ function close() {
   gap: 8px;
 }
 
-.recovery-save-button:focus-visible {
+.recovery-save-button:focus-visible,
+.recovery-retry-button:focus-visible {
   outline: 2px solid var(--app-text);
   outline-offset: 2px;
 }
