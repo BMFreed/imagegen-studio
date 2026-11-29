@@ -3,18 +3,34 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { copyFile, lstat, mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises'
+import {
+  copyFile,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  writeFile,
+} from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
 import { expect } from '@playwright/test'
 
+import { openAppDatabase } from '../../src/main/db/database.ts'
+import {
+  GenerationQueueRepository,
+  parseFrozenGenerationPayloadV1,
+} from '../../src/main/projects/generation-queue.ts'
+import { GenerationStagingRepository } from '../../src/main/projects/generation-staging.ts'
 import { readIgsPackage } from '../../src/main/projects/igs-package.ts'
 import { rawPathDerivedProjectRecoveryKey } from '../../src/main/projects/project-identity.ts'
 import { ProjectSession } from '../../src/main/projects/project-session.ts'
 import { ProjectShadowStore } from '../../src/main/projects/project-shadow.ts'
 import { parseProjectDocumentV1 } from '../../src/shared/projects/project-schema.ts'
+import { snapshotDatabase } from './application-state-upgrade-fixture.mjs'
 import {
   assertPrivateWayland,
   assertWaylandPeer,
@@ -302,29 +318,31 @@ async function assertRecoveryActions(dialog) {
   return geometry
 }
 
-async function prepareRecoveryNeighbor(root, workspace, autosave, shadow, identity) {
+async function prepareRecoveryNeighbor(root, workspace, autosave, shadow, identity, bbox) {
   const filename = path.join(workspace, `${neighborTitle}.igs`)
-  const session = await ProjectSession.create(filename, neighborTitle, {
-    placeholdersDir: fileURLToPath(
-      new URL('../../src/main/projects/placeholders/', import.meta.url),
-    ),
-    scratchDir: path.join(root, 'neighbor-scratch'),
-  })
-  const saved = session.document
-  const dirty = parseProjectDocumentV1({
-    ...saved,
-    documentRevision: randomUUID(),
-    primaryBbox: { ...saved.primaryBbox, x: saved.primaryBbox.x + 8 },
-  })
-  await shadow.write({ projectPath: filename, savedDocument: saved, document: dirty })
-  const directory = path.join(autosave, rawPathDerivedProjectRecoveryKey(filename))
-  const witness = await shadowFiles(directory, path.join(root, 'prepared-neighbor-shadow'))
-  assert.equal(witness.length, 2)
-  assert.equal(
-    (await shadow.inspect({ projectPath: filename, savedPackage: await readIgsPackage(filename) }))
-      .status,
-    'recoverable',
+  const session = await ProjectSession.create(
+    filename,
+    neighborTitle,
+    {
+      placeholdersDir: fileURLToPath(
+        new URL('../../src/main/projects/placeholders/', import.meta.url),
+      ),
+      scratchDir: path.join(root, 'neighbor-scratch'),
+    },
+    bbox,
   )
+  const saved = session.document
+  const directory = path.join(autosave, rawPathDerivedProjectRecoveryKey(filename))
+  const recovery = bbox
+    ? { witness: [], dirtyRevision: null }
+    : await prepareRecoveryShadow(
+        root,
+        filename,
+        directory,
+        shadow,
+        await readIgsPackage(filename),
+        'prepared-neighbor-shadow',
+      )
   const savedCopy = path.join(root, 'recovery-neighbor-prepared.igs')
   await copyFile(filename, savedCopy, constants.COPYFILE_EXCL)
   const original = await identity(filename)
@@ -334,15 +352,166 @@ async function prepareRecoveryNeighbor(root, workspace, autosave, shadow, identi
   return {
     filename,
     directory,
-    witness,
+    ...recovery,
     original,
     retained,
     device: String(dev),
     inode: String(ino),
     documentId: saved.documentId,
     savedRevision: saved.documentRevision,
-    dirtyRevision: dirty.documentRevision,
   }
+}
+
+async function prepareRecoveryShadow(root, project, directory, shadow, base, evidenceDirectory) {
+  const dirty = parseProjectDocumentV1({
+    ...base.project,
+    documentRevision: randomUUID(),
+    primaryBbox: { ...base.project.primaryBbox, x: base.project.primaryBbox.x + 8 },
+  })
+  await shadow.write({ projectPath: project, savedDocument: base.project, document: dirty })
+  const witness = await shadowFiles(directory, path.join(root, evidenceDirectory))
+  assert.equal(witness.length, 2)
+  assert.equal(
+    (await shadow.inspect({ projectPath: project, savedPackage: base })).status,
+    'recoverable',
+  )
+  return { witness, dirtyRevision: dirty.documentRevision }
+}
+
+function stagingSnapshot(database, closed = false) {
+  const result = snapshotDatabase(database, { closed })
+  assert.equal(result.integrityCheck, 'ok')
+  assert.deepEqual(result.foreignKeyCheck, [])
+  return {
+    queue: result.tables.generation_queue_item.rows,
+    receipts: result.tables.generation_candidate_receipt.rows,
+    seeds: result.tables.generation_seed_cursor.rows,
+    tombstones: result.tables.generation_staging_discarded_session.rows,
+    journal: result.tables.generation_acceptance_journal.rows,
+  }
+}
+
+async function prepareStagedRecovery({ appData, root, ownedRunRoot, project, neighbor, identity }) {
+  // Replay retained ordinary inference bytes through the current queue and staging owners.
+  // The stock consumer starts offline and never opens a model file or requests inference.
+  const from = path.join(
+    ownedRunRoot,
+    'packaged-installed-engine/20261118/trained-noobai-eps-r4/native',
+  )
+  const sources = [
+    [
+      'frozen-payload.json',
+      2692,
+      '760fe7ee5badb5d45f097a613f02f3b0be962560475a84a7c9ec1591c811274f',
+    ],
+    ['target.png', 721, '5e772deab1dd7f2624a541cf6584981d193acc7b83c4e4238200ebb4d67bb58d'],
+    ['candidate.png', 126590, 'b7a812342329445a0061608beed72d90cba527d53498619e8ce636f88becedeb'],
+  ].map(([name, sizeBytes, sha256]) => ({ path: path.join(from, name), sizeBytes, sha256 }))
+  const [frozenJson, targetPngBytes, candidatePng] = await Promise.all(
+    sources.map(async (pin) => {
+      assert.equal((await regularFile(pin.path)).size, pin.sizeBytes)
+      const bytes = await readFile(pin.path)
+      assert.equal(bytes.length, pin.sizeBytes)
+      assert.equal(createHash('sha256').update(bytes).digest('hex'), pin.sha256)
+      return bytes
+    }),
+  )
+  const frozen = parseFrozenGenerationPayloadV1(frozenJson.toString('utf8'))
+  assert.equal(frozen.kind, 'illustrious-txt2img')
+  assert.equal(frozen.context.sampling.seed, 0)
+  const evidence = path.join(root, 'stage-only-candidate.png')
+  await writeFile(evidence, candidatePng, { flag: 'wx', mode: 0o600 })
+  const scratch = path.join(appData, 'scratch')
+  await mkdir(scratch, { mode: 0o700, recursive: true })
+  assert.equal(await realpath(scratch), scratch)
+  const absentCheckpoint = path.join(scratch, 'stage-only-absent-checkpoint.safetensors')
+  await assert.rejects(lstat(absentCheckpoint), { code: 'ENOENT' })
+  const migrations = fileURLToPath(new URL('../../src/main/db/migrations/', import.meta.url))
+  const database = openAppDatabase(appData, migrations)
+  try {
+    const queue = new GenerationQueueRepository(database.db, appData)
+    const staging = new GenerationStagingRepository(database.db, appData)
+    assert.deepEqual(await queue.recoverAfterRestart(), {
+      canceledCount: 0,
+      orphanedDirectoriesRemoved: 0,
+    })
+    assert.deepEqual(await staging.recoverAfterRestart(), { invalidCount: 0, reconciledCount: 0 })
+    async function publish(projectPath) {
+      const { project: document } = await readIgsPackage(projectPath)
+      const { context, workerJob } = structuredClone(frozen)
+      assert.deepEqual(context.bbox, document.primaryBbox)
+      context.documentId = document.documentId
+      context.documentRevision = document.documentRevision
+      context.model.managedPath = absentCheckpoint
+      workerJob.checkpoint.path = absentCheckpoint
+      const stage = await mkdtemp(path.join(scratch, 'illustrious-request-'))
+      const target = path.join(stage, 'target.png')
+      const output = path.join(stage, 'result.png')
+      await writeFile(target, targetPngBytes, { flag: 'wx', mode: 0o600 })
+      const item = await queue.enqueueIllustriousGeneration({
+        prepared: { context, targetPngBytes },
+        request: {
+          job: {
+            ...workerJob,
+            output: { pngPath: output, stagingRoot: stage },
+            target: { ...workerJob.target, path: target },
+          },
+          protocolVersion: '1',
+          requestId: randomUUID(),
+          type: 'generate-illustrious-txt2img',
+        },
+        projectPath,
+        stagingSessionId: randomUUID(),
+      })
+      const claim = await queue.claimNextPending()
+      assert.equal(claim?.item.id, item.id)
+      await writeFile(output, candidatePng, { flag: 'wx', mode: 0o600 })
+      const candidate = await staging.publishIllustriousTxt2Img({
+        actualSeed: 0,
+        expectedProvisionalRoot: stage,
+        expectedStatusSequence: claim.item.statusSequence,
+        provisionalOutputPath: output,
+        queueItemId: item.id,
+      })
+      assert.equal(candidate.image.sha256, sources[2].sha256)
+      assert.equal(candidate.localProjectKey, rawPathDerivedProjectRecoveryKey(projectPath))
+      assert.equal((await queue.getManagerEntry(item.id)).status, 'completed')
+      const { assetPath, candidateId, localProjectKey, queueItemId, stagingSessionId } = candidate
+      const asset = await identity(assetPath)
+      assert.deepEqual(asset, { ...sources[2], path: assetPath })
+      return { asset, candidateId, localProjectKey, queueItemId, stagingSessionId }
+    }
+    const selected = [await publish(project), await publish(project)]
+    const preserved = await publish(neighbor.filename)
+    assert.equal(new Set([...selected, preserved].map((item) => item.stagingSessionId)).size, 3)
+    return { selected, preserved, sources, evidence: await identity(evidence) }
+  } finally {
+    await database.close()
+  }
+}
+
+async function assertStagedRecoveryState(database, prepared, baseline, discarded, identity) {
+  const { selected, preserved } = prepared
+  const actual = stagingSnapshot(database)
+  assert.deepEqual(actual.queue, baseline.queue)
+  assert.deepEqual(actual.receipts, baseline.receipts)
+  assert.deepEqual(actual.seeds, baseline.seeds)
+  assert.deepEqual(actual.journal, [])
+  assert.deepEqual(await identity(preserved.asset.path), preserved.asset)
+  if (!discarded) {
+    assert.deepEqual(actual.tombstones, [])
+    for (const { asset } of selected) assert.deepEqual(await identity(asset.path), asset)
+    return
+  }
+  const sessions = (rows) =>
+    rows.map((row) => `${row.local_project_key}/${row.staging_session_id}`).sort()
+  assert.deepEqual(
+    sessions(actual.tombstones),
+    selected
+      .map(({ localProjectKey, stagingSessionId }) => `${localProjectKey}/${stagingSessionId}`)
+      .sort(),
+  )
+  for (const { asset } of selected) await assert.rejects(lstat(asset.path), { code: 'ENOENT' })
 }
 
 export async function runPackagedHomeRecoveryKeyboard({
@@ -356,7 +525,9 @@ export async function runPackagedHomeRecoveryKeyboard({
   retainOwnStore,
   identity,
   discardRecovery = false,
+  stageOnly = false,
 }) {
+  assert.ok(!stageOnly || discardRecovery)
   const proofPath = path.join(path.dirname(root), 'package-proof.json')
   const proof = JSON.parse(await readFile(proofPath, 'utf8'))
   assert.equal(proof.schemaVersion, 1)
@@ -408,30 +579,71 @@ export async function runPackagedHomeRecoveryKeyboard({
   const saved = await retainOwnStore('clean-keyboard', filename)
 
   const base = await readIgsPackage(project)
-  const dirty = parseProjectDocumentV1({
-    ...base.project,
-    documentRevision: randomUUID(),
-    primaryBbox: { ...base.project.primaryBbox, x: base.project.primaryBbox.x + 8 },
-  })
   const autosave = path.join(appData, 'autosave')
   const shadow = new ProjectShadowStore(autosave)
-  await shadow.write({ projectPath: project, savedDocument: base.project, document: dirty })
   const shadowDirectory = path.join(autosave, rawPathDerivedProjectRecoveryKey(project))
-  const witness = await shadowFiles(shadowDirectory, path.join(root, 'prepared-recovery-shadow'))
-  assert.equal(witness.length, 2)
-  assert.equal(
-    (await shadow.inspect({ projectPath: project, savedPackage: base })).status,
-    'recoverable',
-  )
+  const { witness, dirtyRevision } = stageOnly
+    ? { witness: [], dirtyRevision: null }
+    : await prepareRecoveryShadow(
+        root,
+        project,
+        shadowDirectory,
+        shadow,
+        base,
+        'prepared-recovery-shadow',
+      )
   await record({
-    phase: 'prepared-recovery-shadow',
+    phase: stageOnly ? 'stage-only-no-shadow' : 'prepared-recovery-shadow',
     savedRevision: base.project.documentRevision,
-    dirtyRevision: dirty.documentRevision,
+    dirtyRevision,
     witness,
   })
   const neighbor = discardRecovery
-    ? await prepareRecoveryNeighbor(root, workspace, autosave, shadow, identity)
+    ? await prepareRecoveryNeighbor(
+        root,
+        workspace,
+        autosave,
+        shadow,
+        identity,
+        stageOnly ? base.project.primaryBbox : undefined,
+      )
     : null
+  const preparedStaging = stageOnly
+    ? await prepareStagedRecovery({ appData, root, ownedRunRoot, project, neighbor, identity })
+    : null
+  const beforeStageRecovery = stageOnly
+    ? await retainOwnStore('before-stage-recovery', filename)
+    : null
+  const storageBaseline = stageOnly
+    ? stagingSnapshot(beforeStageRecovery.databaseFiles[0].path, true)
+    : null
+  if (preparedStaging) {
+    assert.equal(beforeStageRecovery.databaseFiles.length, 1)
+    assert.equal(storageBaseline.queue.length, 3)
+    assert.equal(storageBaseline.receipts.length, 3)
+    assert.equal(storageBaseline.seeds.length, 2)
+    assert.deepEqual(storageBaseline.tombstones, [])
+    assert.deepEqual(storageBaseline.journal, [])
+    for (const candidate of [...preparedStaging.selected, preparedStaging.preserved]) {
+      const item = storageBaseline.queue.find((row) => row.id === candidate.queueItemId)
+      assert.equal(item?.status, 'completed')
+      assert.equal(item.local_project_key, candidate.localProjectKey)
+      assert.equal(item.staging_session_id, candidate.stagingSessionId)
+      const receipt = storageBaseline.receipts.find(
+        (row) => row.candidate_id === candidate.candidateId,
+      )
+      assert.equal(receipt?.status, 'completed')
+      assert.equal(receipt.queue_item_id, candidate.queueItemId)
+    }
+  }
+
+  async function assertPreparedShadows(discarded) {
+    if (stageOnly || discarded) await assert.rejects(lstat(shadowDirectory), { code: 'ENOENT' })
+    else assert.deepEqual(await shadowFiles(shadowDirectory), witness)
+    if (stageOnly) await assert.rejects(lstat(neighbor.directory), { code: 'ENOENT' })
+    else if (neighbor) assert.deepEqual(await shadowFiles(neighbor.directory), neighbor.witness)
+  }
+  await assertPreparedShadows(false)
 
   const second = await launch('recoverable-home-keyboard')
   const page = second.page
@@ -447,6 +659,11 @@ export async function runPackagedHomeRecoveryKeyboard({
     assert.equal(other.recoveryStatus, 'recoverable')
     assert.equal(projects.value.find((summary) => summary.id === id)?.recoveryStatus, 'recoverable')
   }
+  if (preparedStaging) {
+    assert.equal(neighborId, preparedStaging.preserved.localProjectKey)
+    for (const item of preparedStaging.selected) assert.equal(id, item.localProjectKey)
+    await assertStagedRecoveryState(database, preparedStaging, storageBaseline, false, identity)
+  }
   const baseline = indexSnapshot(database)
   const modal = recoveryDialog(page)
   const trigger = selection(page)
@@ -455,7 +672,9 @@ export async function runPackagedHomeRecoveryKeyboard({
   const assertPreserved = async () => {
     assert.equal(await page.getByRole('tab', { name: title, exact: true }).count(), 0)
     assert.deepEqual(indexSnapshot(database), baseline)
-    assert.deepEqual(await shadowFiles(shadowDirectory), witness)
+    await assertPreparedShadows(false)
+    if (preparedStaging)
+      await assertStagedRecoveryState(database, preparedStaging, storageBaseline, false, identity)
     await assertOriginalBytes(project, identity)
     const now = await regularFile(project)
     assert.deepEqual([now.dev, now.ino], [originalFile.dev, originalFile.ino])
@@ -475,6 +694,12 @@ export async function runPackagedHomeRecoveryKeyboard({
   for (const choice of ['Escape', 'Cancel']) {
     await input.press('Return', `open-recovery-for-${choice}`)
     await expect(modal).toBeVisible()
+    if (stageOnly)
+      await expect(
+        modal.getByText('2 completed temporary generation results are available for recovery.', {
+          exact: false,
+        }),
+      ).toBeVisible()
     const cancel = modal.getByRole('button', { name: 'Cancel', exact: true })
     await expect(cancel).toBeFocused()
     const ariaModal = await modal.getAttribute('aria-modal')
@@ -539,10 +764,22 @@ export async function runPackagedHomeRecoveryKeyboard({
     await input.press('Return', 'discard-selected-project-recovery')
     await assertOpened(second, id)
     await expect(modal).toHaveCount(0)
+    const assertNoTemporaryResults = async (state) => {
+      if (!stageOnly) return
+      const results = await state.page.evaluate(
+        (projectId) => globalThis.api.projects.listGenerationResults(projectId),
+        id,
+      )
+      assert.equal(results.ok, true)
+      assert.deepEqual(results.value.candidates, [])
+      assert.equal(results.value.lastActualSeed, 0)
+    }
+    await assertNoTemporaryResults(second)
 
     const assertDiscardedState = async (state) => {
-      await assert.rejects(lstat(shadowDirectory), { code: 'ENOENT' })
-      assert.deepEqual(await shadowFiles(neighbor.directory), neighbor.witness)
+      await assertPreparedShadows(true)
+      if (preparedStaging)
+        await assertStagedRecoveryState(database, preparedStaging, storageBaseline, true, identity)
       assert.deepEqual(await identity(neighbor.filename), neighbor.original)
       const { dev, ino } = await regularFile(neighbor.filename)
       assert.deepEqual([String(dev), String(ino)], [neighbor.device, neighbor.inode])
@@ -574,6 +811,7 @@ export async function runPackagedHomeRecoveryKeyboard({
     await coldInput.press('Return', 'open-discarded-project-after-cold-restart')
     await assertOpened(third, id)
     await expect(recoveryDialog(third.page)).toHaveCount(0)
+    await assertNoTemporaryResults(third)
     await third.page.screenshot({
       path: path.join(root, 'recovery-discard-cold-saved-project.png'),
       animations: 'disabled',
@@ -588,7 +826,15 @@ export async function runPackagedHomeRecoveryKeyboard({
         trace: tracePath,
         dismissals,
         shadow: witness,
-        discard: { afterDiscard, discarded, cold, neighbor: { id: neighborId, ...neighbor } },
+        discard: {
+          afterDiscard,
+          discarded,
+          cold,
+          neighbor: { id: neighborId, ...neighbor },
+          ...(preparedStaging && {
+            staging: { ...preparedStaging, beforeStageRecovery },
+          }),
+        },
       },
     }
   }

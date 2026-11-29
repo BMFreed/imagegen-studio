@@ -255,3 +255,46 @@ retains the exact graph, PNG, authored closed-state readback and verified
 SQLite, WAL and SHM archive. The wrapper returned 0, both process
 identities exited and the scope peaked at 9,268,146,176 bytes with zero
 swap and OOM events. Cleanup reclaimed 10,571,776 allocated bytes.
+
+### Wall-star with 1024 processing
+
+The next installed InvokeAI 6.14.3 case uses the donor's **Scale Before
+Processing** path. The previous full-strength run supplies the 512×512
+control. The 1024×1024 case holds the exact 512×512 source and raw KEEP,
+the official Illustrious XL v0.1 checkpoint and VAE, prompts, seed 123,
+CFG 5, empty negative, Euler ancestral/Normal, all 25 steps and strength 1.
+It keeps the donor's eight-pixel fade in processing space.
+
+The source check at `64ff2c600f04d220e470fdaeec570bd402af42a7` followed
+`workbench/widgets/canvas/invoke/prepareCanvasInvocation.ts` into
+`features/generation/core/canvas/canvasProcessingSize.ts`,
+`compileCanvasGraph.ts::{graftInpaint,graftMaskTail}` and
+`features/generation/core/graph.ts::buildSDGraph`. It also covered
+`invokeai/app/invocations/{image,composition-nodes,sd/create_gradient_mask,sd/denoise_latents}.py`
+and the installed bicubic resize implementation. The graph upsizes source
+and raw KEEP for encoding and masking, then downsizes the decode and faded
+KEEP before blending against the original 512×512 source. The resize path
+also changes the noise tensor dimensions and the world-space fade geometry.
+
+The preregistered comparator checked the 16 nodes and 25 edges and accepted
+the held fields after removing the scale transformations. Four mutations
+to the recipe and wiring were rejected. The actual queue ran all 25 steps.
+Readback reconstructed all four resize outputs and verified the 1024×1024
+render, all 204,560 `KEEP=255` pixels and all 196,608 literal protected
+pixels. The resulting 512×512 KEEP differs from the prior setup at 10,668
+positions. The protected-border oracle rejected an altered mask with an
+altered composite pixel.
+
+Both condition-hidden readers found zero recognizable stars in both
+frames. The 512 frame contained colorful graphic fragments. The 1024 frame
+had a faint wall tint and no inserted subject. The subject is also absent
+in the decoded 1024 frame before downsampling. Both tables stayed intact.
+This recipe failed the useful-insertion criterion. The planned Studio
+follow-up was skipped under the preregistered rule.
+
+The single native request finished in 48.817 s in the 12 GiB scope. Host
+peak was 9,366,048,768 bytes with zero swap and OOM. Both processes exited.
+The images, blind verdicts, graph, protected-pixel readback and closed SQLite
+archive are in `runs/illustrious-smart-tabletop-invoke/20261129-wall-star-scale1024-r1`.
+The run returned all six input ledgers byte-for-byte and released 11,747,328
+allocated bytes of owned payload and review copies.

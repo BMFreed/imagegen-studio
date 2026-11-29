@@ -74,6 +74,11 @@ environment and remaining limits, and update the current stage and next run.
         and kept the mask and protected pixels exact. No recognizable
         yellow star appeared.
         [Full-strength Smart Inpaint](./phase-4-illustrious-smart-tabletop-research.md#wall-star-at-full-denoising-strength)
+  - [x] Raised processing resolution to 1024×1024 via InvokeAI's own
+        canvas resize path while holding the 512×512 scene and raw mask.
+        All 196,608 literal protected pixels stayed exact. Neither frame
+        showed a recognizable yellow star in the blind comparison.
+        [Scale Before Processing control](./phase-4-illustrious-smart-tabletop-research.md#wall-star-with-1024-processing)
   - [x] Checked responsiveness to the Anima apple negative across the full
         image. The apple remained recognizable with the image-wide phrase
         and both earlier local assignments. The local suppression gate
@@ -169,6 +174,11 @@ environment and remaining limits, and update the current stage and next run.
         restart, the selected Project opened directly and the neighboring
         recovery draft stayed intact.
         [Recovery Discard result](./phase-5-packaged-home-recovery-wayland-keyboard-research.md#discard-selected-recovery-and-open-saved)
+  - [x] With staged generation results and no autosave draft, trusted
+        keyboard Discard removed the two selected results. The neighbor
+        retained its candidate, all three completed queue records remained,
+        and cold Open preserved the selected Project's accepted Raster.
+        [Staging-only Recovery Discard](./phase-5-packaged-home-recovery-wayland-keyboard-research.md#discard-temporary-generation-results-without-an-autosave-shadow)
   - [x] On the stock AppImage, keyboard Clear history removed the completed
         row alone, then the exact failed and canceled rows after restart.
         Escape and Keep history preserved all inputs. The empty queue and
@@ -366,6 +376,11 @@ environment and remaining limits, and update the current stage and next run.
         incomplete response. Cold Open preserved the exact saved Project.
         Check and Download then fetched and verified the full release.
         [Exit during a signed download](./phase-5-application-update-download-research.md#quit-during-a-signed-download-and-download-again-after-restart)
+  - [x] Removing the verified download from the cache while the KDE Save
+        chooser was open caused Main to refuse publication. An explicit
+        Check and Download fetched the same release. Save then published
+        it to the chosen path and the copy opened the exact saved Project.
+        [Cache loss during Recovery Save](./phase-5-public-appimage-recovery-research.md#verified-cache-loss-during-recovery-save)
   - [x] SIGKILL after fresh-path publication and before private-link
         removal preserved both exact names of the published inode.
         Current-source capture refused the two-link file. A fresh

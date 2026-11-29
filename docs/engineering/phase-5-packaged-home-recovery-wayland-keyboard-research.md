@@ -146,3 +146,54 @@ receipt are retained under `runs/packaged-home-recovery-keyboard/20261129-r1`.
 After the native and browser processes exited, cleanup reclaimed 553,197,568
 allocated bytes from the owned build, scratch and profiles. The retained
 files' hashes matched across cleanup.
+
+## Discard temporary generation results without an autosave shadow
+
+The `IMAGEGEN_HOME_RECOVERY_DISCARD=staging` mode exercises the separate
+staged-generation recovery path on the stock AppImage built from
+`24b4a7dc`. The image SHA-256 was
+`261795dcbd0df11eb12d0b0fedb4994cc11cf9f18693b96319d83ff719ef2d53`.
+The fixture creates two terminal staging sessions for the selected saved
+NoobAI V Project and one for an independently saved neighbor. It publishes
+retained inference pixels through the current queue and staging owners.
+Both Projects have an absent autosave shadow. The stock consumer opens no
+model and requests no new inference.
+
+At 900×620 the dialog describes two completed temporary results. Native
+Escape and keyboard Cancel preserve all three staging results. Tab gives
+Discard visible focus. Enter deletes the two selected PNGs, leaves the
+neighbor's PNG and recoverable status intact, and opens the exact saved
+Project. Only the two selected session tombstones are present. All three
+terminal queue records, three receipts and two seed cursors remain exact.
+The third cold launch opens the saved Project without a recovery prompt.
+Its accepted Raster stays intact and its result list remains empty.
+
+The fresh donor check at `64ff2c600f04d220e470fdaeec570bd402af42a7` covered
+`invokeai/frontend/webv2/src/workbench/projects/components/OpenProjectDialog.tsx`,
+`useProjectActions.ts`, `durableSyncedPersistence.ts`,
+`invokeai/app/api/routers/session_queue.py` and
+`invokeai/app/services/session_queue/session_queue_default.py` for scoped
+project and queue settlement. The native case uses the existing Studio
+staging and Project recovery owners.
+
+The first attempt stopped at the fixture's date-based directory guard
+before any application launched. The canonical run `20261129-r30` reused
+the exact verified AppImage bytes and closed all three lifetimes normally.
+It recorded 106 trusted key events and peaked at 1,472,073,728 bytes with
+zero swap and OOM. The screenshots, exact queue and Project snapshots,
+source pins and launch receipt are under
+`runs/packaged-home-recovery-keyboard/20261129-r30`.
+
+The independent audit rehashed 42 embedded files, 1,150 production pins,
+29 native report pins and eight launch pins. It verified four closed
+SQLite copies, the exact frozen queue inputs and the selected staging
+assets' physical absence. The auditor also verified the neighboring PNG
+and manifest, the saved archive and accepted Raster, and all 30 exited
+process identities.
+
+The focused Project recovery and application-update suite passed all 166
+tests. Typecheck, the desktop build and changed-fixture lint also passed.
+The neighboring `IMAGEGEN_HOME_RECOVERY_DISCARD=1` control used the same
+AppImage in a separate profile. It passed all three normal lifetimes with
+the original autosave-only recipe and preserved the neighboring draft.
+Its receipts are under `runs/packaged-home-recovery-keyboard/20261129-r31`.

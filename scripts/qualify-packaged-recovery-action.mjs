@@ -45,6 +45,7 @@ assert.ok(
           '--kde-retire-mixed-current',
           '--kde-save',
           '--kde-save-after-replace',
+          '--kde-save-cache-loss',
           '--kde-save-current',
           '--kde-save-current-feed-error',
           '--kde-save-current-stale',
@@ -69,12 +70,14 @@ const kdeSaveCurrent =
   kdeSaveCurrentStale ||
   kdeRetireCurrent
 const kdeSaveOccupied = rest[0] === '--kde-save-occupied'
+const kdeSaveCacheLoss = rest[0] === '--kde-save-cache-loss'
 const kdeSaveDownloadRetry = rest[0] === '--kde-save-download-retry'
 const kdeSaveDefault =
   rest[0] === '--kde-save-default' ||
   kdeInstallNext ||
   afterReplace ||
   kdeSaveCurrent ||
+  kdeSaveCacheLoss ||
   kdeSaveDownloadRetry ||
   kdeSaveOccupied
 const kdeSave = rest[0] === '--kde-save' || kdeSaveDefault || kdeLateStage || kdeInterruptDownload
@@ -2513,7 +2516,9 @@ async function exerciseRecoveryAction() {
   const project = path.join(workspace, packages[0])
   const projectSha = await hash(project)
   const beforeRecovery =
-    kdeSaveCurrentFeedError || kdeSaveDownloadRetry ? (await readIgsPackage(project)).project : null
+    kdeSaveCurrentFeedError || kdeSaveDownloadRetry || kdeSaveCacheLoss
+      ? (await readIgsPackage(project)).project
+      : null
   const mixedNeighbors = kdeRetireMixed ? await prepareMixedNeighbors(project) : null
   if (installedProject) {
     assert.equal(project, installedProject.filename)
@@ -2622,15 +2627,33 @@ async function exerciseRecoveryAction() {
     : null
   if (occupied) report.kdeSave.occupied = occupied
   const conflictMessage = 'The recovery destination already exists. Choose a new AppImage path.'
+  const staleMessage = 'The recovery request changed. Open Updates and try again.'
+  const cacheLoss = kdeSaveCacheLoss
+    ? {
+        destination: newPath,
+        download: path.join(
+          root,
+          'cache/imagegen-studio-recovery-qualification/pending',
+          path.basename(recoveryRelease.filename),
+        ),
+        displaced: path.join(root, 'displaced-verified-download.AppImage'),
+      }
+    : null
+  if (cacheLoss) report.cacheLoss = cacheLoss
   const firstSaveResult = occupied
     ? {
         error: { code: 'APPLICATION_UPDATE_RECOVERY_DESTINATION_EXISTS', message: conflictMessage },
         ok: false,
       }
-    : { ok: true, value: { status: 'canceled' } }
+    : cacheLoss
+      ? {
+          error: { code: 'APPLICATION_UPDATE_RECOVERY_STALE', message: staleMessage },
+          ok: false,
+        }
+      : { ok: true, value: { status: 'canceled' } }
   const saveFocus = kdeSaveFocus ? { attempts: [] } : null
   if (saveFocus) report.kdeSave.focus = saveFocus
-  const chooseRecovery = async (destination) => {
+  const chooseRecovery = async (destination, onPresented) => {
     if (!kdeSave) {
       await save.click()
       return
@@ -2657,7 +2680,7 @@ async function exerciseRecoveryAction() {
           }
         : save,
       windowTitle: 'Save Recovery AppImage',
-      acceptDefault: kdeSaveDefault && destination !== null && !confirmExistingRecovery,
+      acceptDefault: kdeSaveDefault && destination === newPath,
       confirmExistingRecovery,
       ...(kdeSaveCurrent ? { version: recoveryVersion } : {}),
       onPresented: async () => {
@@ -2666,17 +2689,66 @@ async function exerciseRecoveryAction() {
         if (confirmExistingRecovery) {
           assert.deepEqual(await fileWitness(occupiedPath), occupied.before)
         }
+        await onPresented?.()
       },
     })
     report.kdeSave.portal.push(choice)
   }
   const beforeFirstSave = occupied ? (await fs.readdir(applicationDir)).sort() : null
-  await chooseRecovery(occupied ? occupiedPath : null)
+  if (cacheLoss) {
+    assert.equal(checked.status, 'downloaded')
+    cacheLoss.before = await fileWitness(cacheLoss.download)
+    assert.equal(cacheLoss.before.sha256, recoveryRelease.sha256)
+    assert.equal(cacheLoss.before.sizeBytes, recoveryRelease.sizeBytes)
+    await chooseRecovery(cacheLoss.destination, async () => {
+      assert.deepEqual(await fileWitness(cacheLoss.download), cacheLoss.before)
+      await assert.rejects(fs.lstat(cacheLoss.displaced), { code: 'ENOENT' })
+      await fs.rename(cacheLoss.download, cacheLoss.displaced)
+      await assert.rejects(fs.lstat(cacheLoss.download), { code: 'ENOENT' })
+      cacheLoss.atChooser = await fileWitness(cacheLoss.displaced)
+      assert.deepEqual(cacheLoss.atChooser, {
+        ...cacheLoss.before,
+        ctime: cacheLoss.atChooser.ctime,
+      })
+    })
+  } else {
+    await chooseRecovery(occupied ? occupiedPath : null)
+  }
   await expect
     .poll(async () => (await events()).filter((event) => event.name === 'recovery-response').length)
     .toBe(1)
-  await expect(save).toBeEnabled()
   await assert.rejects(fs.lstat(newPath), { code: 'ENOENT' })
+  if (cacheLoss) {
+    await expect(updates.getByText(staleMessage, { exact: true })).toBeVisible()
+    await expect(updates.getByText('Recovery AppImage saved', { exact: true })).toBeHidden()
+    cacheLoss.refused = (await nativeEvent('recovery-response', old.version)).result
+    assert.deepEqual(cacheLoss.refused, firstSaveResult)
+    cacheLoss.status = await call(first, 'applicationUpdates', 'getStatus')
+    assert.deepEqual(cacheLoss.status, {
+      ...checked,
+      downloadedBytes: null,
+      status: 'download-error',
+      totalBytes: null,
+    })
+    await assert.rejects(fs.lstat(cacheLoss.destination), { code: 'ENOENT' })
+    cacheLoss.destinationAbsentAfterRefusal = true
+    assert.deepEqual(await retainedState(), retained)
+    assert.equal(await hash(project), projectSha)
+    assert.equal(requests.length, downloadRequests)
+    await first.screenshot({ path: path.join(run, 'recovery-download-lost.png') })
+
+    await updates.getByRole('button', { name: 'Check again', exact: true }).click()
+    await expect(updates.getByText('Update available', { exact: true })).toBeVisible()
+    await updates.getByRole('button', { name: 'Download', exact: true }).click()
+    await expect(save).toBeEnabled({ timeout: 120_000 })
+    cacheLoss.retried = await fileWitness(cacheLoss.download)
+    assert.equal(cacheLoss.retried.sha256, cacheLoss.before.sha256)
+    assert.equal(cacheLoss.retried.sizeBytes, cacheLoss.before.sizeBytes)
+    assert.notEqual(cacheLoss.retried.ino, cacheLoss.before.ino)
+    assert.deepEqual(await fileWitness(cacheLoss.displaced), cacheLoss.atChooser)
+  } else {
+    await expect(save).toBeEnabled()
+  }
   if (kdeSaveCurrentFeedError) {
     assert.deepEqual(requests, onlyMetadataRequest)
     assert.deepEqual(await call(first, 'applicationUpdates', 'getStatus'), checked)
@@ -2776,7 +2848,7 @@ async function exerciseRecoveryAction() {
     assert.equal(recoveredTab.documentRevision, beforeRecovery.documentRevision)
     const recoveryEvidence = kdeSaveCurrentFeedError
       ? report.currentRecoveryFeedError
-      : report.downloadRetry
+      : (cacheLoss ?? report.downloadRetry)
     recoveryEvidence.reopened = {
       documentId: recoveredTab.documentId,
       documentRevision: recoveredTab.documentRevision,
@@ -2925,6 +2997,24 @@ async function exerciseRecoveryAction() {
   }
   if (kdeSaveCurrent) {
     assert.deepEqual(requests, onlyMetadataRequest)
+  } else if (cacheLoss) {
+    assert.deepEqual(requests, [
+      ...onlyMetadataRequest,
+      {
+        method: 'GET',
+        range: null,
+        route: '/' + path.basename(recoveryRelease.filename),
+        status: 200,
+      },
+      ...onlyMetadataRequest,
+      {
+        method: 'GET',
+        range: null,
+        route: '/' + path.basename(recoveryRelease.filename),
+        status: 200,
+      },
+    ])
+    assert.deepEqual(await fileWitness(cacheLoss.displaced), cacheLoss.atChooser)
   } else if (kdeSaveDownloadRetry) {
     assert.deepEqual(requests, report.downloadRetry.retriedRequests)
   } else {

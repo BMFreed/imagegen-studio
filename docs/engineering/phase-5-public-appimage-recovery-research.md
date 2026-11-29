@@ -170,3 +170,47 @@ Cleanup released 1,512,267,776 allocated bytes of owned temporary
 package and scratch data. The report, signed identities, retained
 stage witnesses and closed Project and SQLite copies remain.
 All eight promise statuses remain **«Пока не обещать»**.
+
+## Verified cache loss during Recovery Save
+
+On base `24b4a7dc`, the native chooser fixture first completed a signed
+Check and Download of B. After observing the owned KDE `SaveFile` request
+and before selecting the destination, it moved the exact 147,168,255-byte
+cache file to an owned sibling. The preserved file still had the same
+inode and signed bytes. KDE accepted the default recovery path. Main
+returned `APPLICATION_UPDATE_RECOVERY_STALE` and retired the signed
+download to `download-error`. The requested destination stayed absent.
+The original AppImage, retained stage and saved Project stayed intact.
+
+Explicit **Check again** and **Download** fetched the same signed B on a
+new cache inode. The second Save published it to the same chosen location
+on an independent executable inode. The server observed two signed metadata
+requests and two full AppImage transfers, all HTTP 200 and without Range.
+There was no automatic relaunch. Both applications closed normally. The
+saved copy reported Recovery clear and opened the identical Project ID and
+document revision.
+
+The fresh InvokeAI check at `64ff2c600f04d220e470fdaeec570bd402af42a7`
+covered `invokeai/app/util/database_copy.py::_copy_to_sqlite` and
+`_move_into_place`, and `invokeai/app/util/no_replace.py::publish_noreplace`.
+The current Launcher at `c267bdb439519216b277a7a8c6ad408b9d79efce` calls
+`src/main/updater.ts` from `src/main/main-process-manager.ts` and requires
+explicit consent before the native download. Studio's established recovery
+action revalidates its source after the chooser through
+`application-update-service.ts::prepareVerifiedArtifact`. This case extends
+native qualification for that action.
+
+R1 reached the Main refusal, but the fixture rejected KDE's additional
+suffix on a manually typed filename. R2 used the already qualified default
+filename for both choices. Independent R2 readback verified 1,159 live pins,
+42 compiled files in each signed AppImage, both chooser responses, the exact
+retained stage, two closed SQLite and Project pairs and 16 exited processes.
+The signed B SHA-256 was
+`2f31960a9461553dab7f928b52cc46cdef3e043e974906eb326cc90c5cc641b9`.
+The case uses qualification trust on one local host. It leaves retirement
+and shipping criteria open.
+
+Replay with `scripts/prepare-packaged-recovery-action.mjs --kde-save` and
+`scripts/qualify-packaged-recovery-action.mjs --kde-save-cache-loss` through
+the private KDE Wayland launcher. Receipts are under
+`runs/packaged-recovery-action/20261129-cache-loss-{r1,r2}`.
