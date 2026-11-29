@@ -269,6 +269,11 @@ environment and remaining limits, and update the current stage and next run.
         returned 404 on both sides of Refresh. The other 127 archives
         kept their exact bytes.
         [Refresh a revised Project thumbnail](./phase-5-packaged-home-scale-research.md#refresh-a-revised-project-thumbnail)
+  - [x] On the stock AppImage, searching for a project outside the first
+        60 visible cards showed loading during the initial scan. The same
+        query found the exact Project at completion. An absent name showed
+        the settled empty state, and all 256 Projects survived cold restart.
+        [Search during first discovery](./phase-5-packaged-home-scale-research.md#search-during-first-discovery)
 - [ ] **3. Finish interrupted application-update recovery.** Saving and
       launching a signed recovery copy and applying the next signed update from
       that path already passed locally. Manual archive procedures for

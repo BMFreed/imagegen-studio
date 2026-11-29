@@ -589,6 +589,97 @@ async function measureEarlyOpen(state, root, files, database, launchStart, singl
   }
 }
 
+async function observeProgressiveSearch(home, root, files) {
+  const refresh = home.getByRole('button', { exact: true, name: 'Refresh projects' })
+  const search = home.getByRole('textbox', { exact: true, name: 'Search projects' })
+  const grid = home.getByRole('list', { exact: true, name: 'Project grid' })
+  const cards = grid.getByRole('button', { name: /^Select / })
+  const emptyText = 'No projects match this search or filter'
+  const noMatches = home.getByText(emptyText, { exact: true })
+  const loading = home.getByRole('status', { exact: true, name: 'Loading projects' })
+  const readState = () =>
+    home.evaluate(
+      (element, { gridSelectionButtons, emptyText }) => ({
+        busy:
+          element
+            .querySelector('button[aria-label="Refresh projects"]')
+            ?.getAttribute('aria-busy') === 'true',
+        query: element.querySelector('input[aria-label="Search projects"]')?.value,
+        labels: Array.from(element.querySelectorAll(gridSelectionButtons), (card) =>
+          card.getAttribute('aria-label'),
+        ),
+        loading: Boolean(
+          element.querySelector('[role="status"][aria-label="Loading projects"]')?.getClientRects()
+            .length,
+        ),
+        noMatches: Array.from(element.querySelectorAll('.browser-state')).some(
+          (state) => state.getClientRects().length > 0 && state.textContent.includes(emptyText),
+        ),
+      }),
+      { gridSelectionButtons, emptyText },
+    )
+
+  const receipt = { initial: await readState() }
+  try {
+    const { initial } = receipt
+    if (!initial.busy || initial.labels.length === 0 || initial.labels.length >= files.length) {
+      receipt.outcome = 'INCONCLUSIVE'
+      receipt.reason = 'The first selectable card was sampled after the partial catalog boundary.'
+    } else {
+      const target = files.findLast(({ title }) => !initial.labels.includes(`Select ${title}`))
+      assert.ok(target, 'Choose a real target absent from the initial rendered cards.')
+      const label = `Select ${target.title}`
+      receipt.target = { id: target.id, title: target.title }
+      await search.fill(target.title)
+      await framePair(home.page())
+      receipt.afterInput = await readState()
+      const { afterInput } = receipt
+      assert.equal(afterInput.query, target.title)
+      if (!afterInput.busy || afterInput.labels.includes(label)) {
+        receipt.outcome = 'INCONCLUSIVE'
+        receipt.reason =
+          'The catalog reached the target before the pending search state was sampled.'
+      } else {
+        assert.deepEqual(afterInput.labels, [], 'The pending query matches no early rendered card.')
+        assert.equal(afterInput.loading, true, 'A pending search miss must show loading.')
+        assert.equal(
+          afterInput.noMatches,
+          false,
+          'A pending search miss must not report no matches.',
+        )
+        receipt.outcome = 'PASS'
+      }
+
+      await expect(refresh).not.toHaveAttribute('aria-busy', 'true', { timeout: 60_000 })
+      await expect(search).toHaveValue(target.title)
+      await expect(cards).toHaveCount(1)
+      await expect(grid.getByRole('button', { exact: true, name: label })).toBeVisible()
+      await expect(loading).toHaveCount(0)
+      await expect(noMatches).toHaveCount(0)
+      receipt.settledTarget = await readState()
+
+      const absent = 'No matching scale fixture'
+      assert.ok(files.every(({ title }) => !title.includes(absent)))
+      await search.fill(absent)
+      await expect(search).toHaveValue(absent)
+      await expect(noMatches).toBeVisible()
+      await expect(loading).toHaveCount(0)
+      await expect(cards).toHaveCount(0)
+      receipt.settledAbsent = await readState()
+      await search.fill('')
+    }
+  } catch (error) {
+    await writeJson(root, 'progressive-search.json', {
+      ...receipt,
+      outcome: 'FAIL',
+      error: error.message,
+    })
+    throw error
+  }
+  await writeJson(root, 'progressive-search.json', receipt)
+  return receipt
+}
+
 async function measureHome(
   state,
   root,
@@ -598,6 +689,7 @@ async function measureHome(
   measureFirstCard,
   earlyPreview,
   thumbnailCheck,
+  progressiveSearch,
 ) {
   const { page } = state
   const visibleAt = state.homeVisibleAt ?? performance.now()
@@ -612,12 +704,13 @@ async function measureHome(
   const count = files.length
   const thumbnailTiming = thumbnailCheck?.timing
 
-  const cardsReady = (async () => {
+  const observeAllCards = async () => {
     await assertCards(cards, files, 60_000)
     await expect(grid).toBeVisible()
     await framePair(page)
     return performance.now()
-  })()
+  }
+  const defaultCardsReady = progressiveSearch ? null : observeAllCards()
   const firstCardObserved = measureFirstCard
     ? cards
         .and(grid.locator('button:enabled:visible'))
@@ -643,18 +736,26 @@ async function measureHome(
         return measureEarlyPreview(select(file.title), preview, file, count, spawnAt)
       })
     : null
+  const progressiveSearchObserved = progressiveSearch
+    ? firstCardObserved.then(() => observeProgressiveSearch(home, root, files))
+    : null
+  const cardsReady = progressiveSearchObserved
+    ? progressiveSearchObserved.then(observeAllCards)
+    : defaultCardsReady
   const firstThumbnailObserved = thumbnailTiming
     ? observeFirstLayeredThumbnail(page, grid, files).then((observation) => ({
         ...observation,
         ms: performance.now() - spawnAt,
       }))
     : null
-  const [cardsReadyAt, firstCard, earlyPreviewResult, firstThumbnail] = await Promise.all([
-    cardsReady,
-    firstCardObserved,
-    earlyPreviewObserved,
-    firstThumbnailObserved,
-  ])
+  const [cardsReadyAt, firstCard, earlyPreviewResult, firstThumbnail, progressiveSearchResult] =
+    await Promise.all([
+      cardsReady,
+      firstCardObserved,
+      earlyPreviewObserved,
+      firstThumbnailObserved,
+      progressiveSearchObserved,
+    ])
   if (firstCard) {
     assert.ok(files.some(({ title }) => firstCard.name === `Select ${title}`))
   }
@@ -787,6 +888,7 @@ async function measureHome(
 
   return {
     ...(cardThumbnails && { cardThumbnails }),
+    ...(progressiveSearchResult && { progressiveSearch: progressiveSearchResult }),
     checks: {
       cardCount: count,
       cardNamesMatch: true,
@@ -944,6 +1046,7 @@ export async function runPackagedHomeScale({
   const thumbnailTiming = process.env.IMAGEGEN_HOME_SCALE_THUMBNAIL_TIMING
   const earlyPreview = process.env.IMAGEGEN_HOME_SCALE_EARLY_PREVIEW
   const earlyOpen = process.env.IMAGEGEN_HOME_SCALE_EARLY_OPEN
+  const progressiveSearch = process.env.IMAGEGEN_HOME_SCALE_PROGRESSIVE_SEARCH
   assert.ok(
     layered256 ||
       (cardThumbnails && countArgument === '128') ||
@@ -966,6 +1069,17 @@ export async function runPackagedHomeScale({
   )
   assert.ok(!linked || process.env.IMAGEGEN_HOME_SCALE_REFRESH_CONTROL === undefined)
   assert.ok(!thumbnailRevision || process.env.IMAGEGEN_HOME_SCALE_REFRESH_CONTROL === undefined)
+  assert.ok(
+    progressiveSearch === undefined ||
+      (progressiveSearch === '1' &&
+        singleDistinct &&
+        layered256 &&
+        earlyOpen === undefined &&
+        earlyPreview === undefined &&
+        thumbnailTiming === undefined &&
+        process.env.IMAGEGEN_HOME_SCALE_REFRESH_CONTROL === undefined),
+    'Use IMAGEGEN_HOME_SCALE_PROGRESSIVE_SEARCH=1 only with the 256-Project single layered workload without other timing or refresh controls.',
+  )
   assert.ok(
     thumbnailTiming === undefined ||
       (['shared', 'distinct'].includes(thumbnailTiming) &&
@@ -1141,6 +1255,7 @@ export async function runPackagedHomeScale({
                   timing: thumbnailTiming,
                 }
               : undefined,
+            progressiveSearch === '1' && name === 'first-index',
           )
       if (linked && !openDuringDiscovery) {
         measured.navigation = await measureWorkspaceNavigation(state, root, workspaces, files)
@@ -1210,6 +1325,10 @@ export async function runPackagedHomeScale({
       ...(earlyOpen === '1' && {
         earlyOpen:
           'Opt-in first-index interaction. An ordinary Open reaches the selected Project tab, ready canvas and enabled Save before the independent live index shows all Projects. This lifetime replaces the fresh Home timing sample.',
+      }),
+      ...(progressiveSearch === '1' && {
+        progressiveSearch:
+          'Opt-in first-index interaction. A later fixture title is searched while the first results are visible. This interaction is separate from an untouched startup timing sample.',
       }),
       initialList:
         'Exact rendered card names followed by two renderer frames, before native resize',

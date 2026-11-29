@@ -1968,3 +1968,44 @@ Cleanup released 2,581,204,992 allocated bytes after the four normal
 exits and independent readback. The four closed database bodies,
 matched comparison, screenshots and a sampled `.igs` and WebP from
 each profile remain with the retention records.
+
+### Search during first discovery
+
+The stock AppImage from the
+[Model Manager focus qualification](./phase-5-packaged-noobai-component-remove-research.md#visible-focus-on-the-removal-trigger)
+started with a fresh index and one ext4 workspace containing 256
+Projects and 1,024 distinct Raster bodies. In the first visible page,
+Home showed 60 selectable cards while Refresh still reported busy.
+The probe chose an exact fixture title absent from those cards,
+`Scale Project 0256`, and entered it into **Search projects**.
+
+A single renderer read confirmed the retained query, busy Refresh,
+zero matching cards and **Loading projects**. The settled empty
+message was absent. After scanning finished, the same query showed
+only `Scale Project 0256`. The absent-name control then showed the
+settled no-match message with no loader. Clearing the query restored
+the full catalog. The two lifetimes verified 256 indexed Projects,
+unchanged archive bytes and normal physical close.
+
+The first setup attempt, `20261129-r1`, stopped before starting the
+app when the isolated KWin selected the AMD integrated renderer.
+The successful `20261129-r2` command set `KWIN_COMPOSE=Q` locally
+and verified QPainter. It used the existing 120% CPU quota, 4 GiB
+memory limit and zero swap. These are observed search states on
+one host. Search input changes the initial interaction timeline,
+so these measurements stay outside the startup timing comparison.
+
+Independent readback verified the AppImage and embedded ASAR, all
+256 archives and their matching index witnesses, 30 migrations in
+the closed SQLite database, and 20 exited process identities.
+The run keeps both lifetime reports, the search receipt, exact target
+archive, closed database and screenshots. Cleanup released
+1,023,037,440 allocated bytes across both owned Home attempts.
+
+Replay with `IMAGEGEN_HOME_SCALE_PROGRESSIVE_SEARCH=1`,
+`IMAGEGEN_HOME_SCALE_FIXTURE=single-layered-distinct`,
+`IMAGEGEN_HOME_SCALE_PROJECTS=256` and
+`IMAGEGEN_HOME_SCALE_SOFTWARE=1` in the normal packaged Home smoke
+under the isolated Wayland launcher. The opt-in records
+`progressive-search.json` and reports an inconclusive early phase if
+discovery settles before a pending miss can be observed.
