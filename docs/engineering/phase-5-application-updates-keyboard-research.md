@@ -113,3 +113,30 @@ close. Replay with `IMAGEGEN_RECOVERY_QUALIFY_SAVE_FOCUS=1` and
 The run retains the closed database and Project snapshots, signed stage
 receipts, screenshot samples and compressed browser log. Cleanup of the
 four owned recovery runs released 6,099,296,256 allocated bytes.
+
+## Application Updates on AT-SPI
+
+The stock AppImage from `f7762e1c` used the same private Wayland keyboard
+case at 900×620. An observer queried the actual Linux accessibility bus
+for the owned Main PID. In the first two runs the Updates dialog passed its
+DOM and Chromium accessibility checks, but the system tree did not expose
+the dialog or its focused action. The second run enabled both private bus
+properties and installed an AT-SPI focus subscription. It exposed the
+application and frame only.
+
+The third run launched the same AppImage with
+`--force-renderer-accessibility=complete`. AT-SPI exposed **Application
+Updates** as a modal dialog, with enabled **Close** and **Check again**
+buttons. It reported initial focus on Close, both native Tab cycles inside
+the dialog, and focus back on **Help menu** after Escape and keyboard Close.
+The 900×620 screenshots show both action labels and the outlined focus.
+The wrapper recorded 17 trusted key events and one normal app close.
+Post-exit readback verified all seven accessibility observations, the exact
+package and source pins, 30 migrations and 10 exited process identities.
+
+The explicit switch is a diagnostic supported by
+[Chromium's accessibility tooling](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/tools/accessibility/inspect/README.md).
+The run changed only its private D-Bus properties. Automatic assistive
+activation on a normal user session and actual screen reader speech remain
+unqualified. Receipts are under
+`runs/packaged-application-updates-keyboard/20261130-r{1,2,3}`.

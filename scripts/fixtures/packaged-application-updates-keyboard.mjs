@@ -1,15 +1,52 @@
 /** Exercise the stock Updates dialog through trusted native keyboard input. */
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
 import { appendFile, lstat, readFile, realpath, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 
 import { expect } from '@playwright/test'
 
 import { connectNativeInput } from './packaged-home-recovery-keyboard.mjs'
+import { assertPrivateWayland, sessionMethod } from './packaged-kde-chooser.mjs'
 import { assertOfflineProjectDesktop } from './packaged-noobai-import-chooser.mjs'
 
 const scenario = 'application-updates-keyboard'
 const suite = 'packaged-application-updates-keyboard'
+const execute = promisify(execFile)
+const atspiHelper = fileURLToPath(new URL('./packaged-updates-atspi.py', import.meta.url))
+
+async function enablePrivateScreenReaderStatus() {
+  await assertPrivateWayland()
+  const get = (property) =>
+    sessionMethod(
+      'org.a11y.Bus',
+      '/org/a11y/bus',
+      'org.freedesktop.DBus.Properties.Get',
+      'org.a11y.Status',
+      property,
+    )
+  const result = {}
+  for (const property of ['IsEnabled', 'ScreenReaderEnabled']) {
+    const before = await get(property)
+    assert.match(before, /^\(<(?:true|false)>,\)$/)
+    if (before === '(<false>,)') {
+      await sessionMethod(
+        'org.a11y.Bus',
+        '/org/a11y/bus',
+        'org.freedesktop.DBus.Properties.Set',
+        'org.a11y.Status',
+        property,
+        '<true>',
+      )
+    }
+    const enabled = await get(property)
+    assert.equal(enabled, '(<true>,)')
+    result[property] = { before, enabled }
+  }
+  return result
+}
 
 async function readFocus(page) {
   return await page.evaluate(() => {
@@ -92,6 +129,8 @@ export async function runPackagedApplicationUpdatesKeyboard({
 }) {
   const strict = process.env.IMAGEGEN_APPLICATION_UPDATES_KEYBOARD_STRICT
   assert.ok(strict === undefined || strict === '1')
+  const atspi = process.env.IMAGEGEN_APPLICATION_UPDATES_ATSPI
+  assert.ok(atspi === undefined || (['1', 'forced'].includes(atspi) && strict === '1'))
   const proofPath = path.join(path.dirname(root), 'package-proof.json')
   assert.equal(await realpath(proofPath), proofPath)
   const proof = JSON.parse(await readFile(proofPath, 'utf8'))
@@ -111,6 +150,13 @@ export async function runPackagedApplicationUpdatesKeyboard({
   const tracePath = path.join(root, 'application-updates-keyboard.ndjson')
   await writeFile(tracePath, '', { flag: 'wx', mode: 0o600 })
   const record = async (entry) => await appendFile(tracePath, JSON.stringify(entry) + '\n')
+  const accessibility = atspi
+    ? {
+        rendererAccessibilityForced: atspi === 'forced',
+        status: await enablePrivateScreenReaderStatus(),
+        observations: [],
+      }
+    : null
   const state = await launch('application-updates-keyboard')
   const { page } = state
   const help = page.getByRole('button', { exact: true, name: 'Help menu' })
@@ -137,6 +183,52 @@ export async function runPackagedApplicationUpdatesKeyboard({
   }
   function check(condition, message) {
     if (!condition) issues.push(message)
+  }
+
+  async function readAtspi(phase, inDialog, action) {
+    if (!accessibility) return
+    let last
+    await expect
+      .poll(
+        async () => {
+          const { stdout } = await execute(
+            '/usr/bin/python3',
+            ['-IB', atspiHelper, '--pid', String(state.mainPid)],
+            { timeout: 4_000, maxBuffer: 32 * 1024 },
+          )
+          last = JSON.parse(stdout)
+          assert.equal(last.pid, state.mainPid)
+          const tree = last.tree
+          return (
+            !!tree &&
+            !!tree.dialog === inDialog &&
+            tree.focused.some(
+              (button) => button.name === action && button.insideDialog === inDialog,
+            )
+          )
+        },
+        { message: `AT-SPI did not expose the expected focus for ${phase}.`, timeout: 8_000 },
+      )
+      .toBe(true)
+      .finally(async () => {
+        const observation = { phase, ...last }
+        accessibility.observations.push(observation)
+        await record({ phase: 'updates-atspi', observation })
+      })
+    if (inDialog) {
+      const { dialog: nativeDialog, buttons } = last.tree
+      check(
+        nativeDialog.role === 'dialog' && nativeDialog.modal,
+        'AT-SPI omits the modal dialog state.',
+      )
+      check(
+        buttons.length === 2 &&
+          ['Close', 'Check again'].every((name) =>
+            buttons.some((button) => button.name === name && button.enabled && button.focusable),
+          ),
+        'AT-SPI omits an enabled, focusable Updates action.',
+      )
+    }
   }
 
   try {
@@ -172,6 +264,7 @@ export async function runPackagedApplicationUpdatesKeyboard({
       await record({ phase: 'after-dismissal', choice, focus, returned })
       check(returned && focus.visible, `${choice} does not restore visible focus to Help.`)
       await screenshot(`updates-after-${choice}`)
+      await readAtspi(`after-${choice}`, false, 'Help menu')
     }
 
     await openKeyboard()
@@ -221,6 +314,7 @@ export async function runPackagedApplicationUpdatesKeyboard({
       actionGeometry,
     })
     await screenshot('updates-900x620')
+    await readAtspi('open', true, openingFocus.name)
 
     for (const [key, phase] of [
       ['Tab', 'updates-tab-1'],
@@ -231,6 +325,7 @@ export async function runPackagedApplicationUpdatesKeyboard({
       await input.press(key, phase)
       const focus = await readFocus(page)
       dwell.push({ key, focus })
+      await readAtspi(phase, true, focus.name)
       check(
         focus.dialog === dialogName &&
           focus.visible &&
@@ -275,6 +370,7 @@ export async function runPackagedApplicationUpdatesKeyboard({
   assert.deepEqual(proofAfter, packageBefore)
   const result = {
     issues,
+    ...(accessibility && { atspi: accessibility }),
     failure: failure ?? null,
     package: proofAfter,
     ariaModal,

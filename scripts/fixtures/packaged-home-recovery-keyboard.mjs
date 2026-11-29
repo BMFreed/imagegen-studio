@@ -10,7 +10,11 @@ import {
   mkdtemp,
   readFile,
   readdir,
+  readlink,
   realpath,
+  rename,
+  symlink,
+  unlink,
   writeFile,
 } from 'node:fs/promises'
 import path from 'node:path'
@@ -586,23 +590,218 @@ async function assertRecoveredResults(page, id, selected) {
   return { documentId: tab.documentId, documentRevision: tab.documentRevision, resources }
 }
 
-async function tabToControl(input, control, phase) {
-  for (let attempt = 0; attempt < 32; attempt++) {
-    if (await control.evaluate((element) => document.activeElement === element)) return
-    await input.press('Tab', phase)
+async function tabToControl(input, control, phase, fromUnavailableProject = false) {
+  const moves = fromUnavailableProject
+    ? [
+        ['shift+Tab', 32],
+        ['Tab', 96],
+      ]
+    : [['Tab', 32]]
+  for (const [key, limit] of moves) {
+    for (let attempt = 0; attempt < limit; attempt++) {
+      if (await control.evaluate((element) => document.activeElement === element)) return
+      await input.press(key, phase)
+    }
   }
   await expect(control).toBeFocused()
 }
 
-async function askToCloseRecoveredProject(page, input, phase) {
+async function askToCloseRecoveredProject(
+  page,
+  input,
+  phase,
+  warning = 'Unaccepted generation results',
+) {
   const control = page.getByRole('button', { name: `Close ${title}`, exact: true })
   await expect(control).toBeEnabled()
-  await tabToControl(input, control, `reach-project-close-${phase}`)
+  await tabToControl(
+    input,
+    control,
+    `reach-project-close-${phase}`,
+    phase.startsWith('unavailable-'),
+  )
   await input.press('Return', `open-project-close-${phase}`)
   const dialog = page.getByRole('dialog', { name: 'Close Project', exact: true })
-  await expect(dialog.getByText('Unaccepted generation results', { exact: false })).toBeVisible()
+  await expect(dialog.getByText(warning, { exact: false })).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Save and Close', exact: true })).toHaveCount(0)
   return dialog
+}
+
+async function runUnavailableStaging({
+  appData,
+  base,
+  closeNormally,
+  database,
+  id,
+  identity,
+  launch,
+  neighbor,
+  preparedStaging,
+  project,
+  readPorts,
+  record,
+  retainOwnStore,
+  root,
+  storageBaseline,
+}) {
+  const stagingRoot = path.join(appData, 'recovery/generation-staging')
+  const selectedRoot = path.join(stagingRoot, id)
+  const preservedRoot = path.join(stagingRoot, preparedStaging.preserved.localProjectKey)
+  const parked = selectedRoot + '.retained'
+  assert.equal(id, rawPathDerivedProjectRecoveryKey(project))
+  assert.match(id, /^project-v1-[a-f0-9]{64}$/)
+  assert.notEqual(preservedRoot, selectedRoot)
+  assert.equal(await realpath(selectedRoot), selectedRoot)
+  assert.equal(await realpath(preservedRoot), preservedRoot)
+  const selectedDirectory = await lstat(selectedRoot, { bigint: true })
+  assert.ok(selectedDirectory.isDirectory() && selectedDirectory.uid === BigInt(process.getuid()))
+  await assert.rejects(lstat(parked), { code: 'ENOENT' })
+  const selectedFiles = await shadowFiles(
+    selectedRoot,
+    path.join(root, 'staging-unavailable-selected'),
+  )
+  const neighborFiles = await shadowFiles(preservedRoot)
+  const beforeProject = await identity(project)
+  const beforeProjectFile = await regularFile(project)
+  await rename(selectedRoot, parked)
+  await symlink(parked, selectedRoot, 'dir')
+  const link = await lstat(selectedRoot, { bigint: true })
+  assert.ok(link.isSymbolicLink() && link.uid === BigInt(process.getuid()))
+  await record({ phase: 'owned-staging-link-installed', selectedRoot, parked })
+
+  const assertSelectedDirectory = async (directory) => {
+    assert.equal(await realpath(directory), directory)
+    const stat = await lstat(directory, { bigint: true })
+    assert.ok(stat.isDirectory())
+    assert.deepEqual([stat.dev, stat.ino], [selectedDirectory.dev, selectedDirectory.ino])
+    assert.deepEqual(await shadowFiles(directory), selectedFiles)
+  }
+  const assertPreserved = async (linked) => {
+    if (linked) {
+      const stat = await lstat(selectedRoot, { bigint: true })
+      assert.ok(stat.isSymbolicLink())
+      assert.deepEqual([stat.dev, stat.ino], [link.dev, link.ino])
+      assert.equal(await readlink(selectedRoot), parked)
+    } else {
+      await assert.rejects(lstat(parked), { code: 'ENOENT' })
+    }
+    await assertSelectedDirectory(linked ? parked : selectedRoot)
+    assert.deepEqual(await shadowFiles(preservedRoot), neighborFiles)
+    assert.deepEqual(await identity(project), beforeProject)
+    const { dev, ino } = await regularFile(project)
+    assert.deepEqual([dev, ino], [beforeProjectFile.dev, beforeProjectFile.ino])
+    assert.deepEqual(await identity(neighbor.filename), neighbor.original)
+    const neighborFile = await regularFile(neighbor.filename)
+    assert.deepEqual(
+      [String(neighborFile.dev), String(neighborFile.ino)],
+      [neighbor.device, neighbor.inode],
+    )
+    assert.deepEqual(stagingSnapshot(database), storageBaseline)
+    assert.deepEqual(indexSnapshot(database), beforeIndex)
+  }
+  const checkHome = async (state, status, label) => {
+    const { projects } = await readPorts(state)
+    const summaries = projects.value.map(({ id, health, recoveryStatus, recoveryReason }) => ({
+      id,
+      health,
+      recoveryStatus,
+      recoveryReason,
+    }))
+    assert.deepEqual(
+      summaries.map(({ id }) => id).sort(),
+      [id, preparedStaging.preserved.localProjectKey].sort(),
+    )
+    for (const summary of summaries) {
+      assert.equal(summary.health, 'ready')
+      assert.equal(summary.recoveryStatus, status)
+      if (status === 'unavailable')
+        assert.match(summary.recoveryReason, /cannot be inspected.*were kept/)
+    }
+    await expect(selection(state.page).getByText(label, { exact: true })).toBeVisible()
+    return summaries
+  }
+
+  const second = await launch('unavailable-staging-home-keyboard')
+  const page = second.page
+  const input = await connectNativeInput(second, record, root)
+  await input.resize(900, 620)
+  const unavailable = await checkHome(second, 'unavailable', 'Recovery unavailable')
+  const beforeIndex = indexSnapshot(database)
+  await tabToSelection(second, input, record)
+  await page.screenshot({
+    path: path.join(root, 'staging-unavailable-home-900x620.png'),
+    animations: 'disabled',
+  })
+  await input.press('Return', 'open-saved-during-staging-unavailable')
+  const tab = page.getByRole('tab', { name: title, exact: true })
+  await expect(tab).toHaveAttribute('aria-selected', 'true')
+  await expect(recoveryDialog(page)).toHaveCount(0)
+  await expect(page.locator('.global-notice')).toContainText(
+    unavailable.find((summary) => summary.id === id).recoveryReason,
+  )
+  const opened = await page.evaluate((projectId) => globalThis.api.projects.open(projectId), id)
+  assert.equal(opened.ok, true)
+  assert.equal(opened.value.kind, 'opened')
+  assert.equal(opened.value.tab.id, id)
+  assert.equal(opened.value.tab.dirty, false)
+  assert.equal(opened.value.tab.documentId, base.project.documentId)
+  assert.equal(opened.value.tab.documentRevision, base.project.documentRevision)
+  assert.equal(opened.value.tab.acceptedResults.length, 1)
+  const warning = 'Generation recovery storage cannot be inspected.'
+  const held = await askToCloseRecoveredProject(page, input, 'unavailable-cancel', warning)
+  await input.press('Escape', 'cancel-close-during-staging-unavailable')
+  await expect(held).toHaveCount(0)
+  await expect(tab).toBeVisible()
+  await assertPreserved(true)
+  const confirmation = await askToCloseRecoveredProject(page, input, 'unavailable-confirm', warning)
+  const keep = confirmation.getByRole('button', { name: 'Close and Keep Recovery', exact: true })
+  await tabToControl(input, keep, 'reach-close-and-keep-recovery')
+  assert.equal((await activeFocus(page)).focusVisible, true)
+  await page.screenshot({
+    path: path.join(root, 'staging-unavailable-close-900x620.png'),
+    animations: 'disabled',
+  })
+  await input.press('Return', 'confirm-close-and-keep-recovery')
+  await expect(tab).toHaveCount(0)
+  await expect(confirmation).toHaveCount(0)
+  await assertPreserved(true)
+  await closeNormally(second)
+  assert.ok(second.normalPhysicalExit && !second.forcedCleanup && second.scopeExit.confirmed)
+  await record({ phase: 'unavailable-staging-native-close-confirmed' })
+  const afterUnavailable = await retainOwnStore('unavailable-staging-closed', filename)
+
+  await assertPreserved(true)
+  // Restore only our exact link and parked directory after the owning Main has physically exited.
+  await unlink(selectedRoot)
+  await rename(parked, selectedRoot)
+  await record({ phase: 'owned-staging-directory-restored-after-exit', selectedRoot })
+  await assertPreserved(false)
+  const third = await launch('restored-staging-home-keyboard')
+  const coldInput = await connectNativeInput(third, record, root)
+  await coldInput.resize(900, 620)
+  const cold = await checkHome(third, 'recoverable', 'Recovery available')
+  await tabToSelection(third, coldInput, record)
+  await coldInput.press('Return', 'open-restored-staging-recovery')
+  const decision = recoveryDialog(third.page)
+  await expect(decision).toContainText(
+    '2 completed temporary generation results are available for recovery.',
+  )
+  await coldInput.press('Escape', 'cancel-restored-staging-recovery')
+  await expect(decision).toHaveCount(0)
+  await expect(third.page.getByRole('tab', { name: title, exact: true })).toHaveCount(0)
+  await assertPreserved(false)
+  await closeNormally(third)
+  const restarted = await retainOwnStore('restored-staging-closed', filename)
+  return {
+    restarted,
+    cold,
+    unavailable,
+    afterUnavailable,
+    neighborFiles,
+    selectedFiles,
+    selectedRoot,
+    parked,
+  }
 }
 
 export async function runPackagedHomeRecoveryKeyboard({
@@ -618,7 +817,11 @@ export async function runPackagedHomeRecoveryKeyboard({
   decision = null,
   stageOnly = false,
 }) {
-  assert.ok(decision === null || decision === 'discard' || (decision === 'recover' && stageOnly))
+  assert.ok(
+    decision === null ||
+      decision === 'discard' ||
+      ((decision === 'recover' || decision === 'unavailable') && stageOnly),
+  )
   assert.ok(!stageOnly || decision)
   const recovering = decision === 'recover'
   const proofPath = path.join(path.dirname(root), 'package-proof.json')
@@ -737,6 +940,39 @@ export async function runPackagedHomeRecoveryKeyboard({
     else if (neighbor) assert.deepEqual(await shadowFiles(neighbor.directory), neighbor.witness)
   }
   await assertPreparedShadows(false)
+
+  if (decision === 'unavailable') {
+    const { restarted, ...unavailable } = await runUnavailableStaging({
+      appData,
+      base,
+      closeNormally,
+      database,
+      id,
+      identity,
+      launch,
+      neighbor,
+      preparedStaging,
+      project,
+      readPorts,
+      record,
+      retainOwnStore,
+      root,
+      storageBaseline,
+    })
+    return {
+      saved,
+      restarted,
+      offlineProjectResult: {
+        projectId: id,
+        trace: tracePath,
+        unavailable: {
+          ...unavailable,
+          neighbor,
+          staging: { ...preparedStaging, beforeStageRecovery },
+        },
+      },
+    }
+  }
 
   const second = await launch('recoverable-home-keyboard')
   const page = second.page

@@ -78,24 +78,36 @@ const componentAction = componentRepair !== undefined ? 'repair' : componentRemo
 const offlineProject = process.env.IMAGEGEN_LINUX_PACKAGE_OFFLINE_PROJECT
 const homeRecoveryDiscardMode = process.env.IMAGEGEN_HOME_RECOVERY_DISCARD
 const homeRecoveryRecoverMode = process.env.IMAGEGEN_HOME_RECOVERY_RECOVER
+const homeRecoveryUnavailableMode = process.env.IMAGEGEN_HOME_RECOVERY_UNAVAILABLE
 const homeRecoveryRecover = homeRecoveryRecoverMode === 'staging'
+const homeRecoveryUnavailable = homeRecoveryUnavailableMode === 'staging'
 const homeRecoveryDiscard = homeRecoveryDiscardMode === '1' || homeRecoveryDiscardMode === 'staging'
-const homeRecoveryStaging = homeRecoveryDiscardMode === 'staging' || homeRecoveryRecover
-const homeRecoveryDecision = homeRecoveryRecover
-  ? 'recover'
-  : homeRecoveryDiscard
-    ? 'discard'
-    : null
+const homeRecoveryStaging =
+  homeRecoveryDiscardMode === 'staging' || homeRecoveryRecover || homeRecoveryUnavailable
+const homeRecoveryDecision = homeRecoveryUnavailable
+  ? 'unavailable'
+  : homeRecoveryRecover
+    ? 'recover'
+    : homeRecoveryDiscard
+      ? 'discard'
+      : null
+const homeRecoveryFlags = [
+  homeRecoveryDiscardMode,
+  homeRecoveryRecoverMode,
+  homeRecoveryUnavailableMode,
+].filter((value) => value !== undefined)
 assert.ok(
-  (homeRecoveryDiscardMode === undefined && homeRecoveryRecoverMode === undefined) ||
-    (offlineProject === 'home-recovery-keyboard' &&
+  homeRecoveryFlags.length === 0 ||
+    (homeRecoveryFlags.length === 1 &&
+      offlineProject === 'home-recovery-keyboard' &&
       kdeChooser &&
-      ((homeRecoveryDiscard && homeRecoveryRecoverMode === undefined) ||
-        (homeRecoveryRecover && homeRecoveryDiscardMode === undefined))),
-  'Use either IMAGEGEN_HOME_RECOVERY_DISCARD=1 or staging, or IMAGEGEN_HOME_RECOVERY_RECOVER=staging, with the private KDE Home Recovery case.',
+      homeRecoveryDecision !== null),
+  'Use only one private KDE Home recovery mode: DISCARD=1 or staging, RECOVER=staging, or UNAVAILABLE=staging.',
 )
 const homeScale = offlineProject === 'home-scale'
 const updatesKeyboard = offlineProject === 'application-updates-keyboard'
+const forceUpdatesAccessibility = process.env.IMAGEGEN_APPLICATION_UPDATES_ATSPI === 'forced'
+assert.ok(!forceUpdatesAccessibility || (updatesKeyboard && kdeChooser))
 const largeLayeredHomeScale =
   homeScale &&
   ['linked-layered', 'linked-layered-distinct'].includes(process.env.IMAGEGEN_HOME_SCALE_FIXTURE) &&
@@ -680,13 +692,15 @@ const offlineProjectScope = {
     'Stock AppImage upgrades twice around a manual selected SQLite backup restore, preserving the current WAL and the saved Project.',
   'result-preset':
     'Actual stock AppImage compares an immutable accepted result and saves its portable settings as a preset across restart.',
-  'home-recovery-keyboard': homeRecoveryRecover
-    ? 'Stock AppImage restores the selected Project’s exact temporary results by native keyboard, then checks explicit clean close and cold reopen.'
-    : homeRecoveryStaging
-      ? 'Stock AppImage discards the selected Project’s staged generation results without a document shadow through native keyboard input and reopens its exact saved Project.'
-      : homeRecoveryDiscard
-        ? 'Stock AppImage discards only the selected Project recovery through native keyboard input and reopens the exact saved Project.'
-        : 'Packaged Home opens by keyboard and Recovery contains and returns focus at the native minimum window size.',
+  'home-recovery-keyboard': homeRecoveryUnavailable
+    ? 'Stock AppImage opens the saved Project while staging is unavailable, then keeps the exact recovery bytes across normal close and a cold restart.'
+    : homeRecoveryRecover
+      ? 'Stock AppImage restores the selected Project’s exact temporary results by native keyboard, then checks explicit clean close and cold reopen.'
+      : homeRecoveryStaging
+        ? 'Stock AppImage discards the selected Project’s staged generation results without a document shadow through native keyboard input and reopens its exact saved Project.'
+        : homeRecoveryDiscard
+          ? 'Stock AppImage discards only the selected Project recovery through native keyboard input and reopens the exact saved Project.'
+          : 'Packaged Home opens by keyboard and Recovery contains and returns focus at the native minimum window size.',
   'application-updates-keyboard':
     'Stock AppImage exercises the application Updates dialog with native keyboard input on its unavailable publisher path.',
   'home-scale':
@@ -1139,6 +1153,13 @@ if (homeRecoveryRecover)
       'src/renderer/components/ProjectGenerationResultsTray.vue',
     ].map((file) => path.join(repo, file)),
   )
+if (homeRecoveryUnavailable)
+  sourcePaths.push(
+    ...[
+      'src/main/projects/generation-app-context.ts',
+      'src/main/projects/project-generation-close.ts',
+    ].map((file) => path.join(repo, file)),
+  )
 if (homeScale)
   sourcePaths.push(
     ...[
@@ -1159,6 +1180,7 @@ if (updatesKeyboard)
     ...[
       'scripts/fixtures/packaged-application-updates-keyboard.mjs',
       'scripts/fixtures/packaged-home-recovery-keyboard.mjs',
+      'scripts/fixtures/packaged-updates-atspi.py',
       'src/renderer/App.vue',
       'src/renderer/components/AppChrome.vue',
       'src/renderer/components/ApplicationUpdatesModal.vue',
@@ -1564,6 +1586,7 @@ async function launch(name, selectedAppImage = appImage, projectArguments = []) 
       '--remote-debugging-port=0',
       `--user-data-dir=${profile}`,
       kdeChooser ? '--ozone-platform=wayland' : '--ozone-platform=x11',
+      ...(forceUpdatesAccessibility ? ['--force-renderer-accessibility=complete'] : []),
       // Exercise unavailable secure storage by default. The opt-in uses the stock
       // credential providers with the same private KWin and software graphics.
       ...(softwareRenderer || noobaiCandidateX11 || (kdeChooser && modelInstallHistory)
@@ -2763,13 +2786,15 @@ try {
     } else if (updatesKeyboard) {
       assert.equal(lifetimes.length, 1)
     } else if (homeRecoveryDecision) {
+      const nextLifetimes = homeRecoveryUnavailable
+        ? ['unavailable-staging-home-keyboard', 'restored-staging-home-keyboard']
+        : [
+            'recoverable-home-keyboard',
+            homeRecoveryRecover ? 'closed-results-home-cold-reopen' : 'discarded-home-cold-reopen',
+          ]
       assert.deepEqual(
         lifetimes.map(({ name }) => name),
-        [
-          'clean-home-keyboard',
-          'recoverable-home-keyboard',
-          homeRecoveryRecover ? 'closed-results-home-cold-reopen' : 'discarded-home-cold-reopen',
-        ],
+        ['clean-home-keyboard', ...nextLifetimes],
       )
     } else if (queueHistoryKeyboard) {
       assert.deepEqual(

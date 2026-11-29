@@ -299,7 +299,7 @@ archive are in `runs/illustrious-smart-tabletop-invoke/20261129-wall-star-scale1
 The run returned all six input ledgers byte-for-byte and released 11,747,328
 allocated bytes of owned payload and review copies.
 
-### Ordinary TXT control prepared
+### Ordinary TXT control
 
 The next discriminating control removes the source-image encode, mask,
 and composite through InvokeAI's ordinary SDXL TXT graph at 1024×1024.
@@ -311,7 +311,22 @@ concept from noise. A failure would leave the inpaint cause unresolved.
 
 The fixture compared eight nodes and 12 edges against the TXT contract,
 rejected four mutations and verified the 17 installed configuration inputs
-offline. Two GPU preflight windows showed repeated foreground graphics
-activity. No job was queued and no shared run was opened. The exact graph,
-preflight and deferred-launch receipt are under
+offline. Preflight initially deferred the run because of competing graphics
+activity. The later idle window admitted one queue item to installed InvokeAI
+6.14.3. It finished all 25 steps in 45.809 s. The run read back the same
+noise and conditioning as the previous 1024 Inpaint and used zero initial
+latents without a source image. Host peak was 9,141,657,600 bytes, with zero
+swap and OOM. Both enrolled process identities exited.
+
+Two condition-hidden readers compared the original 1024 outputs. The
+Inpaint frame had an empty wall and an intact tabletop. TXT had one readable
+yellow star-like shape left of center, partial similar shapes and large
+lettering across the frame. It did not produce the empty tabletop. Both
+frames failed the full scene gate. TXT shows some response to the star
+concept. The cause of the Inpaint failure remains unresolved.
+
+The graph, original PNG, blind readings, and verified SQLite, WAL and SHM
+archive are under
 `runs/illustrious-smart-tabletop-invoke/20261130-wall-star-txt1024-r1`.
+The run restored all three dependency ledgers byte-for-byte and released
+14,761,984 allocated bytes of owned payload and review copies.

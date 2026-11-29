@@ -233,3 +233,53 @@ Independent readback verified 42 embedded files, 1,150 production pins,
 and 30 exited process identities. The two returned PNG digests match the
 staged input bytes and selected session identities. The physical removal
 and two exact tombstones corroborate the reported 404 responses.
+
+## Open saved when staging is unavailable
+
+The `IMAGEGEN_HOME_RECOVERY_UNAVAILABLE=staging` fixture reuses the stock
+AppImage from `f7762e1c`, SHA-256
+`aece3cabbe90c374fcf24321a4cd2d62f301c3465e5a84fcac3b624cf9a13f77`.
+After the first normal close it prepares two selected staging sessions and
+one neighbor using the existing queue and staging owners. It parks only the
+selected session root in the owned profile and makes its original pathname
+an owned symlink. The actual startup inspector refuses that layout.
+
+Home reports both saved Projects healthy and both recovery states
+unavailable while the generation recovery services are unavailable.
+Trusted Return opens the selected saved Project with a warning and its
+accepted Raster. Escape cancels Project Close. The subsequent keyboard
+**Close and Keep Recovery** preserves the selected and neighboring
+generation files, all three completed queue records and receipts, and both
+seed cursors. It creates no tombstones. The saved archives remain exact.
+
+The driver restores the selected directory only after normal physical exit,
+after checking the exact symlink, parked directory identity and bytes.
+On the third AppImage lifetime both cards report recovery available. The
+selected recovery dialog identifies its two temporary results, and Escape
+keeps them. All three processes close normally. The run recorded 172
+trusted key events, a 1,227,661,312-byte scope peak and zero swap or OOM.
+
+The first attempt's forward Tab bound expired after saved Open. The next
+reached the real Project close and normal AppImage exit, but its observer
+timed out waiting for a separate native confirmation. The final fixture
+qualifies the Project dialog and ordinary exits. It uses the actual closed
+scope and store before restoring the fixture. The first two owned test
+links were also restored after the recorded physical exits. The final
+evidence is under `runs/packaged-home-recovery-keyboard/20261130-r4`.
+
+The fresh InvokeAI check at `64ff2c600f04d220e470fdaeec570bd402af42a7`
+covered `invokeai/frontend/webv2/src/workbench/projects/components/OpenProjectDialog.tsx`,
+`useProjectActions.ts`, and `durableSyncedPersistence.ts` for project and
+local draft hydration. It also covered `invokeai/app/api/dependencies.py`,
+`invokeai/app/services/invoker.py` and the startup and scoped reads in
+`invokeai/app/services/session_queue/session_queue_default.py` and its
+`invokeai/app/api/routers/session_queue.py` caller. Studio's existing
+staging inspection and Project close owners supplied the fallback here.
+All 121 targeted Project, generation recovery and close tests passed.
+
+Independent readback verified the stock AppImage, 42 embedded build files,
+1,150 production pins, 31 report pins and nine harness pins. It compared
+four closed SQLite snapshots, including the accepted index before degraded
+startup and after recovery. It verified all three candidate sessions, both
+saved archives, the absence of the parked path and symlink, and all 30
+exited process identities.

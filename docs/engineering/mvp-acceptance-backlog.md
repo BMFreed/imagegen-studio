@@ -79,10 +79,11 @@ environment and remaining limits, and update the current stage and next run.
         All 196,608 literal protected pixels stayed exact. Neither frame
         showed a recognizable yellow star in the blind comparison.
         [Scale Before Processing control](./phase-4-illustrious-smart-tabletop-research.md#wall-star-with-1024-processing)
-  - [ ] Run the prepared ordinary InvokeAI TXT control with the same 1024
-        recipe when the GPU is idle. This checks whether the model can
-        generate the star without source conditioning or a mask.
-        [Prepared TXT control](./phase-4-illustrious-smart-tabletop-research.md#ordinary-txt-control-prepared)
+  - [x] Ran ordinary InvokeAI TXT with the same 1024 noise and conditioning.
+        Yellow star-like shapes appeared alongside lettering and without an
+        empty tabletop. The frame failed the full scene criterion and the
+        cause of the Inpaint failure remains open.
+        [Ordinary TXT control](./phase-4-illustrious-smart-tabletop-research.md#ordinary-txt-control)
   - [x] Checked responsiveness to the Anima apple negative across the full
         image. The apple remained recognizable with the image-wide phrase
         and both earlier local assignments. The local suppression gate
@@ -159,6 +160,11 @@ environment and remaining limits, and update the current stage and next run.
         corrected modal semantics and the four sampled labels meet 4.5:1
         text contrast at 900×620.
         [Native Updates result](./phase-5-application-updates-keyboard-research.md#packaged-verification)
+  - [x] With Chromium accessibility explicitly enabled for the test,
+        the system AT-SPI tree reported the Updates modal, both action
+        names and the focus transition back to Help. Automatic assistive
+        activation and spoken output remain open.
+        [AT-SPI readback](./phase-5-application-updates-keyboard-research.md#application-updates-on-at-spi)
   - [x] The AppImage restores visible focus to Save after KDE cancels
         recovery publication and moves it to Close after success. The
         browser checks also verify refusals and preserve an explicit
@@ -188,6 +194,11 @@ environment and remaining limits, and update the current stage and next run.
         Explicit Discard and Close revoked their URLs, preserved the
         neighbor and left the saved revision available after cold restart.
         [Staging-only Recover and close](./phase-5-packaged-home-recovery-wayland-keyboard-research.md#recover-temporary-generation-results-and-close-explicitly)
+  - [x] When startup could not inspect staging, the stock AppImage still
+        opened the saved Project with a warning. Keyboard Cancel and
+        Close and Keep Recovery preserved both Projects' temporary data.
+        After restoring the owned test path, cold Home offered recovery again.
+        [Unavailable staging fallback](./phase-5-packaged-home-recovery-wayland-keyboard-research.md#open-saved-when-staging-is-unavailable)
   - [x] On the stock AppImage, keyboard Clear history removed the completed
         row alone, then the exact failed and canceled rows after restart.
         Escape and Keep history preserved all inputs. The empty queue and
