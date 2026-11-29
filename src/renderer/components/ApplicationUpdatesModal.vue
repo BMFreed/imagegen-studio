@@ -7,7 +7,7 @@ import type {
 import { applicationUpdateRecoverySaveVersion } from '../../shared/application-updates.js'
 
 import { NAlert, NButton, NCard, NModal, NProgress, NSpin } from 'naive-ui'
-import { computed } from 'vue'
+import { computed, useTemplateRef, watch } from 'vue'
 
 import { AppLayer } from '../../../docs/prototype-app/src/theme/app-layers.js'
 
@@ -37,6 +37,31 @@ const emit = defineEmits<{
   reviewInstallation: [availableVersion: string]
   saveRecovery: [version: string]
 }>()
+const recoverySaveButton = useTemplateRef<InstanceType<typeof NButton>>('recoverySaveButton')
+const closeButton = useTemplateRef<InstanceType<typeof NButton>>('closeButton')
+let restoreRecoveryFocus = false
+
+watch(
+  [show, () => props.recoverySavePending],
+  ([visible, pending], [, wasPending]) => {
+    if (!visible) {
+      restoreRecoveryFocus = false
+      return
+    }
+    if (pending || !wasPending || !restoreRecoveryFocus) {
+      return
+    }
+    restoreRecoveryFocus = false
+    // A disabled Save button can leave focus on the body during the system chooser.
+    if (document.activeElement === document.body) {
+      const button = (props.recoverySaved ? closeButton : recoverySaveButton).value?.$el
+      if (button instanceof HTMLButtonElement && button.isConnected && !button.disabled) {
+        button.focus({ preventScroll: true })
+      }
+    }
+  },
+  { flush: 'post' },
+)
 
 const activeDownload = computed(() => props.downloading || props.snapshot?.status === 'downloading')
 const closeBlocked = computed(() => props.installPending || props.recoverySavePending)
@@ -144,6 +169,7 @@ function install() {
 function saveRecovery() {
   const version = recoverySaveVersion.value
   if (canSaveRecovery.value && version) {
+    restoreRecoveryFocus = document.activeElement === recoverySaveButton.value?.$el
     emit('saveRecovery', version)
   }
 }
@@ -508,7 +534,7 @@ function close() {
             </NButton>
           </template>
           <template v-else>
-            <NButton :disabled="closeBlocked" @click="close">Close</NButton>
+            <NButton ref="closeButton" :disabled="closeBlocked" @click="close">Close</NButton>
             <NButton :disabled="pending || activeDownload || closeBlocked" @click="$emit('check')">
               Check again
             </NButton>
@@ -531,7 +557,9 @@ function close() {
             <NButton
               v-if="recoverySaveVersion !== null && !recoverySaved"
               key="n-button-4"
+              ref="recoverySaveButton"
               aria-label="Save recovery AppImage"
+              class="recovery-save-button"
               :disabled="!canSaveRecovery"
               :loading="recoverySavePending"
               type="primary"
@@ -631,5 +659,10 @@ function close() {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
+}
+
+.recovery-save-button:focus-visible {
+  outline: 2px solid var(--app-text);
+  outline-offset: 2px;
 }
 </style>

@@ -441,3 +441,50 @@ native receipts, and inspected SQLite copies. Full typecheck and app
 build passed. The controllers and inference children exited with zero
 swap and OOM in the owned scopes.
 Cleanup reclaimed 41,840,640 allocated bytes across the three runs.
+
+### Apply the same reference to the full frame in InvokeAI
+
+On source base `c577c96d57f7bc80354a558b9728b79b86f04fee`, the
+installed InvokeAI 6.14.3 queue ran one diagnostic on the no-gray duck
+scene with the same yellow reference as the prior left-mask case.
+It held the official Illustrious XL v0.1 checkpoint, decoded source and
+reference pixels, prompts, seed 123, strength 0.30, Euler schedule and
+the same adapter, ViT-H encoder, `full` method and weight 1.0. The
+submitted graph removed the left mask node and its edge into the
+adapter. The preregistered comparator rejected an intentionally
+changed adapter weight before enqueue.
+
+The local InvokeAI source reread at
+`64ff2c600f04d220e470fdaeec570bd402af42a7` followed the SDXL caller in
+`invokeai/frontend/webv2/src/features/generation/core/graph.ts` into
+`addIPAdapterReferenceImages`, which constructs the image reference
+without a mask input. The regional variant is in
+`core/canvas/addRegionalGuidance.ts`. In
+`invokeai/app/invocations/sd/denoise_latents.py`, `prep_ip_adapter_data`
+uses `_preprocess_regional_prompt_mask` to supply an all-ones tensor
+when the adapter mask is absent. The native run used the installed
+6.14.3 owners with separately pinned source files.
+
+The queue completed one item and ten Euler steps. The controller
+then exited 1 because its readback required an explicit JSON `null`
+for the optional mask. The installed serializer omits the field.
+A separate readback of the closed database and the completed API
+receipt confirmed the missing mask, the exact remaining executed
+adapter fields, the source and reference pixels and the saved output.
+The server exited with code 0 on SIGINT, and both process identities,
+the listener and the cgroup cleared. The zero-swap scope reached the
+12 GiB memory limit without an OOM event. The original controller failure
+remains in the evidence.
+
+The full-frame result still showed two recognizable gray ducks and
+a clear gap. The existing yellow-pixel rule found 3 and 6 of 3,354 pixels
+in the left and right body cores respectively, below 0.18% on either
+side. The earlier left-mask output had zero in both cores. The broad
+pixel change and the few yellow pixels did not produce a visibly yellow
+body. This is a single recipe and an unblinded engineering read.
+The Studio rerun was skipped, and the visual reference gate stays open.
+
+`runs/invoke-regional-reference-two-ducks-global/20261129-r1` retains
+the authored contract, output PNG, failed wrapper receipt and the
+closed SQLite archive and readback. Disposing of the owned scratch
+reclaimed 10,555,392 allocated bytes.

@@ -76,6 +76,14 @@ const kdeSaveDefault =
   kdeSaveDownloadRetry ||
   kdeSaveOccupied
 const kdeSave = rest[0] === '--kde-save' || kdeSaveDefault || kdeLateStage
+const saveFocusFlag = process.env.IMAGEGEN_RECOVERY_QUALIFY_SAVE_FOCUS
+const kdeSaveFocus = saveFocusFlag === '1'
+if (saveFocusFlag !== undefined) {
+  assert.ok(
+    kdeSaveFocus && (rest[0] === '--kde-save' || kdeSaveDownloadRetry || kdeSaveOccupied),
+    'Recovery Save focus requires the qualified native Cancel or occupied-path Save flow.',
+  )
+}
 const outputRoot = path.join(
   kdeSave ? os.userInfo().homedir : os.homedir(),
   '.codex/artifacts/imagegen-studio/runs/packaged-recovery-action',
@@ -2041,6 +2049,28 @@ const report = {
   ...(installedRuntime ? { installedRuntime } : {}),
 }
 
+async function readRecoveryFocus(page) {
+  return await page.evaluate(() => {
+    const active = document.activeElement
+    const style = active ? getComputedStyle(active) : null
+    return {
+      tag: active?.tagName ?? null,
+      name:
+        active?.getAttribute('aria-label') ??
+        (active instanceof HTMLButtonElement ? active.textContent?.trim() : null),
+      inDialog: Boolean(active?.closest('[role="dialog"][aria-label="Application Updates"]')),
+      focusVisible: active?.matches(':focus-visible') ?? false,
+      disabled: active?.matches(':disabled') ?? false,
+      windowFocused: document.hasFocus(),
+      outline: style && {
+        color: style.outlineColor,
+        style: style.outlineStyle,
+        width: style.outlineWidth,
+      },
+    }
+  })
+}
+
 const staleDraft = 'Owned draft held during the current AppImage recovery refusal'
 async function exerciseStaleCurrentRecovery(old, updates, save, project, checked, startupBefore) {
   const { page } = old
@@ -2404,21 +2434,40 @@ async function exerciseRecoveryAction() {
         ok: false,
       }
     : { ok: true, value: { status: 'canceled' } }
+  const saveFocus = kdeSaveFocus ? { attempts: [] } : null
+  if (saveFocus) report.kdeSave.focus = saveFocus
   const chooseRecovery = async (destination) => {
     if (!kdeSave) {
       await save.click()
       return
     }
     const confirmExistingRecovery = occupied !== null && destination === occupiedPath
+    const focusAttempt = saveFocus ? { destination: destination !== null } : null
+    if (focusAttempt) saveFocus.attempts.push(focusAttempt)
     const choice = await driveKdeSaveChooser({
       state: old,
       destination,
-      trigger: save,
+      trigger: focusAttempt
+        ? {
+            async click() {
+              const check = updates.getByRole('button', { name: 'Check again', exact: true })
+              await check.focus()
+              for (let hop = 0; hop < 3; hop++) {
+                await first.keyboard.press('Tab')
+                if (await save.evaluate((button) => button === document.activeElement)) break
+              }
+              await expect(save).toBeFocused()
+              focusAttempt.before = await readRecoveryFocus(first)
+              await first.keyboard.press('Enter')
+            },
+          }
+        : save,
       windowTitle: 'Save Recovery AppImage',
       acceptDefault: kdeSaveDefault && destination !== null && !confirmExistingRecovery,
       confirmExistingRecovery,
       ...(kdeSaveCurrent ? { version: recoveryVersion } : {}),
       onPresented: async () => {
+        if (focusAttempt) focusAttempt.pending = await readRecoveryFocus(first)
         await assert.rejects(fs.lstat(newPath), { code: 'ENOENT' })
         if (confirmExistingRecovery) {
           assert.deepEqual(await fileWitness(occupiedPath), occupied.before)
@@ -2455,6 +2504,13 @@ async function exerciseRecoveryAction() {
     assert.equal(requests.length, downloadRequests)
     await first.screenshot({ path: path.join(run, 'occupied-recovery-destination.png') })
   }
+  if (saveFocus) {
+    await first.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    )
+    saveFocus.afterFirst = await readRecoveryFocus(first)
+    await first.screenshot({ path: path.join(run, 'save-recovery-focus-after-return.png') })
+  }
   if (kdeSave) assert.deepEqual(await retainedState(), retained)
   await chooseRecovery(newPath)
   if (kdeSaveDefault) {
@@ -2472,6 +2528,13 @@ async function exerciseRecoveryAction() {
   await expect(updates.getByText('Recovery AppImage saved', { exact: true })).toBeVisible({
     timeout: 30_000,
   })
+  if (saveFocus) {
+    await expect(save).toHaveCount(0)
+    await first.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    )
+    saveFocus.afterSave = await readRecoveryFocus(first)
+  }
   const materialized = await fileWitness(newPath)
   assert.equal(materialized.mode, 0o755)
   assert.equal(materialized.sha256, recoveryRelease.sha256)
@@ -2687,6 +2750,34 @@ async function exerciseRecoveryAction() {
     )
     database = await retainClosedDatabase('installed-after-c-close.sqlite')
     await assertInheritedScope(await proc(process.pid))
+  }
+  if (saveFocus) {
+    assert.equal(lifetimes.length, 2)
+    assert.ok(
+      lifetimes.every(({ normalCode, scopeExit }) => normalCode === 0 && scopeExit?.confirmed),
+    )
+    assert.deepEqual(
+      [saveFocus.afterFirst, saveFocus.afterSave].map(
+        ({ tag, name, inDialog, focusVisible, disabled }) => ({
+          tag,
+          name,
+          inDialog,
+          focusVisible,
+          disabled,
+        }),
+      ),
+      [
+        {
+          tag: 'BUTTON',
+          name: 'Save recovery AppImage',
+          inDialog: true,
+          focusVisible: true,
+          disabled: false,
+        },
+        { tag: 'BUTTON', name: 'Close', inDialog: true, focusVisible: true, disabled: false },
+      ],
+      'Recovery Save must restore keyboard focus after returning from the native chooser.',
+    )
   }
   Object.assign(report, {
     ...(kdeSaveCurrent ? {} : { downloadedB: checked }),

@@ -1165,7 +1165,10 @@ test('explicit recovery AppImage Save shows pending and manual reopen in Updates
         snapshot: { runtime: 'unverified', status: 'required', target: 'unverified' },
       },
     ],
-    recoverySaves: [{ hold: true, result: 'saved' }, { result: 'canceled' }],
+    recoverySaves: [
+      { hold: true, result: 'saved' },
+      { hold: true, result: 'canceled' },
+    ],
     status: { ...downloadStatus('downloaded', 4096, 4096), verification: 'signed-release' },
   })
   await openUpdates(page)
@@ -1203,6 +1206,7 @@ test('explicit recovery AppImage Save shows pending and manual reopen in Updates
   await expect(modal).toContainText('Close ImageGen Studio, then open the AppImage you saved.')
   await expect(modal).toContainText('Application update recovery required')
   await expect(save).toHaveCount(0)
+  await expect(modal.getByRole('button', { exact: true, name: 'Close' })).toBeFocused()
   await expect(modal.getByRole('button', { exact: true, name: 'Install and restart' })).toHaveCount(
     0,
   )
@@ -1219,9 +1223,18 @@ test('explicit recovery AppImage Save shows pending and manual reopen in Updates
   await modal.getByRole('button', { exact: true, name: 'Download' }).click()
   await expect(save).toBeEnabled()
   await expect(modal).not.toContainText('Recovery AppImage saved')
-  await save.click()
+  await save.focus()
+  await page.keyboard.press('Enter')
+  await expect(save).toBeDisabled()
+  const notes = modal.getByRole('region', { exact: true, name: 'Release notes' })
+  await notes.focus()
+  await expect(notes).toBeFocused()
+  await page.evaluate(() =>
+    (globalThis as UpdatesGlobal).applicationUpdatesFixture.releaseRecoverySave(2),
+  )
   await expect.poll(async () => (await calls(page)).returnedRecoverySaves).toBe(2)
   await expect(save).toBeEnabled()
+  await expect(notes).toBeFocused()
   await modal.getByRole('button', { exact: true, name: 'Close' }).click()
   await expect(modal).not.toBeVisible()
   await expect(page.getByRole('region', { exact: true, name: 'Home' })).toBeVisible()
@@ -1284,16 +1297,19 @@ test('verified retained target can save the current AppImage when the feed is up
     (globalThis as UpdatesGlobal).applicationUpdatesFixture.releaseRecoverySave(1),
   )
   await expect(save).toBeEnabled()
+  await expect(save).toBeFocused()
   await expect(modal).not.toContainText('Recovery AppImage saved')
 
-  await save.click()
+  await page.keyboard.press('Enter')
   await expect(modal).toContainText('Recovery AppImage could not be saved')
   await expect(modal).toContainText('Choose a new AppImage name.')
-  await save.click()
+  await expect(save).toBeFocused()
+  await page.keyboard.press('Enter')
   await expect(modal).toContainText('Recovery AppImage saved')
   await expect(modal).toContainText('Close ImageGen Studio, then open the AppImage you saved.')
   await expect(modal).toContainText('Application update recovery required')
   await expect(save).toHaveCount(0)
+  await expect(modal.getByRole('button', { exact: true, name: 'Close' })).toBeFocused()
   await assertModalFits(page)
   await expect(modal.getByText('Recovery AppImage saved', { exact: true })).toBeInViewport()
   await page.screenshot({ path: testInfo.outputPath('current-appimage-saved-900x620.png') })

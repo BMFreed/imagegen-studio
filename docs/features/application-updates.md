@@ -560,7 +560,10 @@ The local recovery action needs no new release or downloaded artifact.
 [Recovery without a newer release](../engineering/phase-5-application-update-interruption-research.md#recovery-without-a-newer-release)
 
 The action saves to a new AppImage path and keeps the current application
-open. Cancel returns to Updates. The occupied-path and uncertain-publication
+open. Cancel returns to Updates. If the chooser displaced focus from the Save
+button, Cancel or a save refusal returns focus to that button when available.
+After success, Close receives that focus. Focus already on another control
+is preserved. The occupied-path and uncertain-publication
 messages preserve the chosen filesystem state for the user's inspection.
 After success the user closes Studio normally and opens the AppImage they
 saved. Main keeps the exact spelling returned by the native Save dialog.

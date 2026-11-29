@@ -63,3 +63,53 @@ The observation, strict failure and strict pass are under
 `20261126-r3`. This evidence covers the unavailable-publisher dialog
 on KDE Wayland at 900×620. Screen-reader operation and other platform
 combinations remain open.
+
+## Focus after the recovery Save dialog
+
+The signed [recovery download Retry scenario](./phase-5-public-appimage-recovery-research.md#retry-download-of-a-signed-recovery-appimage)
+gives Application Updates a Save button and a real KDE Save dialog. A Tab
+from the action area reaches Save, and Enter opens the chooser. At
+`c577c96d57f7bc80354a558b9728b79b86f04fee` both Cancel and successful Save
+left focus on `BODY`. The semantic check failed after both AppImage
+processes had closed normally. The first observation separately found the
+same focus loss after Cancel. That run then stopped at the native filename
+oracle when KDE appended its default extension to the typed name.
+
+`ApplicationUpdatesModal.vue` records whether Save owned focus at
+activation. After the request settles and the buttons render again, it
+restores unassigned focus to Save when the action is still available or
+to Close after successful publication. Focus on another control and a
+closed modal are left alone. The Vue and Naive UI code keep the pending
+action's existing disabled state and close guard. The saved action uses
+the same renderer-to-Main request and path-free result.
+
+The first fixed AppImage returned focus to both expected buttons. In
+its screenshot the primary Save button's one-pixel focused edge nearly
+matched the adjacent green fill. The final version gives that button a
+two-pixel outer outline with the existing text token. The footer gap
+leaves room for the outline without touching neighboring actions.
+
+The final AppImage returned focus to Save after actual KDE Cancel and to
+Close after successful publication. A 102-pixel sample of the straight
+outline at 1380×900 measured 7.30:1 against the adjacent card surface.
+The two AppImage lifetimes completed normal physical close. The
+independent audit checked both exact packages, 42 embedded files each,
+918 production source pins, the existing stage, exact signed output,
+both chooser responses, both closed SQLite/Project pairs and 16 exited
+AppImage process identities. Its saved exit receipt was 0. The outer
+collector returned 1, and a separate read confirmed the saved CLEAN
+report. The three matched stages of this check are under
+`runs/packaged-recovery-action/20261129-save-focus-{red,green,visible}`.
+
+The browser fixture covers Cancel, a retryable refusal, successful
+Save and preservation of an explicit focus move to Release notes while
+Save is pending. All 383 prototype browser tests passed with two workers.
+Typecheck, scoped ESLint, desktop build and AppImage packaging passed.
+The native fixture uses the actual KDE Cancel and Save
+responses and defers its focus verdict until both application lifetimes
+close. Replay with `IMAGEGEN_RECOVERY_QUALIFY_SAVE_FOCUS=1` and
+`--kde-save-download-retry` in the existing private KDE recovery runner.
+
+The run retains the closed database and Project snapshots, signed stage
+receipts, screenshot samples and compressed browser log. Cleanup of the
+four owned recovery runs released 6,099,296,256 allocated bytes.

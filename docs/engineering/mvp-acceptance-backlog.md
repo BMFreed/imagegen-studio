@@ -11,7 +11,8 @@ The two-plinth reference swap and the named-camera control failed their
 visual gates in Studio and installed InvokeAI. A simpler two-duck IMG
 scene passed the ordinary prerequisite at strength 0.30. The regional
 reference still failed to localize yellow body appearance in either engine
-after removing the color adjective. The user accepted both ordinary controls
+after removing the color adjective. The full-frame InvokeAI control also
+kept both duck bodies gray. The user accepted both ordinary controls
 and all four Anima tabletop placements on seeds 123 and 124. The image-wide
 scarf negative preserved both scarves even with the accessory omitted from
 the positives. A separate TXT control left the apple visible under an
@@ -106,6 +107,11 @@ environment and remaining limits, and update the current stage and next run.
         frame passed and replayed byte for byte. Both engines kept
         both duck bodies gray through the left and right assignments.
         [Color adjective comparison](./phase-4-regional-reference-placement-research.md#remove-the-gray-adjective)
+  - [x] Ran the same yellow duck reference over the full frame in installed
+        InvokeAI. The completed graph consumed the unmasked adapter and
+        preserved two readable ducks with gray bodies. The visual gate
+        remains open.
+        [Full-frame InvokeAI control](./phase-4-regional-reference-placement-research.md#apply-the-same-reference-to-the-full-frame-in-invokeai)
 - [ ] **2. Close remaining UI and data checks.** Finish the keyboard, focus,
       contrast and Home performance checks on the candidate.
   - [x] On the freshly built stock AppImage, trusted KDE Wayland keys
@@ -133,6 +139,11 @@ environment and remaining limits, and update the current stage and next run.
         corrected modal semantics and the four sampled labels meet 4.5:1
         text contrast at 900×620.
         [Native Updates result](./phase-5-application-updates-keyboard-research.md#packaged-verification)
+  - [x] The AppImage restores visible focus to Save after KDE cancels
+        recovery publication and moves it to Close after success. The
+        browser checks also verify refusals and preserve an explicit
+        focus move to Release notes.
+        [Recovery Save focus](./phase-5-application-updates-keyboard-research.md#focus-after-the-recovery-save-dialog)
   - [x] The signed qualification Setup review exposes modal semantics,
         keeps Tab inside and returns keyboard focus to Set up after Escape
         and Cancel. The returned outline measures 8.07:1 against the button
