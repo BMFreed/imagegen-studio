@@ -192,3 +192,37 @@ visual observations, the independent audit and verified payload
 archives. The Invoke archive keeps the original DB, WAL and SHM
 together. Cleanup reclaimed 15,089,664 allocated bytes of owned raw
 payloads and scratch after both scopes and the auditor exited.
+
+### Wall-star with an empty negative
+
+On Studio source base `c0144ac81c350f4cf0d4d1ef54e1a90e43d4a36a`,
+the installed InvokeAI 6.14.3 graph ran once more with an empty global
+negative. The previous recipe's negative was written for a tabletop
+scene. The source PNG, raw KEEP, checkpoint, positive, seed, schedule,
+strength and mask processing stayed exact. The submitted graph differed
+only at `neg.prompt` and `neg.style`, and the accepted and executed
+invocations in closed SQLite both held the empty values. A local
+seed-mutation control was rejected by the graph comparison before enqueue.
+
+The clean InvokeAI source was `64ff2c600f04d220e470fdaeec570bd402af42a7`.
+The reread followed `graph.ts` and `graphExport.ts` into
+`canvas/compileCanvasGraph.ts::graftInpaint` and `graftMaskTail`, then the
+gradient-mask, denoising, fade and blend owners listed above. The
+preregistered reference-contract SHA-256 is
+`1ffea53595c9cabfc394b2da581c5c4ad63be44f38a6ac916547605737c27cd0`.
+
+The queue completed one request with 20 actual Euler ancestral steps
+in 44.68 s. All 262,144 final KEEP bytes matched the prior graph. The
+composite kept all 197,652 protected RGB pixels exact and changed 63,203
+RGB pixel positions against the prior result. On direct inspection the
+wall contained colorful letter-like fragments and a visible patch. The
+recognizable yellow five-point star criterion failed. This was an
+unblinded engineering inspection. The matching Studio rerun was skipped
+after the Invoke result, and useful insertion remains open.
+
+`runs/illustrious-smart-tabletop-invoke/20261129-wall-star-empty-negative-r1`
+retains the PNG, request, authored closed-state readback and an archive of
+the original SQLite DB, WAL and SHM. The native launcher returned 0,
+both process identities exited, and the 12 GiB zero-swap scope peaked at
+10,468,765,696 bytes with no OOM events. Cleanup reclaimed 10,530,816
+allocated bytes of owned scratch.

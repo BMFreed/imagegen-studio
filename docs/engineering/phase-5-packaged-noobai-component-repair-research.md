@@ -93,5 +93,80 @@ private `IMAGEGEN_LINUX_PACKAGE_NOOBAI_TOKEN_FILE` and remove that temporary
 file at exit. The app and launcher share a 4 GiB scope with zero swap and a
 140-second outer deadline. The gate uses one installed embedding identity,
 no installed worker and a real CivitAI endpoint. A later Default, a corrupted
-file, a missing catalog record and shipping delivery require their own
-evidence. The [product promise statuses](../product-promises.md) are unchanged.
+file and shipping delivery require their own evidence. The missing catalog
+case has a separate fresh installation run below. The
+[product promise statuses](../product-promises.md) are unchanged.
+
+## Fresh installation after hard Remove
+
+The [hard Remove contract](../features/model-manager.md#remove-local-resource)
+allows a freshly verified complete source tuple to reclaim the removed
+resource and version IDs. The stock AppImage exercised this path on base
+`c0144ac81c350f4cf0d4d1ef54e1a90e43d4a36a`. There were no application or
+worker behavior changes. The clean InvokeAI checkout was
+`64ff2c600f04d220e470fdaeec570bd402af42a7`. The reread followed
+`invokeai/frontend/webv2/src/features/models/ui/add-models/useInstallActions.ts`
+and `features/models/data/api.ts` into
+`invokeai/app/api/routers/model_manager.py::{delete_model,install_model}`,
+`invokeai/app/services/model_install/model_install_default.py::{delete,unconditionally_delete,heuristic_import,_import_from_url,_import_remote_model,_register_or_install,_register}`
+and `invokeai/app/services/model_records/model_records_sql.py::{add_model,del_model}`.
+Invoke deletes managed bytes and their registration, then uses a fresh
+install and registration. The retained reference tuple and exact reclaim
+are Studio's existing Project contract.
+
+- The original managed embedding was present, and the accepted Raster
+  used it. Hard Remove emptied the installed model, version and file
+  tables and removed the managed file. The accepted `.igs`, index and
+  copied provenance survived. The retired row held the exact source
+  identity without a managed path.
+- On the first cold reopen, Compare reported the exact missing resource
+  and opened Model Manager. The normal Add from CivitAI URL flow fetched
+  the canonical version preview. Cancel left the catalog, install jobs,
+  Project and file absence unchanged.
+- An explicit second review installed the live CivitAI file
+  `2360940/2655289/2542976`. The single completed job downloaded 49,736
+  bytes and published the pinned SHA-256 above. It reclaimed the old
+  resource and version IDs, with a fresh file ID and the sole version as
+  Default. The retired identity row remained exact and staging was empty.
+- Compare resumed on the accepted Raster with no missing-resource action.
+  The row label returned to `Removed` because the current draft omits
+  the embedding. The label, unchanged accepted provenance and ready
+  catalog also passed after the next cold reopen without the token.
+
+Run `20261129-r3` used a private X11 display and an unlocked GNOME Keyring
+50.0 on its own D-Bus session. The test installed no runtime and ran within
+a single 4 GiB zero-swap scope. All three AppImage lifetimes closed
+normally. The wrapper returned 0 with peak 1,229,619,200 bytes and no OOM
+events. The first attempt reached the missing Compare reference and
+returned `TOKEN_SECURE_STORAGE_UNAVAILABLE` with the private session's
+absent keyring. The second completed the three AppImage lifetimes and
+stopped in the harness, whose shared footer still required two. The final
+harness asserts all three expected lifetime names and physical closes.
+The 188 focused model, token storage and Compare tests passed with no
+failures or skips. Scoped ESLint, formatting, syntax and the stock AppImage
+build also passed. The original missing-file Repair mode was rerun with
+the shared harness assertions on its pinned November 20 package. It
+completed both normal closes and returned 0 in
+`runs/packaged-noobai-component-repair/20261129-r1`.
+
+Independent readback rehashed the AppImage and embedded ASAR, checked 13
+source pins and 33 ASAR members, compared four closed SQLite snapshots
+and the final live database, and matched the exact `.igs` and embedding
+bytes. Only the two Project discovery timestamps advanced on final cold
+Open. All 27 recorded AppImage process identities had exited. The audit
+receipt is 0 and the JSON is PASS. The outer execution poll reported 1.
+The two suites retain the closed database and Project copies, embedding
+bytes, screenshots, package hashes and process receipts. Disposing of the
+owned package, profiles and scratch reclaimed 581,853,184 allocated bytes.
+
+Replay with the [private X11 launcher](./phase-5-packaged-project-import-research.md#reproduce),
+an isolated unlocked desktop Secret Service, and
+`IMAGEGEN_LINUX_PACKAGE_NOOBAI_COMPONENT_REMOVE=reinstall`. Use a new
+`remove` child of `runs/packaged-noobai-component-reinstall/<dated-run>/`,
+the SHA-256 of its sibling `package-proof.json` as
+`IMAGEGEN_COMPONENT_REMOVE_PACKAGE_PROOF_SHA256`, and a temporary owned
+`0600` file as `IMAGEGEN_LINUX_PACKAGE_NOOBAI_TOKEN_FILE`. The
+[fixture](../../scripts/fixtures/packaged-noobai-component-reinstall.mjs)
+removes the app's token before closing. The local launcher disposes of
+the temporary credential. Only the exact embedding on one Linux system
+was exercised in this run. The shipping release matrix stays open.

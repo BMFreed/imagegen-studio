@@ -18,6 +18,7 @@ the positives. A separate TXT control left the apple visible under an
 image-wide weighted negative in Studio and in the current Invoke denoiser.
 The table-only and wall-only Smart Inpaint recipes preserved all protected
 pixels in Studio and installed InvokeAI. Both engines failed useful insertion.
+Clearing the wall-star negative in InvokeAI still failed the star criterion.
 Explicit Refresh and indexed restart passed local
 256-project checks. Early selection, preview and Open also passed with
 one workspace. Broader complete-discovery performance remains open in step 2.
@@ -61,6 +62,11 @@ environment and remaining limits, and update the current stage and next run.
         pixels with byte-identical final masks. Neither produced a
         recognizable star.
         [Wall-star comparison](./phase-4-illustrious-smart-tabletop-research.md#wall-star-insertion)
+  - [x] Cleared only the wall-star recipe's global negative in installed
+        InvokeAI. The exact mask and all 197,652 protected RGB pixels
+        stayed intact. The wall had letter-like fragments, and useful
+        insertion remains open.
+        [Empty-negative control](./phase-4-illustrious-smart-tabletop-research.md#wall-star-with-an-empty-negative)
   - [x] Checked responsiveness to the Anima apple negative across the full
         image. The apple remained recognizable with the image-wide phrase
         and both earlier local assignments. The local suppression gate
@@ -380,6 +386,12 @@ environment and remaining limits, and update the current stage and next run.
         [Exact model relink](./phase-5-pinned-stock-candidate-research.md#exact-model-relink-on-the-stock-candidate)
         [Independent replay on 8a8af921](./phase-5-pinned-stock-candidate-research.md#exact-model-relink-replay-on-8a8af921)
         [Replay on the rebuilt stock](./phase-5-pinned-stock-candidate-research.md#exact-model-relink-on-the-rebuilt-stock-appimage)
+  - [x] After hard Remove and cold reopen, Compare led to a fresh live
+        CivitAI installation of the exact missing embedding. Cancel kept
+        the registry empty. Install reclaimed the original resource and
+        version IDs, and the same accepted Raster resolved them after
+        another cold reopen without the token.
+        [Exact reinstall after hard Remove](./phase-5-packaged-noobai-component-repair-research.md#fresh-installation-after-hard-remove)
   - [x] The rebuilt AppImage migrated a seeded DB29 profile twice, including
         after manually copying the chosen backup. The saved Project and the
         displaced database with its committed WAL survived both startups.
@@ -873,6 +885,10 @@ entries record the state at their checkpoint.
    missing. Confirmed Repair restored the exact digest and local IDs, and
    the accepted Project reopened byte-identical without a provider token.
    [Packaged managed embedding Repair](./phase-5-packaged-noobai-component-repair-research.md)
+   With the installed catalog rows removed, a new verified download
+   reclaimed the exact reference in the same accepted Raster. Compare
+   resolved it after restart with the Project and accepted index intact.
+   [Packaged managed embedding reinstall](./phase-5-packaged-noobai-component-repair-research.md#fresh-installation-after-hard-remove)
    The stock AppImage settled a prepared matrix of four interrupted
    Model Manager jobs. It removed staged and unreferenced files,
    preserved the exact installed model and terminal jobs, and left the

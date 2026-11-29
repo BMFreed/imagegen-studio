@@ -8,12 +8,12 @@ import { expect } from '@playwright/test'
 
 import { connectToken, hashInstalledFile, inspectSqlite } from './packaged-noobai-install-ui.mjs'
 
-async function waitForRepair(readJobs, reference) {
+export async function waitForComponentInstall(readJobs, reference, action) {
   const deadline = Date.now() + 45_000
   let jobId
   while (Date.now() < deadline) {
     const [job, ...unexpected] = await readJobs()
-    assert.deepEqual(unexpected, [], 'Only one Repair job may be admitted.')
+    assert.deepEqual(unexpected, [], `Only one ${action} job may be admitted.`)
     if (job) {
       jobId ??= job.id
       assert.equal(job.id, jobId)
@@ -22,12 +22,43 @@ async function waitForRepair(readJobs, reference) {
       if (job.status === 'completed') return job
       if (job.status === 'failed' || job.status === 'canceled') {
         const code = job.error?.code
-        throw new Error(`Exact Repair stopped (${/^[A-Z_]+$/.test(code) ? code : job.status}).`)
+        throw new Error(`Exact ${action} stopped (${/^[A-Z_]+$/.test(code) ? code : job.status}).`)
       }
     }
     await delay(300)
   }
-  throw new Error('Timed out waiting for the exact CivitAI Repair to finish.')
+  throw new Error(`Timed out waiting for the exact CivitAI ${action} to finish.`)
+}
+
+export function assertCompletedComponentInstall(appData, reference, model, job) {
+  assert.equal(job.bytesDownloaded, model.sizeBytes)
+  assert.equal(job.error, null)
+  const install = inspectSqlite(appData)
+  assert.deepEqual(install.jobs, [
+    {
+      id: job.id,
+      modelId: reference.civitaiModelId,
+      versionId: reference.civitaiVersionId,
+      fileId: reference.civitaiFileId,
+      status: 'completed',
+      bytesDownloaded: model.sizeBytes,
+      totalBytes: model.sizeBytes,
+      errorCode: null,
+    },
+  ])
+  assert.deepEqual(install.artifacts, [
+    {
+      jobId: job.id,
+      role: 'primary',
+      sourceKind: 'civitai_file',
+      expectedSha256: model.sha256,
+      downloadedBytes: model.sizeBytes,
+      status: 'ready',
+      tempPath: null,
+      errorCode: null,
+    },
+  ])
+  return install
 }
 
 export async function runNoobaiComponentRepair({
@@ -108,9 +139,7 @@ export async function runNoobaiComponentRepair({
 
     await reviewRepair()
     await confirm.click()
-    job = await waitForRepair(readJobs, reference)
-    assert.equal(job.bytesDownloaded, model.sizeBytes)
-    assert.equal(job.error, null)
+    job = await waitForComponentInstall(readJobs, reference, 'Repair')
     await expect(dialog).toBeHidden()
     const jobRow = manager.locator('.job-row').filter({
       has: page.getByText(reference.displayName, { exact: true }),
@@ -136,31 +165,7 @@ export async function runNoobaiComponentRepair({
     },
     unusedCounts: { ...before.unusedCounts, model_install_job: 1, model_install_artifact: 1 },
   })
-  const install = inspectSqlite(appData)
-  assert.deepEqual(install.jobs, [
-    {
-      id: job.id,
-      modelId: reference.civitaiModelId,
-      versionId: reference.civitaiVersionId,
-      fileId: reference.civitaiFileId,
-      status: 'completed',
-      bytesDownloaded: model.sizeBytes,
-      totalBytes: model.sizeBytes,
-      errorCode: null,
-    },
-  ])
-  assert.deepEqual(install.artifacts, [
-    {
-      jobId: job.id,
-      role: 'primary',
-      sourceKind: 'civitai_file',
-      expectedSha256: model.sha256,
-      downloadedBytes: model.sizeBytes,
-      status: 'ready',
-      tempPath: null,
-      errorCode: null,
-    },
-  ])
+  const install = assertCompletedComponentInstall(appData, reference, model, job)
   const hashModel = () => hashInstalledFile(model.path, model)
   const published = await hashModel()
   assert.deepEqual(await readdir(path.join(appData, 'models/.staging')), [])

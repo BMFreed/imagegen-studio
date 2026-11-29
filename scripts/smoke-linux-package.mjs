@@ -9,11 +9,12 @@
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { createReadStream } from 'node:fs'
+import { constants, createReadStream } from 'node:fs'
 import {
   copyFile,
   lstat,
   mkdir,
+  open,
   readFile,
   readdir,
   realpath,
@@ -62,11 +63,15 @@ const portableChooser = portableImport ?? portableLocate
 const kdeChooser = process.env.IMAGEGEN_CHOOSER_KWIN_PID !== undefined
 const componentRemove = process.env.IMAGEGEN_LINUX_PACKAGE_NOOBAI_COMPONENT_REMOVE
 const componentRemoveKeyboard = componentRemove === 'keyboard'
+const componentReinstall = componentRemove === 'reinstall'
+const componentPackageProofRequired = componentRemoveKeyboard || componentReinstall
 const componentRemoveProofSha256 = process.env.IMAGEGEN_COMPONENT_REMOVE_PACKAGE_PROOF_SHA256
-assert.equal(componentRemoveProofSha256 !== undefined, componentRemoveKeyboard)
+assert.equal(componentRemoveProofSha256 !== undefined, componentPackageProofRequired)
+if (componentPackageProofRequired) {
+  assert.match(componentRemoveProofSha256, /^[0-9a-f]{64}$/)
+}
 if (componentRemoveKeyboard) {
   assert.ok(kdeChooser, 'Use a private KDE Wayland session for keyboard removal.')
-  assert.match(componentRemoveProofSha256, /^[0-9a-f]{64}$/)
 }
 const componentRepair = process.env.IMAGEGEN_LINUX_PACKAGE_NOOBAI_COMPONENT_REPAIR
 const componentAction = componentRepair !== undefined ? 'repair' : componentRemove
@@ -288,7 +293,8 @@ if (legacyNoobaiFixture !== undefined || privateDesktop !== undefined) {
   assert.ok(legacyNoobaiFixture === undefined || privateDesktop === undefined)
   assert.ok(
     componentRemove === undefined ||
-      (['1', 'queue', 'keyboard'].includes(componentRemove) && portableChooser === undefined),
+      (['1', 'queue', 'keyboard', 'reinstall'].includes(componentRemove) &&
+        portableChooser === undefined),
   )
   assert.ok(
     componentRepair === undefined ||
@@ -365,7 +371,13 @@ assert.ok(
 assert.equal(
   noobaiTokenFile !== undefined,
   noobaiPreviewMode === 'live' ||
-    Boolean(noobaiInstall || componentRepair || modelInstallCrash || modelInstallRetry),
+    Boolean(
+      noobaiInstall ||
+      componentRepair ||
+      componentReinstall ||
+      modelInstallCrash ||
+      modelInstallRetry,
+    ),
 )
 assert.ok(
   runtimeSetupControl === undefined ||
@@ -919,7 +931,9 @@ if (componentHarness)
         : 'scripts/fixtures/packaged-project-chooser-x11.py',
     ),
   )
-if (componentRepair)
+if (componentReinstall)
+  sourcePaths.push(path.join(repo, 'scripts/fixtures/packaged-noobai-component-reinstall.mjs'))
+if (componentRepair || componentReinstall)
   sourcePaths.push(
     ...[
       'scripts/fixtures/packaged-noobai-component-repair.mjs',
@@ -1251,7 +1265,7 @@ const sourceBefore = await Promise.all(sourcePaths.map(identity))
 const recoveryPublication = await readRecoveryPublication()
 const packageBefore = recoveryPublication?.original.bytes ?? (await identity(appImage))
 let componentRemovePackage
-if (componentRemoveKeyboard) {
+if (componentPackageProofRequired) {
   const proof = await readFile(path.join(path.dirname(root), 'package-proof.json'))
   assert.equal(createHash('sha256').update(proof).digest('hex'), componentRemoveProofSha256)
   const { schemaVersion, package: expected, asarSha256 } = JSON.parse(proof.toString('utf8'))
@@ -1935,6 +1949,19 @@ async function observeApplicationRecovery(state, expected) {
 
 async function readNoobaiCredential() {
   try {
+    if (componentReinstall) {
+      assert.ok(canonicalAbsolute(noobaiTokenFile))
+      assert.equal(await realpath(noobaiTokenFile), noobaiTokenFile)
+      const handle = await open(noobaiTokenFile, constants.O_RDONLY | constants.O_NOFOLLOW)
+      try {
+        const info = await handle.stat()
+        assert.ok(info.isFile() && info.uid === process.getuid() && info.nlink === 1)
+        assert.equal(info.mode & 0o777, 0o600)
+        return (await handle.readFile('utf8')).trim()
+      } finally {
+        await handle.close()
+      }
+    }
     return (await readFile(noobaiTokenFile, 'utf8')).trim()
   } catch {
     throw new Error('The isolated CivitAI credential file could not be read.')
@@ -2226,7 +2253,7 @@ async function runOwnedProjectProfile() {
       mode: componentRemoveKeyboard ? '1' : componentAction,
       componentRemoveKeyboard,
       packageProof: componentRemovePackage,
-      liveToken: componentRepair ? await readNoobaiCredential() : undefined,
+      liveToken: componentRepair || componentReinstall ? await readNoobaiCredential() : undefined,
       root,
       appData,
       ownedRunRoot,
@@ -2486,6 +2513,7 @@ try {
     portableNoobaiLocate,
     noobaiComponentRemove,
     noobaiComponentRepair,
+    noobaiComponentReinstall,
     offlineProjectResult,
     packagedProjectImageExport,
     packagedRuntimeContinuity,
@@ -2682,6 +2710,15 @@ try {
           'keyboard-empty-history',
         ],
       )
+    } else if (componentReinstall) {
+      assert.deepEqual(
+        lifetimes.map(({ name }) => name),
+        [
+          'review-and-remove-component',
+          'reopen-after-component-remove',
+          'reopen-after-component-reinstall',
+        ],
+      )
     } else {
       assert.equal(
         lifetimes.length,
@@ -2716,7 +2753,12 @@ try {
     applicationUpdateResult = applicationUpdateSmoke.finalize()
   }
   const packageAfter = await identity(appImage)
-  if (noobaiCandidateMatrix || runtimeSetupReviewKeyboard || queueHistoryKeyboard)
+  if (
+    noobaiCandidateMatrix ||
+    runtimeSetupReviewKeyboard ||
+    queueHistoryKeyboard ||
+    componentReinstall
+  )
     assert.deepEqual(packageAfter, packageBefore)
   await writeJson('report.json', {
     schemaVersion: 1,
@@ -2724,18 +2766,20 @@ try {
     scope: privateDesktop
       ? noobaiComponentRepair
         ? 'Actual stock AppImage repairs the exact managed embedding from an accepted Raster through CivitAI and reopens it after normal close.'
-        : noobaiComponentRemove
-          ? noobaiComponentRemove.queue
-            ? 'Actual stock AppImage blocks affected running work and removes a managed embedding only after exact pending cancellation consent.'
-            : componentRemoveKeyboard
-              ? 'Stock AppImage cancels and confirms managed embedding removal with native Wayland keys and preserves accepted settings through restart.'
-              : 'Actual stock AppImage removes the managed embedding and retains immutable accepted settings through restart.'
-          : portableNoobaiLocate
-            ? 'Actual stock AppImage locates the exact saved Project through the system picker and reopens the same local identity after restart.'
-            : queueHistoryKeyboard
-              ? 'Stock AppImage prunes two disjoint terminal queue subsets by keyboard while preserving the accepted Project across cold starts.'
-              : (offlineProjectScope ??
-                'Actual stock AppImage imports a portable NoobAI Project through a native file chooser and reopens it from its managed workspace.')
+        : noobaiComponentReinstall
+          ? 'Stock AppImage removes a managed embedding, reinstalls the exact CivitAI file, and restores its accepted Raster reference across cold starts.'
+          : noobaiComponentRemove
+            ? noobaiComponentRemove.queue
+              ? 'Actual stock AppImage blocks affected running work and removes a managed embedding only after exact pending cancellation consent.'
+              : componentRemoveKeyboard
+                ? 'Stock AppImage cancels and confirms managed embedding removal with native Wayland keys and preserves accepted settings through restart.'
+                : 'Actual stock AppImage removes the managed embedding and retains immutable accepted settings through restart.'
+            : portableNoobaiLocate
+              ? 'Actual stock AppImage locates the exact saved Project through the system picker and reopens the same local identity after restart.'
+              : queueHistoryKeyboard
+                ? 'Stock AppImage prunes two disjoint terminal queue subsets by keyboard while preserving the accepted Project across cold starts.'
+                : (offlineProjectScope ??
+                  'Actual stock AppImage imports a portable NoobAI Project through a native file chooser and reopens it from its managed workspace.')
       : legacyNoobai
         ? 'Actual stock AppImage migrates a DB17 legacy NoobAI profile, reads its queue and reopens the accepted Raster.'
         : incompatibleWorker
@@ -2791,6 +2835,7 @@ try {
     ...(portableNoobaiLocate ? { portableNoobaiLocate } : {}),
     ...(noobaiComponentRemove ? { noobaiComponentRemove } : {}),
     ...(noobaiComponentRepair ? { noobaiComponentRepair } : {}),
+    ...(noobaiComponentReinstall ? { noobaiComponentReinstall } : {}),
     ...(offlineProjectResult ? { offlineProject, offlineProjectResult } : {}),
     ...(packagedProjectImageExport ? { packagedProjectImageExport } : {}),
     ...(packagedRuntimeContinuity ? { packagedRuntimeContinuity } : {}),
@@ -2962,18 +3007,20 @@ console.log(
   privateDesktop
     ? componentRepair
       ? 'PASS packaged exact NoobAI embedding Repair, accepted provenance and two normal physical closes'
-      : componentRemove
-        ? componentRemove === 'queue'
-          ? 'PASS packaged Remove with queue, exact cancellation and two normal physical closes'
-          : componentRemoveKeyboard
-            ? 'PASS packaged native keyboard removal, accepted provenance and two normal physical closes'
-            : 'PASS packaged NoobAI component removal, accepted provenance and two normal physical closes'
-        : portableLocate
-          ? 'PASS native NoobAI Locate Project and three normal physical closes'
-          : queueHistoryKeyboard
-            ? 'PASS stock AppImage keyboard pruning of mixed terminal queue history and three normal physical closes'
-            : (offlineProjectMessage ??
-              `PASS native NoobAI Project import (${portableImport}) and two normal physical closes`)
+      : componentReinstall
+        ? 'PASS packaged exact NoobAI embedding Install after hard Remove, accepted provenance and three normal physical closes'
+        : componentRemove
+          ? componentRemove === 'queue'
+            ? 'PASS packaged Remove with queue, exact cancellation and two normal physical closes'
+            : componentRemoveKeyboard
+              ? 'PASS packaged native keyboard removal, accepted provenance and two normal physical closes'
+              : 'PASS packaged NoobAI component removal, accepted provenance and two normal physical closes'
+          : portableLocate
+            ? 'PASS native NoobAI Locate Project and three normal physical closes'
+            : queueHistoryKeyboard
+              ? 'PASS stock AppImage keyboard pruning of mixed terminal queue history and three normal physical closes'
+              : (offlineProjectMessage ??
+                `PASS native NoobAI Project import (${portableImport}) and two normal physical closes`)
     : legacyNoobaiProfile
       ? 'PASS legacy NoobAI queue, accepted provenance, DB17 backup and two normal physical closes'
       : incompatibleWorker

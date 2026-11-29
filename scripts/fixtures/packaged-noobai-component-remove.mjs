@@ -469,12 +469,15 @@ export async function runNoobaiComponentLifecycle({
 }) {
   const queued = mode === 'queue'
   const repairing = mode === 'repair'
+  const reinstalling = mode === 'reinstall'
   const datedRun = path.dirname(root)
   const suite = repairing
     ? 'packaged-noobai-component-repair'
-    : queued
-      ? 'packaged-noobai-queue-remove'
-      : 'packaged-noobai-component-remove'
+    : reinstalling
+      ? 'packaged-noobai-component-reinstall'
+      : queued
+        ? 'packaged-noobai-queue-remove'
+        : 'packaged-noobai-component-remove'
   assert.equal(path.dirname(datedRun), path.join(ownedRunRoot, suite))
   assert.match(
     path.basename(datedRun),
@@ -487,6 +490,8 @@ export async function runNoobaiComponentLifecycle({
     assert.equal(mode, '1')
     assert.ok(process.env.IMAGEGEN_CHOOSER_KWIN_PID)
     assert.ok(process.env.IMAGEGEN_WAYLAND_KEYBOARD_HELPER)
+  }
+  if (componentRemoveKeyboard || reinstalling) {
     assert.deepEqual(packageBefore, packageProof)
     await pinnedFile(packageProof, identity)
   } else {
@@ -807,6 +812,49 @@ export async function runNoobaiComponentLifecycle({
   assert.deepEqual(readSnapshot(), removed)
   await openProject(second.page)
   await assertAccepted(second.page, key)
+  if (reinstalling) {
+    assert.equal(before.registry.local_model_file[0].id, fileId)
+    const { runNoobaiComponentReinstall } =
+      await import('./packaged-noobai-component-reinstall.mjs')
+    const result = await runNoobaiComponentReinstall({
+      root,
+      appData,
+      second,
+      launch,
+      closeNormally,
+      retainOwnStore,
+      liveToken,
+      model,
+      reference,
+      previousFileId: fileId,
+      removed,
+      readSnapshot,
+      async assertBorrowedAndProject() {
+        for (const artifact of [original, originalModel, originalCatalog, project]) {
+          await pinnedFile(artifact, identity)
+        }
+      },
+      assertAccepted: (target) => assertAccepted(target, key),
+      openComparison,
+      openProject,
+      call,
+    })
+    return {
+      ...result,
+      noobaiComponentReinstall: {
+        ...result.noobaiComponentReinstall,
+        original,
+        originalModel,
+        originalCatalog,
+        baselineDatabase,
+        afterRemoval: saved,
+        before,
+        removed,
+        acceptedRef,
+        rasterSha,
+      },
+    }
+  }
   await assertComparison(second.page, 'Missing resource')
   if (queue) await verifyRetainedQueueFiles(appData, queue.witness, identity)
   const retry = queue
