@@ -1,6 +1,6 @@
 /** Exercise the actual packaged Updates recovery action and subsequent update review. */
 import assert from 'node:assert/strict'
-import { execFile, spawn } from 'node:child_process'
+import { execFile, execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { constants, createReadStream } from 'node:fs'
@@ -102,6 +102,8 @@ assert.equal((await fs.lstat(run)).uid, process.geteuid())
 const readJson = async (file) => JSON.parse(await fs.readFile(path.join(run, file), 'utf8'))
 assert.equal((await readJson('artifact-lifecycle.json')).state, 'running')
 const manifest = await readJson('package-manifest.json')
+const sourceBuilds = manifest.sourceBuilds
+const trainedOutputControl = manifest.trainedOutputControl
 const root = path.join(run, 'payloads')
 assert.equal(await fs.realpath(root), root)
 assert.equal(manifest.kdeSave === true, kdeSave)
@@ -141,6 +143,36 @@ const releases = releaseVersions.map((version) => {
   return release
 })
 const [a, b, c, d] = releases
+if (trainedOutputControl !== undefined) {
+  assert.ok(sourceBuilds && trainedOutputControl?.kind === 'current-host')
+  assert.deepEqual(Object.keys(trainedOutputControl).sort(), [
+    'kind',
+    'outputPixelSha256',
+    'outputSha256',
+  ])
+  assert.match(trainedOutputControl.outputSha256, /^[a-f0-9]{64}$/)
+  assert.match(trainedOutputControl.outputPixelSha256, /^[a-f0-9]{64}$/)
+}
+if (sourceBuilds) {
+  assert.ok(installNext && !kdeSave)
+  const { predecessor, target } = sourceBuilds
+  assert.match(predecessor.revision, /^[a-f0-9]{40}$/)
+  assert.match(target.revision, /^[a-f0-9]{40}$/)
+  assert.notEqual(predecessor.revision, target.revision)
+  assert.equal(
+    execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim(),
+    target.revision,
+  )
+  assert.deepEqual(manifest.dist, target.dist)
+  for (const source of [predecessor, target])
+    assert.match(source.dist['dist/main/main.cjs'], /^[a-f0-9]{64}$/)
+  assert.notEqual(predecessor.dist['dist/main/main.cjs'], target.dist['dist/main/main.cjs'])
+  assert.deepEqual(
+    releases.map((release) => release.sourceRevision),
+    [predecessor.revision, predecessor.revision, target.revision],
+  )
+  assert.notEqual(b.embedded.asarSha256, c.embedded.asarSha256)
+}
 if (kdeSaveCurrentOffline) {
   assert.equal(a.embedded.updateConfigAbsent, true)
   assert.match(a.embedded.updateTrustSha256, /^[a-f0-9]{64}$/)
@@ -313,7 +345,11 @@ async function readInstalledRuntime() {
 const installedRuntime = await readInstalledRuntime()
 assert.ok(!kdeSave || !installedRuntime)
 const kdeUpdateScope = kdeInstallNext ? (await proc(process.pid)).group : null
-const trained = installedRuntime?.trained
+const trained = trainedOutputControl
+  ? { ...installedRuntime?.trained, outputControl: trainedOutputControl }
+  : installedRuntime?.trained
+if (trainedOutputControl) assert.ok(installedRuntime?.trained)
+if (sourceBuilds) assert.ok(trained, 'Use the installed trained model compatibility route.')
 const signedTrained = trained
   ? await import('./fixtures/packaged-signed-trained-generation.mjs')
   : null
@@ -961,12 +997,10 @@ async function observeRenderer(state) {
     'The actual packaged renderer must load.',
     20_000,
   )
-  assert.equal(
-    await hash(
-      path.join(path.dirname(await fs.realpath(`/proc/${state.pid}/exe`)), 'resources/app.asar'),
-    ),
-    manifest.releases[state.version].embedded.asarSha256,
+  state.asarSha256 = await hash(
+    path.join(path.dirname(await fs.realpath(`/proc/${state.pid}/exe`)), 'resources/app.asar'),
   )
+  assert.equal(state.asarSha256, manifest.releases[state.version].embedded.asarSha256)
   await expect(state.page.getByRole('region', { name: 'Home', exact: true })).toBeVisible()
   return state
 }
@@ -2097,6 +2131,8 @@ const report = {
     ? { kdeSave: { portal: [], useDefaultName: kdeSaveDefault } }
     : {}),
   ...(installedRuntime ? { installedRuntime } : {}),
+  ...(sourceBuilds ? { sourceBuilds } : {}),
+  ...(trainedOutputControl ? { trainedOutputControl } : {}),
 }
 
 async function readRecoveryFocus(page) {
@@ -3209,6 +3245,7 @@ try {
   report.lifetimes = lifetimes.map(
     ({
       aggregateMemoryLimit,
+      asarSha256,
       checks,
       closeFailure,
       filename,
@@ -3219,6 +3256,9 @@ try {
       version,
     }) => ({
       aggregateMemoryLimit,
+      ...(sourceBuilds
+        ? { asarSha256, sourceRevision: manifest.releases[version].sourceRevision }
+        : {}),
       checks,
       closeFailure,
       filename,

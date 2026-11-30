@@ -247,7 +247,7 @@ async function runJob({
     dataRoot: fixture.appData,
   })
   assert.equal(frozen.context.target.sha256, control.targetSha256)
-  assert.equal(receipt.image_sha256, control.outputSha256)
+  assert.equal(receipt.image_sha256, (trained.outputControl ?? control).outputSha256)
   if (prior) {
     // The same saved Project, draft, installed runtime and catalog survive the relaunch.
     const { originRequestId, ...execution } = frozen
@@ -505,7 +505,8 @@ async function acceptAndReopen({
   )
   const { manifest, project: stored, ...images } = JSON.parse(stdout)
   assert.equal(images.outputSha256, job.receipt.image_sha256)
-  assert.equal(images.outputPixelSha256, control.outputPixelSha256)
+  const outputControl = trained.outputControl ?? control
+  assert.equal(images.outputPixelSha256, outputControl.outputPixelSha256)
   assert.equal(stored.documentRevision, savedTab.documentRevision)
   assert.equal(stored.documentId, tab.documentId)
   assert.equal(stored.lastActualSeedSnapshot, 0)
@@ -518,7 +519,7 @@ async function acceptAndReopen({
   assert.equal(provenance.layerSourceContext.sourceTargetSha256, control.targetSha256)
   assert.equal(provenance.executionResultContext.queueItemId, job.row.id)
   assert.equal(provenance.executionResultContext.candidateId, job.candidate.candidateId)
-  assert.equal(provenance.executionResultContext.output.sha256, control.outputSha256)
+  assert.equal(provenance.executionResultContext.output.sha256, outputControl.outputSha256)
   assert.equal(manifest.preview.status, 'rendered')
 
   await projectTab(page, project)

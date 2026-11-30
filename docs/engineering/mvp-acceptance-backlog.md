@@ -24,7 +24,10 @@ at both tested denoising strengths.
 Explicit Refresh and indexed restart passed local
 256-project checks. Early selection, preview and Open also passed with
 one workspace. Broader complete-discovery performance remains open in step 2.
-Retained update ownership remains open in step 3.
+The native keyboard canceled an active signed Setup download in step 2.
+The local installed NoobAI EPS case passed across two AppImage source
+revisions in step 3. Retained update ownership and the historic PNG
+comparison remain open.
 
 The [verification baseline and bounded packaged generation checks](#ordered-acceptance-work)
 are complete for their recorded builds and fixtures. Check off a step when
@@ -192,8 +195,13 @@ environment and remaining limits, and update the current stage and next run.
         [Native Repair keyboard result](./phase-5-runtime-setup-ui-research.md#native-keyboard-dismissal-from-repair)
   - [x] Starting Setup from the keyboard in Chromium gives the enabled
         Cancel button visible focus. Enter sends one cancellation for that
-        operation. The sampled outline contrasts 9.03:1 with its surround.
+        operation. The sampled border contrasts 9.03:1 with its surround.
         [Setup progress focus](./phase-5-runtime-setup-ui-research.md#focus-when-setup-starts)
+  - [x] Trusted Enter canceled a real signed Setup transfer in the
+        qualification AppImage. Cancel had visible focus, the same operation
+        settled once, and the partial payload and runtime slot were absent.
+        Cold launch stayed not installed and made no second request.
+        [Native Setup cancellation](./phase-5-runtime-setup-ui-research.md#native-keyboard-cancellation-during-setup-download)
   - [x] On the stock AppImage, keyboard Discard removed only the selected
         Project's recovery draft and opened its saved revision. After cold
         restart, the selected Project opened directly and the neighboring
@@ -392,6 +400,12 @@ environment and remaining limits, and update the current stage and next run.
       dedicated and shared local folders passed controlled ext4 runs.
       General ownership of legacy writers during a live session remains open.
       [Update ownership and recovery](./phase-5-application-update-interruption-research.md#interrupted-and-adjacent-paths)
+  - [x] Signed AppImage Install and restart from `a27f8c99` to `813c12c7`
+        reused the installed CUDA slot. One NoobAI EPS job per build
+        matched the current-host control exactly. Explicit Add, Save and
+        reopen preserved the accepted Raster and its new provenance.
+        The historic PNG control still differs before the update.
+        [Installed EPS across two source revisions](./phase-5-signed-appimage-cuda-research.md#qualification-across-two-application-source-revisions)
   - [x] Signed D reached Review and preflight after C on the used recovery
         path. Both refused before any close callback and preserved the
         two retained stages. The same D passed preflight on a fresh C
@@ -884,8 +898,10 @@ entries record the state at their checkpoint.
    with rendered CPU previews. The CUDA follow-up generated the same NoobAI
    EPS job before and after native relaunch on the retained slot. The frozen
    execution inputs and PNG bytes matched. C passed explicit Add, Save and
-   reopen with the same accepted Raster and provenance. The shipping host
-   matrix and inference across distinct release sources remain open.
+   reopen with the same accepted Raster and provenance. A separate signed
+   run passed the same compatibility gate across `a27f8c99` and `813c12c7`
+   with a reproduced current-host control. The historic PNG mismatch
+   occurs in B before Install. The shipping host matrix remains open.
    Native KDE Wayland SaveFile verified the AppImage filter and actual
    Cancel. KDE returned the default filename with a lowercase extension
    and the original local guard refused it. The corrected AppImage saves

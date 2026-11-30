@@ -593,6 +593,15 @@ verifies the create-only rule when KDE returns an existing file after its
 overwrite confirmation. Studio preserves the occupied file and lets the
 user select a fresh path for the same verified download.
 
+[Installed EPS across two source revisions](../engineering/phase-5-signed-appimage-cuda-research.md#qualification-across-two-application-source-revisions)
+exercised signed Install and restart from `a27f8c99` to `813c12c7`
+with one installed Linux/NVIDIA slot. The successor reopened the dirty
+Project saved at Install. Separate CUDA workers produced the same frozen
+NoobAI EPS output on both builds with the reproduced current-host control.
+Explicit Add, Save and reopen kept C's accepted Raster and provenance.
+The historical PNG control differed in B before Install. This result
+covers the two local qualification builds and one model and host.
+
 Qualification: 636 Main PASS/one existing platform SKIP, 358 full browser PASS before
 its local contrast correction plus 5 focused final PASS, exact semantic mutation
 restoration and one actual packaged A→B with two normal exits. B has trust but no

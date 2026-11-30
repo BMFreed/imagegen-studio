@@ -1,5 +1,6 @@
-/** Build exact current AppImages for the controlled local recovery-action run. */
+/** Build exact AppImages for the controlled local recovery-action run. */
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import * as fs from 'node:fs/promises'
@@ -25,13 +26,15 @@ assert.ok(
     (extra.length === 0 ||
       (extra.length === 1 &&
         [
+          '--cross-revision',
           '--kde-save',
           '--kde-install-next',
           '--kde-recover-next',
           '--kde-save-current-offline',
         ].includes(extra[0]))),
 )
-const kdeSave = extra.length === 1
+const crossRevision = extra[0] === '--cross-revision'
+const kdeSave = extra.length === 1 && !crossRevision
 const kdeSaveCurrentOffline = extra[0] === '--kde-save-current-offline'
 const kdeRecoverNext = extra[0] === '--kde-recover-next'
 const kdeInstallNext = extra[0] === '--kde-install-next' || kdeRecoverNext
@@ -82,29 +85,123 @@ const sqlite = await fs.realpath(
 const sqliteSha256 = await hash(sqlite)
 const bootstrap = path.join(repo, 'scripts/fixtures/packaged-recovery-action-bootstrap.cjs')
 const bootstrapSha256 = await hash(bootstrap)
-const dist = {}
-async function recordDist(directory) {
-  for (const item of await fs.readdir(directory, { withFileTypes: true })) {
-    const file = path.join(directory, item.name)
-    if (item.isDirectory()) await recordDist(file)
-    else {
-      assert.ok(item.isFile())
-      if (!file.endsWith('.map')) dist[path.relative(repo, file)] = await hash(file)
+async function recordDist(projectDir) {
+  const dist = {}
+  async function visit(directory) {
+    for (const item of await fs.readdir(directory, { withFileTypes: true })) {
+      const file = path.join(directory, item.name)
+      if (item.isDirectory()) await visit(file)
+      else {
+        assert.ok(item.isFile())
+        if (!file.endsWith('.map')) dist[path.relative(projectDir, file)] = await hash(file)
+      }
     }
   }
+  for (const directory of ['main', 'preload', 'renderer'])
+    await visit(path.join(projectDir, 'dist', directory))
+  assert.ok(
+    dist['dist/main/main.cjs'] &&
+      dist['dist/preload/preload.cjs'] &&
+      dist['dist/renderer/index.html'],
+  )
+  return dist
 }
-for (const directory of ['main', 'preload', 'renderer'])
-  await recordDist(path.join(repo, 'dist', directory))
-assert.ok(
-  dist['dist/main/main.cjs'] &&
-    dist['dist/preload/preload.cjs'] &&
-    dist['dist/renderer/index.html'],
-)
+function git(projectDir, ...args) {
+  return execFileSync('git', ['-C', projectDir, ...args], { encoding: 'utf8' }).trim()
+}
+
+const predecessorDir = path.join(run, 'predecessor')
+let previous
+let current
+if (crossRevision) {
+  assert.equal(await fs.realpath(predecessorDir), predecessorDir)
+  assert.equal((await fs.lstat(predecessorDir)).uid, process.geteuid())
+  assert.equal(git(predecessorDir, 'rev-parse', '--show-toplevel'), predecessorDir)
+  current = git(repo, 'rev-parse', 'HEAD')
+  previous = git(predecessorDir, 'rev-parse', 'HEAD')
+  assert.notEqual(previous, current)
+  git(repo, 'merge-base', '--is-ancestor', previous, current)
+  for (const projectDir of [repo, predecessorDir]) {
+    // Both packages are built from tracked release sources, with a shared test bootstrap.
+    git(
+      projectDir,
+      'diff',
+      '--quiet',
+      'HEAD',
+      '--',
+      ':!scripts/prepare-packaged-recovery-action.mjs',
+      ':!scripts/qualify-packaged-recovery-action.mjs',
+      ':!docs/engineering',
+    )
+    assert.equal(
+      git(
+        projectDir,
+        'ls-files',
+        '--others',
+        '--exclude-standard',
+        '--',
+        'src',
+        'worker-python',
+        'docs/prototype-app',
+        'scripts/build-electron.mjs',
+        'electron-builder.config.cjs',
+        'vite.desktop.config.ts',
+        'package.json',
+        'pnpm-lock.yaml',
+        'pnpm-workspace.yaml',
+      ),
+      '',
+    )
+  }
+  // This fixture isolates app revisions while holding the signed compatibility and runtime fixed.
+  git(
+    repo,
+    'diff',
+    '--quiet',
+    previous,
+    current,
+    '--',
+    'package.json',
+    'pnpm-lock.yaml',
+    'pnpm-workspace.yaml',
+    'src/main/db/migrations',
+    'src/shared/projects/project-schema.ts',
+    'src/main/projects/generation-worker-client.ts',
+    'src/main/projects/worker-client.ts',
+    'worker-python',
+  )
+  assert.equal(
+    await fs.realpath(path.join(predecessorDir, 'node_modules')),
+    await fs.realpath(path.join(repo, 'node_modules')),
+  )
+  for (const projectDir of [predecessorDir, repo]) {
+    // The lockfiles match and both builds use the same installed dependencies.
+    // pnpm must not reinstall them through the predecessor worktree's link.
+    execFileSync('pnpm', ['run', 'app:build'], {
+      cwd: projectDir,
+      env: { ...process.env, pnpm_config_verify_deps_before_run: 'warn' },
+      stdio: 'inherit',
+    })
+  }
+}
+
+const dist = await recordDist(repo)
+let sourceBuilds
+if (crossRevision) {
+  const predecessorDist = await recordDist(predecessorDir)
+  assert.notEqual(predecessorDist['dist/main/main.cjs'], dist['dist/main/main.cjs'])
+  sourceBuilds = {
+    predecessor: { revision: previous, dist: predecessorDist },
+    target: { revision: current, dist },
+  }
+}
 const databaseMigrations = []
 for (const name of (await fs.readdir(path.join(repo, 'src/main/db/migrations'))).sort()) {
   assert.match(name, /^\d{4}_[a-z0-9_]+\.sql$/)
   const sha256 = await hash(path.join(repo, 'src/main/db/migrations', name))
   assert.equal(dist[`dist/main/migrations/${name}`], sha256)
+  if (sourceBuilds)
+    assert.equal(sourceBuilds.predecessor.dist[`dist/main/migrations/${name}`], sha256)
   databaseMigrations.push({ name, sha256 })
 }
 
@@ -132,22 +229,33 @@ if (!kdeSave || kdeInstallNext) releaseVersions.push('0.3.0')
 if (kdeRecoverNext) releaseVersions.push('0.4.0')
 const releases = {}
 for (const version of releaseVersions) {
+  const usePredecessor = crossRevision && version !== '0.3.0'
+  const projectDir = usePredecessor ? predecessorDir : repo
+  const releaseConfig = usePredecessor
+    ? require(path.join(predecessorDir, 'electron-builder.config.cjs'))
+    : config
+  const releaseDist = usePredecessor ? sourceBuilds.predecessor.dist : dist
+  assert.equal(releaseConfig.appId, config.appId)
+  assert.deepEqual(releaseConfig.electronFuses, config.electronFuses)
   let embedded
   const images = await build({
-    projectDir: repo,
+    projectDir,
     targets: createTargets([Platform.LINUX], 'AppImage', 'x64'),
     publish: 'never',
     config: {
-      ...config,
+      ...releaseConfig,
       directories: { output: path.join(outputs, version) },
       electronDist,
       electronVersion,
       extraMetadata: { main: path.basename(bootstrap), version },
       files: [
-        ...config.files,
+        ...releaseConfig.files,
         { from: path.dirname(bootstrap), to: '.', filter: [path.basename(bootstrap)] },
       ],
-      linux: { ...config.linux, artifactName: 'recovery-qualification-${version}-${arch}.${ext}' },
+      linux: {
+        ...releaseConfig.linux,
+        artifactName: 'recovery-qualification-${version}-${arch}.${ext}',
+      },
       npmRebuild: false,
       afterPack: async ({ appOutDir }) => {
         const resources = path.join(appOutDir, 'resources')
@@ -156,7 +264,7 @@ for (const version of releaseVersions) {
         assert.equal(metadata.main, path.basename(bootstrap))
         assert.equal(metadata.version, version)
         assert.equal(hashBytes(extractFile(archive, path.basename(bootstrap))), bootstrapSha256)
-        for (const [file, expected] of Object.entries(dist))
+        for (const [file, expected] of Object.entries(releaseDist))
           assert.equal(hashBytes(extractFile(archive, file)), expected, file)
         const packagedSqlite = path.join(
           resources,
@@ -165,7 +273,7 @@ for (const version of releaseVersions) {
         assert.equal(await hash(packagedSqlite), sqliteSha256)
         embedded = {
           asarSha256: await hash(archive),
-          executableSha256: await hash(path.join(appOutDir, config.executableName)),
+          executableSha256: await hash(path.join(appOutDir, releaseConfig.executableName)),
         }
         const trustPath = path.join(resources, 'app-update-trust.json')
         await fs.writeFile(trustPath, canonical(publicTrust), {
@@ -226,10 +334,28 @@ for (const version of releaseVersions) {
     'releaseDate: "2026-11-19T00:00:00.000Z"',
     '',
   ].join('\n')
-  releases[version] = { authority, embedded, filename, metadata, sha256, sha512, sizeBytes }
+  releases[version] = {
+    authority,
+    embedded,
+    filename,
+    metadata,
+    sha256,
+    sha512,
+    sizeBytes,
+    ...(sourceBuilds
+      ? {
+          sourceRevision: (usePredecessor ? sourceBuilds.predecessor : sourceBuilds.target)
+            .revision,
+        }
+      : {}),
+  }
 }
-for (const [file, expected] of Object.entries(dist))
-  assert.equal(await hash(path.join(repo, file)), expected)
+assert.deepEqual(await recordDist(repo), dist)
+if (sourceBuilds) {
+  assert.equal(git(repo, 'rev-parse', 'HEAD'), current)
+  assert.equal(git(predecessorDir, 'rev-parse', 'HEAD'), previous)
+  assert.deepEqual(await recordDist(predecessorDir), sourceBuilds.predecessor.dist)
+}
 assert.equal(await hash(sqlite), sqliteSha256)
 assert.equal(await hash(bootstrap), bootstrapSha256)
 await writeJson('package-manifest.json', {
@@ -245,6 +371,7 @@ await writeJson('package-manifest.json', {
   ...(kdeSaveCurrentOffline ? { kdeSaveCurrentOffline } : {}),
   privateKeyRetained: false,
   releases,
+  ...(sourceBuilds ? { sourceBuilds } : {}),
   sqliteSha256,
   trust,
 })

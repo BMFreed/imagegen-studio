@@ -43,6 +43,8 @@ const runtimeSetupControl = process.env.IMAGEGEN_LINUX_PACKAGE_RUNTIME_SETUP_CON
 const runtimeSetupReviewKeyboard = ['review-keyboard', 'review-repair-keyboard'].includes(
   runtimeSetupControl,
 )
+const runtimeSetupCancelKeyboard = runtimeSetupControl === 'cancel-keyboard'
+const runtimeSetupKeyboard = runtimeSetupReviewKeyboard || runtimeSetupCancelKeyboard
 const protocolRepair = runtimeSetupControl === 'protocol-repair'
 const protocolRepairTrainedFlag = process.env.IMAGEGEN_LINUX_PACKAGE_PROTOCOL_REPAIR_TRAINED
 const protocolRepairTrained = protocolRepairTrainedFlag === '1'
@@ -160,7 +162,7 @@ const softwareRenderer =
   workspaceAddKeyboard ||
   workspaceTrashRestore ||
   runtimeInstallationWarmRecheck === '1' ||
-  runtimeSetupReviewKeyboard ||
+  runtimeSetupKeyboard ||
   queueHistoryKeyboard ||
   componentRemoveKeyboard ||
   updatesKeyboard ||
@@ -193,7 +195,7 @@ const nativeWaylandKeyboard =
     workspaceAddKeyboard ||
     workspaceTrashKeyboard === '1' ||
     modelInstallHistory ||
-    runtimeSetupReviewKeyboard ||
+    runtimeSetupKeyboard ||
     queueHistoryKeyboard ||
     componentRemoveKeyboard ||
     updatesKeyboard ||
@@ -228,7 +230,7 @@ assert.equal(process.env.IMAGEGEN_WAYLAND_KEYBOARD_HELPER !== undefined, nativeW
 const nativeMemoryGiB = boundedTrained ? 12 : 4
 const nativeDeadlineSeconds = trainedFixture
   ? 420
-  : runtimeSetupControl && !runtimeSetupReviewKeyboard
+  : runtimeSetupControl && !runtimeSetupKeyboard
     ? 360
     : noobaiInstall
       ? noobaiComponentInstall
@@ -249,7 +251,7 @@ const boundedExecute = (command, args, options) =>
       projectExport ||
       continuityFixture ||
       noobaiCandidateX11 ||
-      runtimeSetupReviewKeyboard
+      runtimeSetupKeyboard
       ? {
           ...options,
           env: {
@@ -426,6 +428,7 @@ assert.ok(
       'review-keyboard',
       'review-repair-keyboard',
       'cancel',
+      'cancel-keyboard',
       'corrupt',
       'disk',
       'success',
@@ -1297,7 +1300,7 @@ if (runtimeSetupControl) {
     sourcePaths.push(path.join(repo, `scripts/fixtures/${fixture}.mjs`))
   }
 }
-if (runtimeSetupReviewKeyboard) {
+if (runtimeSetupKeyboard) {
   sourcePaths.push(
     ...[
       'scripts/prepare-packaged-runtime-setup.mjs',
@@ -2658,10 +2661,24 @@ try {
             try {
               result = await setupControl.run(state)
             } catch (error) {
-              if (runtimeSetupReviewKeyboard) await closeNormally(state)
+              if (runtimeSetupKeyboard) await closeNormally(state)
               throw error
             }
             await closeNormally(state)
+            if (runtimeSetupCancelKeyboard) {
+              const reopened = await launch('cancel-keyboard-restarted')
+              let restarted
+              try {
+                restarted = await setupControl.observeCanceledRestart(reopened, result.status)
+              } finally {
+                await closeNormally(reopened)
+              }
+              result = { ...result, restarted }
+              assert.equal(lifetimes.length, 2)
+              assert.ok(
+                lifetimes.every((state) => state.normalPhysicalExit && !state.forcedCleanup),
+              )
+            }
           }
           const leafDiagnostics = lifetimes
             .flatMap((state) => state.stderr.split('\n'))
@@ -2669,6 +2686,15 @@ try {
             .map((line) => JSON.parse(line.slice('IGS_SETUP_QUALIFICATION_FAILURE '.length)))
           if (fullLifecycle) assert.deepEqual(leafDiagnostics, [])
           if (runtimeSetupReviewKeyboard) assert.deepEqual(leafDiagnostics, [])
+          if (runtimeSetupCancelKeyboard) {
+            assert.deepEqual(leafDiagnostics, [
+              {
+                code: 'DOWNLOAD_CANCELED',
+                message: 'The download was canceled.',
+                stage: 'download',
+              },
+            ])
+          }
           if (runtimeSetupControl === 'disk') {
             assert.ok(leafDiagnostics.some(({ code }) => code === 'RUNTIME_ASSEMBLY_DISK_SPACE'))
           }
@@ -2867,7 +2893,7 @@ try {
   if (
     homeRecoveryDecision !== null ||
     noobaiCandidateMatrix ||
-    runtimeSetupReviewKeyboard ||
+    runtimeSetupKeyboard ||
     queueHistoryKeyboard ||
     componentReinstall
   )
@@ -2904,8 +2930,10 @@ try {
                 ? 'Actual fused AppImages at the original retained path and at the independently published recovery path reopen the same Project after normal physical exit.'
                 : noobaiPreview
                   ? 'Actual fused AppImage through public CivitAI Preview, exact file choice and Cancel with real ModelService and SQLite.'
-                  : runtimeSetupReviewKeyboard
-                    ? `Qualification AppImage reviews signed ${runtimeSetupControl === 'review-repair-keyboard' ? 'Repair' : 'Setup'} metadata and dismisses by native keyboard in private software-rendered KDE Wayland.`
+                  : runtimeSetupKeyboard
+                    ? runtimeSetupCancelKeyboard
+                      ? 'Qualification AppImage cancels an active signed Setup transfer by native keyboard and reopens without an installed runtime.'
+                      : `Qualification AppImage reviews signed ${runtimeSetupControl === 'review-repair-keyboard' ? 'Repair' : 'Setup'} metadata and dismisses by native keyboard in private software-rendered KDE Wayland.`
                     : runtimeSetupControl
                       ? 'Actual fused qualification AppImage through reviewed Setup with existing runtime owners and isolated loopback transfer.'
                       : trainedGeneration

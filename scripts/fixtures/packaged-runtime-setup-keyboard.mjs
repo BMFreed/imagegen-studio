@@ -1,4 +1,4 @@
-/** Drive the signed, unconsumed runtime review with a private compositor keyboard. */
+/** Drive signed runtime Setup and Repair with a private compositor keyboard. */
 import assert from 'node:assert/strict'
 import { appendFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -6,7 +6,68 @@ import path from 'node:path'
 import { expect } from '@playwright/test'
 
 import { connectNativeInput } from './packaged-home-recovery-keyboard.mjs'
-import { waitForRuntimeSetupEntry } from './packaged-runtime-setup-ui.mjs'
+import { runtimeSetupControls, waitForRuntimeSetupEntry } from './packaged-runtime-setup-ui.mjs'
+
+const focusVisible = (locator) => locator.evaluate((element) => element.matches(':focus-visible'))
+
+async function openReviewWithKeyboard(input, opener, scenario) {
+  for (let index = 0; index < 35 && !(await focusVisible(opener)); index++) {
+    await input.press('Tab', `reach-${scenario}`)
+  }
+  await expect(opener).toBeFocused()
+  assert.equal(await focusVisible(opener), true)
+  await input.press('Return', `open-${scenario}`)
+}
+
+export async function preparePackagedRuntimeSetupCancelKeyboard({ root, state }) {
+  const { page } = state
+  const { cancel, confirm, dialog } = runtimeSetupControls(page, 'install')
+  const trace = path.join(root, 'setup-transfer-keyboard.ndjson')
+  await writeFile(trace, '', { flag: 'wx', mode: 0o600 })
+  const record = (entry) => appendFile(trace, JSON.stringify(entry) + '\n')
+  const input = await connectNativeInput(state, record, root)
+  await input.resize(900, 620)
+  return {
+    open: (opener) => openReviewWithKeyboard(input, opener, 'setup'),
+    async confirm() {
+      await expect(dialog).toHaveAttribute('aria-modal', 'true')
+      await expect(cancel).toBeFocused()
+      assert.equal(await focusVisible(cancel), true)
+      await input.press('Tab', 'select-install')
+      await expect(confirm).toBeFocused()
+      assert.equal(await focusVisible(confirm), true)
+      await input.press('Return', 'start-install')
+    },
+    async cancel() {
+      // Observe the handoff from Install before any other key moves focus.
+      await expect(cancel).toBeEnabled()
+      await expect(cancel).toBeFocused()
+      await expect(cancel).toBeInViewport()
+      await page.screenshot({
+        path: path.join(root, 'setup-active-cancel.png'),
+        animations: 'disabled',
+      })
+      // Naive UI draws this button's focus indicator with its state border.
+      const border = cancel.locator('.n-button__state-border')
+      await expect(border).not.toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)')
+      const focus = await border.evaluate((element) => {
+        const { borderTopColor, borderTopStyle, borderTopWidth } = getComputedStyle(element)
+        return {
+          visible: element.closest('button').matches(':focus-visible'),
+          borderTopColor,
+          borderTopStyle,
+          borderTopWidth,
+        }
+      })
+      assert.equal(focus.visible, true)
+      assert.equal(focus.borderTopStyle, 'solid')
+      assert.ok(Number.parseFloat(focus.borderTopWidth) > 0)
+      await record({ phase: 'active-cancel-focus', ...focus })
+      await input.press('Return', 'cancel-active-transfer')
+      return focus
+    },
+  }
+}
 
 export async function runPackagedRuntimeSetupKeyboard({
   root,
@@ -26,20 +87,12 @@ export async function runPackagedRuntimeSetupKeyboard({
     page.screenshot({ path: path.join(root, `${scenario}-${name}.png`), animations: 'disabled' })
   const title = repair ? 'Repair image generation' : 'Set up image generation'
   const confirmName = repair ? 'Repair' : 'Install'
-  const dialog = page.getByRole('dialog', { name: title, exact: true })
-  const cancel = dialog.getByRole('button', { name: 'Cancel', exact: true })
-  const confirm = dialog.getByRole('button', { name: confirmName, exact: true })
+  const { cancel, confirm, dialog } = runtimeSetupControls(page, mode)
   const opener = await waitForRuntimeSetupEntry(page, mode)
-  const focused = (locator) => locator.evaluate((element) => element.matches(':focus-visible'))
   const input = await connectNativeInput(state, record, root)
 
   async function openReview() {
-    for (let index = 0; index < 35 && !(await focused(opener)); index++) {
-      await input.press('Tab', `reach-${scenario}`)
-    }
-    await expect(opener).toBeFocused()
-    assert.equal(await focused(opener), true)
-    await input.press('Return', `open-${scenario}`)
+    await openReviewWithKeyboard(input, opener, scenario)
     await expect(dialog).toBeVisible()
     await expect(confirm).toBeEnabled()
     await expect(dialog.getByText(review.releaseId, { exact: true })).toBeVisible()
@@ -51,8 +104,8 @@ export async function runPackagedRuntimeSetupKeyboard({
     await expect(dialog).toBeHidden()
     await expect(opener).toBeEnabled()
     await expect(opener).toBeFocused()
-    const focusVisible = await focused(opener)
-    assert.equal(focusVisible, true)
+    const visible = await focusVisible(opener)
+    assert.equal(visible, true)
     const outline = await opener.evaluate((element) => {
       const { outlineColor, outlineStyle, outlineWidth } = getComputedStyle(element)
       return { color: outlineColor, style: outlineStyle, width: outlineWidth }
@@ -60,9 +113,9 @@ export async function runPackagedRuntimeSetupKeyboard({
     assert.equal(outline.style, 'solid')
     assert.equal(outline.width, '2px')
     await noConsentWrites()
-    await record({ phase: 'after-dismissal', choice, focusVisible, outline })
+    await record({ phase: 'after-dismissal', choice, focusVisible: visible, outline })
     await screenshot(`after-${choice}`)
-    return { choice, focusVisible, outline }
+    return { choice, focusVisible: visible, outline }
   }
 
   try {
@@ -109,7 +162,7 @@ export async function runPackagedRuntimeSetupKeyboard({
     await record({ phase: 'review-open', accessibility, geometry })
     await screenshot('review-900x620')
     await expect(cancel).toBeFocused()
-    assert.equal(await focused(cancel), true)
+    assert.equal(await focusVisible(cancel), true)
     const dwell = []
     for (const [key, expected] of [
       ['Tab', confirmName],

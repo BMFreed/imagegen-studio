@@ -20,7 +20,7 @@ const stages = {
   'verifying-runtime': 'Verifying engine files',
 }
 
-function controls(page, mode) {
+export function runtimeSetupControls(page, mode) {
   assert.ok(mode === 'install' || mode === 'repair')
   const install = mode === 'install'
   const notice = page.getByRole('region', { exact: true, name: 'Image generation status' })
@@ -58,7 +58,7 @@ export async function getRuntimeSetupProgress(page) {
 }
 
 export async function waitForRuntimeSetupEntry(page, mode) {
-  const { entry, notice } = controls(page, mode)
+  const { entry, notice } = runtimeSetupControls(page, mode)
   await expect(
     notice.getByRole('heading', {
       name:
@@ -71,12 +71,17 @@ export async function waitForRuntimeSetupEntry(page, mode) {
   return entry
 }
 
-export async function openRuntimeSetupReview(page, mode, expected) {
+export async function openRuntimeSetupReview(
+  page,
+  mode,
+  expected,
+  activate = (entry) => entry.click(),
+) {
   const entry = await waitForRuntimeSetupEntry(page, mode)
-  await entry.click()
+  await activate(entry)
   // A refused preview may close without offering a confirmation button.
   if (expected === undefined) return
-  const { cancel, confirm, dialog } = controls(page, mode)
+  const { cancel, confirm, dialog } = runtimeSetupControls(page, mode)
   await expect(dialog).toBeVisible({ timeout: reviewTimeout })
   await expect(confirm).toBeEnabled({ timeout: reviewTimeout })
   await expect(cancel).toBeEnabled()
@@ -108,7 +113,7 @@ export async function openRuntimeSetupReview(page, mode, expected) {
 }
 
 export async function dismissRuntimeSetupReview(page, mode) {
-  const { cancel, confirm, dialog, entry } = controls(page, mode)
+  const { cancel, confirm, dialog, entry } = runtimeSetupControls(page, mode)
   await expect(confirm).toBeEnabled()
   await cancel.click()
   await expect(dialog).toBeHidden()
@@ -116,12 +121,12 @@ export async function dismissRuntimeSetupReview(page, mode) {
 }
 
 export async function confirmRuntimeSetupReview(page, mode) {
-  await controls(page, mode).confirm.click()
+  await runtimeSetupControls(page, mode).confirm.click()
 }
 
 /** Observe a live stage while the qualification source holds its transfer/operation gate. */
 export async function waitForRuntimeSetupProgress(page, mode, { stage, minimumBytes, totalBytes }) {
-  const { cancel, confirm, dialog } = controls(page, mode)
+  const { cancel, confirm, dialog } = runtimeSetupControls(page, mode)
   const stageLabel = stages[stage]
   assert.ok(stageLabel)
   await expect(dialog.getByRole('status').getByText(stageLabel, { exact: true })).toBeVisible({
@@ -151,14 +156,14 @@ export async function waitForRuntimeSetupProgress(page, mode, { stage, minimumBy
 }
 
 export async function cancelRuntimeSetupTransfer(page, mode) {
-  const { cancel, confirm } = controls(page, mode)
+  const { cancel, confirm } = runtimeSetupControls(page, mode)
   await expect(confirm).toHaveCount(0)
   await expect(cancel).toBeEnabled()
   await cancel.click()
 }
 
 export async function waitForRuntimeSetupCancelled(page, mode) {
-  const { dialog } = controls(page, mode)
+  const { dialog } = runtimeSetupControls(page, mode)
   await expect(dialog).toBeHidden({ timeout: operationTimeout })
   await expect(page.getByText('Runtime setup was canceled.', { exact: true })).toBeVisible()
   const { operation } = await getRuntimeSetupProgress(page)
@@ -168,7 +173,7 @@ export async function waitForRuntimeSetupCancelled(page, mode) {
 }
 
 export async function waitForRuntimeSetupError(page, mode, expectedMessage) {
-  const { dialog, notice } = controls(page, mode)
+  const { dialog, notice } = runtimeSetupControls(page, mode)
   await expect(dialog).toBeHidden({ timeout: operationTimeout })
   const message = notice.getByText(expectedMessage, { exact: true })
   await expect(message).toBeVisible({ timeout: reviewTimeout })

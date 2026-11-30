@@ -26,6 +26,7 @@ import {
   getRuntimeSetupStatus,
   openRuntimeSetupReview,
   waitForRuntimeSetupCancelled,
+  waitForRuntimeSetupEntry,
   waitForRuntimeSetupError,
   waitForRuntimeSetupProgress,
 } from './packaged-runtime-setup-ui.mjs'
@@ -181,6 +182,7 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
       'review-keyboard',
       'review-repair-keyboard',
       'cancel',
+      'cancel-keyboard',
       'corrupt',
       'disk',
       'success',
@@ -190,6 +192,8 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
     mode,
   )
   assert.equal(Boolean(protocolRepair), mode === 'protocol-repair')
+  const cancelKeyboard = mode === 'cancel-keyboard'
+  const cancelTransfer = mode === 'cancel' || cancelKeyboard
   const runs = path.join(
     os.userInfo().homedir,
     '.codex/artifacts/imagegen-studio/runs/packaged-runtime-setup',
@@ -238,6 +242,7 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
     'review-keyboard': [],
     'review-repair-keyboard': [],
     cancel: ['/runtime.zip'],
+    'cancel-keyboard': ['/runtime.zip'],
     corrupt: ['/runtime.zip'],
     disk: ['/runtime.zip', '/big-lama.pt'],
     success: ['/runtime.zip', '/big-lama.pt', '/big-lama.pt'],
@@ -283,7 +288,7 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
         'content-length': source.sizeBytes,
       })
       const digest = createHash('sha256')
-      if (mode === 'cancel') {
+      if (cancelTransfer) {
         for await (const bytes of stream(source.path, { end: cancelPrefixBytes - 1 })) {
           if (response.destroyed) break
           entry.sentBytes += bytes.length
@@ -366,6 +371,23 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
   return {
     config,
     stop,
+    async observeCanceledRestart({ page }, previousStatus) {
+      assert.ok(cancelKeyboard)
+      await waitForRuntimeSetupEntry(page, 'install')
+      const status = await getRuntimeSetupStatus(page)
+      assert.deepEqual(status, previousStatus)
+      const progress = await getRuntimeSetupProgress(page)
+      assert.deepEqual(progress, { operation: null, revision: 0 })
+      assert.deepEqual(
+        requests.map(({ route }) => route),
+        expectedRoutes,
+      )
+      await absentSlots(runtime)
+      await absence(journal)
+      await absence(lama)
+      await assertIncomplete(cache)
+      return { status, progress, requestCount: requests.length }
+    },
     async runSuccess({ launch, closeNormally }) {
       const context = {
         root,
@@ -444,29 +466,44 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
           ...(seededPointer ? { seededPointer, initialStatus } : {}),
         }
       }
-      await openRuntimeSetupReview(page, setup, review)
-      await noConsentWrites()
-      await dismissRuntimeSetupReview(page, setup)
-      await noConsentWrites()
-      await openRuntimeSetupReview(page, setup, review)
+      let keyboard
+      if (cancelKeyboard) {
+        const { preparePackagedRuntimeSetupCancelKeyboard } =
+          await import('./packaged-runtime-setup-keyboard.mjs')
+        keyboard = await preparePackagedRuntimeSetupCancelKeyboard({ root, state })
+      } else {
+        await openRuntimeSetupReview(page, setup, review)
+        await noConsentWrites()
+        await dismissRuntimeSetupReview(page, setup)
+        await noConsentWrites()
+      }
+      await openRuntimeSetupReview(page, setup, review, keyboard?.open)
       await noConsentWrites()
       const freeBytesAtConsent = await freeSpace(runtime)
-      await page.evaluate(() => {
+      await page.evaluate((captureTerminal) => {
         const stages = []
-        const stop = globalThis.api.runtime.onInstallationProgressChanged(({ operation }) => {
-          if (operation && stages.at(-1) !== operation.stage) stages.push(operation.stage)
+        const terminalEvents = []
+        const stop = globalThis.api.runtime.onInstallationProgressChanged((snapshot) => {
+          const { operation } = snapshot
+          if (!operation) return
+          if (stages.at(-1) !== operation.stage) stages.push(operation.stage)
+          if (captureTerminal && !['running', 'cancelling'].includes(operation.state)) {
+            terminalEvents.push(snapshot)
+          }
         })
-        globalThis.readPackagedSetupControlStages = () => {
+        globalThis.readPackagedSetupControlProgress = () => {
           stop()
-          delete globalThis.readPackagedSetupControlStages
-          return stages
+          delete globalThis.readPackagedSetupControlProgress
+          return { stages, terminalEvents }
         }
-      })
-      await confirmRuntimeSetupReview(page, setup)
+      }, cancelKeyboard)
+      if (keyboard) await keyboard.confirm()
+      else await confirmRuntimeSetupReview(page, setup)
 
       let transfer = null
       let terminal
-      if (mode === 'cancel') {
+      let cancelFocus
+      if (cancelTransfer) {
         transfer = await waitForRuntimeSetupProgress(page, setup, {
           stage: 'downloading-runtime',
           minimumBytes: 1,
@@ -474,7 +511,8 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
         })
         assert.ok(transfer.bytesDownloaded <= cancelPrefixBytes)
         await waitClosed(tasks)
-        await cancelRuntimeSetupTransfer(page, setup)
+        if (keyboard) cancelFocus = await keyboard.cancel()
+        else await cancelRuntimeSetupTransfer(page, setup)
         terminal = await waitForRuntimeSetupCancelled(page, setup)
         assert.equal(terminal.operationId, transfer.operationId)
       } else {
@@ -484,7 +522,14 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
         assert.equal(terminal.state, 'failed')
       }
       await waitClosed([...tasks, ...closes])
-      const stages = await page.evaluate(() => globalThis.readPackagedSetupControlStages())
+      const { stages, terminalEvents } = await page.evaluate(() =>
+        globalThis.readPackagedSetupControlProgress(),
+      )
+      if (keyboard) {
+        const terminalSnapshot = await getRuntimeSetupProgress(page)
+        assert.deepEqual(terminalSnapshot.operation, terminal)
+        assert.deepEqual(terminalEvents, [terminalSnapshot])
+      }
       assert.equal(stages.at(-1), 'finalizing')
       assert.equal(stages.includes('downloading-runtime'), mode !== 'incompatible')
       assert.equal(stages.includes('extracting-runtime'), mode === 'disk')
@@ -497,7 +542,7 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
       for (const request of requests) {
         assert.equal(request.failure, null)
         assert.equal(request.closed, true)
-        assert.equal(request.finished, mode !== 'cancel')
+        assert.equal(request.finished, !cancelTransfer)
       }
       await absentSlots(runtime)
       const status = await getRuntimeSetupStatus(page)
@@ -570,7 +615,7 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
           assert.deepEqual(await readdir(downloads), [path.basename(cache)])
           await assertIncomplete(cache)
           const [request] = requests
-          if (mode === 'cancel') {
+          if (cancelTransfer) {
             assert.equal(request.sentBytes, cancelPrefixBytes)
             outcome = { canceledAfterClaimedBytes: transfer.bytesDownloaded }
           } else {
@@ -584,7 +629,17 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
           }
         }
       }
-      return { mode, review, transfer, terminal, status, stages, outcome, requests }
+      return {
+        mode,
+        review,
+        transfer,
+        terminal,
+        status,
+        stages,
+        outcome,
+        requests,
+        ...(keyboard ? { keyboard: { cancelFocus, terminalEvents } } : {}),
+      }
     },
   }
 }

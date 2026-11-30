@@ -269,7 +269,7 @@ operation. An explicit focus move is respected.
 The same test passed after the change. It verifies that Cancel holds visible
 focus, Enter requests cancellation exactly once for the active token, and
 the controlled operation settles as canceled. The 1280×720 screenshot shows
-a one-pixel outline at 9.03:1 against the adjacent surface across the sampled
+a one-pixel border at 9.03:1 against the adjacent surface across the sampled
 edge. The failing trace and passing screenshot are under
 `runs/runtime-setup-keyboard/{20261129-progress-red-r2,20261129-progress-green}`.
 The new case exercised Install in Chromium. Repair shares the same modal
@@ -279,3 +279,37 @@ Typecheck, changed-file lint, the app build and all 384 prototype tests
 passed. Playwright used two workers and peaked at 4,037,414,912 bytes
 in a 4 GiB scope with zero swap and OOM. The full test receipt is retained
 under `runs/packaged-home-recovery-keyboard/20261129-r1`.
+
+### Native keyboard cancellation during Setup download
+
+The `cancel-keyboard` lane uses the existing signed Setup collaborator,
+the private Wayland compositor and the held transfer. The AppImage is built
+from Studio `813c12c7`. Trusted Tab and Enter select Set up and Install.
+While Main is downloading, Cancel takes keyboard focus automatically. In
+the 900×620 screenshot, the whole button is visible with a one-pixel green
+focus border. No key moves focus between Install and that observation.
+
+Trusted Enter on Cancel terminates the same operation. The renderer observes
+one terminal `canceled` event. The private server sent 1,048,576 bytes and
+observed the connection close before completion. The only transfer diagnostic
+is `DOWNLOAD_CANCELED`. The incomplete marker remains and the partial
+archive, install journal, runtime slot and LaMa file are absent. A cold
+launch on the same private profile reports `not-installed`, with empty
+operation progress and no additional request. Both lifetimes close normally.
+
+The first attempt observed focus but incorrectly checked CSS `outline`.
+Naive UI paints this control with its state border. The replay runs the
+same packaged bytes and checks the actual border and a screenshot before
+Enter. The first attempt stopped before the Cancel key. Its report is
+retained separately. The independent audit verified 15 trusted events,
+20 exited process identities, the signed metadata and the actual AppImage
+with 42 production ASAR members. The visible one-pixel border measured
+9.03:1 against its adjacent surface. The closed SQLite store has 30 migrations.
+The focused runtime, IPC and resource-limit suite passed all 195 tests.
+
+Reports are under `runs/packaged-runtime-setup/20261130-cancel-keyboard-r1`
+and `runs/packaged-runtime-setup/20261130-cancel-keyboard-r2` in the artifact
+root. The lane covers Setup cancellation during download. Repair in progress
+and cancellation during extraction or assembly have different preconditions.
+The closed SQLite, marker, screenshot and request/focus/process receipts
+are retained. Disposable package, test profile and scratch copies were removed.

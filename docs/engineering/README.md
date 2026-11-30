@@ -283,7 +283,9 @@ visual rubric on framing. The four originals are retained for human review.
 
 [Installed NoobAI EPS before and after native relaunch](./phase-5-signed-appimage-cuda-research.md)
 verified identical frozen execution inputs and PNG bytes on the retained
-runtime, with explicit Add, Save and reopen in the successor.
+runtime, with explicit Add, Save and reopen in the successor. The signed
+`a27f8c99` → `813c12c7` follow-up duplicated that result with an exact
+current-host control. Its historical PNG check stopped twice before Install.
 
 ## Current packaged live queue recovery
 
