@@ -270,6 +270,43 @@ and 30 exited process identities. The two returned PNG digests match the
 staged input bytes and selected session identities. The physical removal
 and two exact tombstones corroborate the reported 404 responses.
 
+### Save a recovered draft with staged results
+
+The stock `0c0fda15` AppImage with SHA-256
+`641d939eb1c533fd06462e6e5474c77145b5e41bba11c0c9c7479ae803a9d2af`
+ran `IMAGEGEN_HOME_RECOVERY_RECOVER=combined` at 900×620. A trusted keyboard
+selection recovered the dirty shadow and both distinct staged candidates.
+Recovery assigned and republished a fresh document revision. Both candidate
+resource URLs returned their exact PNG bytes. Escape canceled Project close,
+preserving the recovered shadow, both candidates and the original saved
+archive on its original inode.
+
+Trusted Enter on **Save and Close** committed the recovered revision with
+the generation area shifted eight pixels to the right. The saved archive
+kept the accepted Raster and its exact asset bytes. Both temporary URLs
+then returned 404 and only the two selected staging sessions were retired.
+The neighbor's saved file, shadow and staging stayed exact. Queue rows,
+receipts and seed cursors were preserved. Cold Home opened the saved
+revision directly with no remaining selected temporary results. All three
+AppImage lifetimes exited normally.
+
+Fresh InvokeAI `64ff2c600f04d220e470fdaeec570bd402af42a7` reads covered
+`invokeai/frontend/webv2/src/workbench/projects/useProjectActions.ts`,
+`durableSyncedPersistence.ts`, `invokeai/app/api/routers/session_queue.py`
+and `invokeai/app/services/session_queue/session_queue_default.py`. InvokeAI
+hydrates durable drafts, flushes Canvas pixels and pushes project state
+on close. Its queue actions use separate scoped owners. Studio's keyboard
+fixture uses the existing explicit local `.igs` Save and staging-close
+handlers for the product's combined recovery contract.
+
+Independent readback matched 132 trusted keys, the original and
+recovered revisions, the exact accepted Raster, four SQLite snapshots
+and 30 exited process identities. The focused autosave, Project session
+and `.igs` suite passed all 95 tests. The original and republished shadow
+copies, staging manifests, closed Project and SQLite snapshots and native
+input traces are under
+`runs/packaged-home-recovery-keyboard/20261130-r7`.
+
 ### Export a recovered candidate through the KDE Save dialog
 
 On 2026-11-30, the stock AppImage from `1a0b5607` (SHA-256

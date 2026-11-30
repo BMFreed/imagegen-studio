@@ -340,6 +340,50 @@ Projects, stage metadata, package digests and screenshots remain under
 local verified recovery copy with a qualification publisher. Legacy-writer
 ownership and production delivery remain open.
 
+## Save a verified local copy without a configured update channel
+
+At Studio `0c0fda15`, `--kde-save-current-offline` built one
+qualification-signed AppImage with SHA-256
+`2869fc9bb6ef184f7f4ac1f87c8742f55efcb88cd8fa0285ca5b251a30661353`.
+It includes the bundled public trust and omits
+`resources/app-update.yml`. The retained stage authenticates the running
+AppImage without a feed response. Updates showed **Updates unavailable**
+alongside **Save recovery AppImage**. The private loopback listener recorded
+no metadata or artifact requests for the entire run.
+
+The real KDE SaveFile portal returned Cancel on the first request and
+accepted a fresh path on the second. Cancel left the destination absent.
+Save published a new singly linked executable with the same SHA-256 and
+SHA-512 as the signed current image. Both actions preserved the original
+AppImage, stage, backup and participating lock. The open Project stayed
+dirty with the edited prompt and the exact original saved `.igs`.
+
+After an explicit Project **Discard Changes** and normal exit, the
+published copy cold-opened the saved Project at its original document
+revision and reported recovery clear. Its Updates dialog still reported
+the channel as unavailable after Check again and hid Save and Install.
+The copied path had neither a stage nor a stage lock. Both AppImage
+lifetimes exited normally.
+
+Fresh reads covered InvokeAI `64ff2c600f04d220e470fdaeec570bd402af42a7`
+`invokeai/app/util/database_copy.py` and `invokeai/app/util/no_replace.py`
+for verified publication at a fresh path. Invoke Launcher
+`c267bdb439519216b277a7a8c6ad408b9d79efce` delegates checking and install
+to Electron in `src/main/updater.ts` through
+`src/main/main-process-manager.ts`. The fixture exercises Studio's
+existing retained-current action and qualification trust. It does not
+configure shipping trust or qualify other updater processes.
+
+Pass `--kde-save-current-offline` to both the existing
+`prepare-packaged-recovery-action.mjs` and
+`qualify-packaged-recovery-action.mjs` entry points. The independent
+readback verified the raw SquashFS, exact Ed25519 authority, all 42
+embedded app files, both portal responses, both closed databases and 18
+exited AppImage process identities. The focused suite passed 700 tests
+with one platform skip. Reports, closed Project and SQLite copies,
+the retained stage witness and raw KDE traces are under
+`runs/packaged-recovery-action/20261130-offline-current-r1`.
+
 ## Archive a dedicated old AppImage folder after exit
 
 Re-read clean InvokeAI `64ff2c600f04d220e470fdaeec570bd402af42a7`.

@@ -33,7 +33,10 @@ import { readIgsPackage } from '../../src/main/projects/igs-package.ts'
 import { rawPathDerivedProjectRecoveryKey } from '../../src/main/projects/project-identity.ts'
 import { ProjectSession } from '../../src/main/projects/project-session.ts'
 import { ProjectShadowStore } from '../../src/main/projects/project-shadow.ts'
-import { parseProjectDocumentV1 } from '../../src/shared/projects/project-schema.ts'
+import {
+  parseProjectDocumentV1,
+  projectAssetReferences,
+} from '../../src/shared/projects/project-schema.ts'
 import { snapshotDatabase } from './application-state-upgrade-fixture.mjs'
 import {
   assertPrivateWayland,
@@ -567,7 +570,7 @@ async function assertStagedRecoveryState(database, prepared, baseline, discarded
   }
 }
 
-async function assertRecoveredResults(page, id, selected) {
+async function assertRecoveredResults(page, id, selected, dirty = false) {
   const tray = page.getByRole('region', { name: 'Generation Results', exact: true })
   await expect(tray.getByRole('toolbar', { name: 'Temporary generation results' })).toBeVisible()
   const cards = tray.locator('[data-candidate-id]')
@@ -588,7 +591,7 @@ async function assertRecoveredResults(page, id, selected) {
   assert.equal(opened.ok, true)
   assert.equal(opened.value.kind, 'opened')
   const { tab } = opened.value
-  assert.equal(tab.dirty, false)
+  assert.equal(tab.dirty, dirty)
   assert.equal(tab.canUndo, false)
   assert.equal(tab.canRedo, false)
   assert.equal(results.ok, true)
@@ -628,6 +631,44 @@ async function assertRecoveredResults(page, id, selected) {
     })
   }
   return { documentId: tab.documentId, documentRevision: tab.documentRevision, resources }
+}
+
+async function readSelectedProjectTab(page, id) {
+  await expect(page.getByRole('tab', { name: title, exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  )
+  const opened = await page.evaluate((projectId) => globalThis.api.projects.open(projectId), id)
+  assert.equal(opened.ok, true)
+  assert.equal(opened.value.kind, 'opened')
+  return opened.value.tab
+}
+
+function assertRecoveredProjectTab(tab, id, document, dirty) {
+  assert.equal(tab.id, id)
+  assert.equal(tab.dirty, dirty)
+  assert.equal(tab.autosaveError, null)
+  assert.equal(tab.storageWarning, undefined)
+  for (const field of [
+    'documentId',
+    'documentRevision',
+    'primaryBbox',
+    'generationDraft',
+    'lastActualSeedSnapshot',
+  ]) {
+    assert.deepEqual(tab[field], document[field], field)
+  }
+  const [layer] = document.layers
+  assert.equal(document.layers.length, 1)
+  assert.equal(layer.kind, 'raster')
+  assert.deepEqual(
+    tab.layers.map(({ id: layerId }) => layerId),
+    [layer.id],
+  )
+  assert.deepEqual(
+    tab.acceptedResults.map(({ layerId }) => layerId),
+    [layer.id],
+  )
 }
 
 async function exportRecoveredCandidate({ state, root, candidate, identity, assertPreserved }) {
@@ -704,7 +745,7 @@ async function askToCloseRecoveredProject(
   page,
   input,
   phase,
-  warning = 'Unaccepted generation results',
+  { warning = 'Unaccepted generation results', dirty = false } = {},
 ) {
   const control = page.getByRole('button', { name: `Close ${title}`, exact: true })
   await expect(control).toBeEnabled()
@@ -717,7 +758,15 @@ async function askToCloseRecoveredProject(
   await input.press('Return', `open-project-close-${phase}`)
   const dialog = page.getByRole('dialog', { name: 'Close Project', exact: true })
   await expect(dialog.getByText(warning, { exact: false })).toBeVisible()
-  await expect(dialog.getByRole('button', { name: 'Save and Close', exact: true })).toHaveCount(0)
+  const save = dialog.getByRole('button', { name: 'Save and Close', exact: true })
+  if (dirty) {
+    await expect(
+      dialog.getByText('This project has changes that are not in its saved .igs file.'),
+    ).toBeVisible()
+    await expect(save).toBeEnabled()
+  } else {
+    await expect(save).toHaveCount(0)
+  }
   return dialog
 }
 
@@ -842,12 +891,14 @@ async function runUnavailableStaging({
   assert.equal(opened.value.tab.documentRevision, base.project.documentRevision)
   assert.equal(opened.value.tab.acceptedResults.length, 1)
   const warning = 'Generation recovery storage cannot be inspected.'
-  const held = await askToCloseRecoveredProject(page, input, 'unavailable-cancel', warning)
+  const held = await askToCloseRecoveredProject(page, input, 'unavailable-cancel', { warning })
   await input.press('Escape', 'cancel-close-during-staging-unavailable')
   await expect(held).toHaveCount(0)
   await expect(tab).toBeVisible()
   await assertPreserved(true)
-  const confirmation = await askToCloseRecoveredProject(page, input, 'unavailable-confirm', warning)
+  const confirmation = await askToCloseRecoveredProject(page, input, 'unavailable-confirm', {
+    warning,
+  })
   const keep = confirmation.getByRole('button', { name: 'Close and Keep Recovery', exact: true })
   await tabToControl(input, keep, 'reach-close-and-keep-recovery')
   assert.equal((await activeFocus(page)).focusVisible, true)
@@ -915,12 +966,14 @@ export async function runPackagedHomeRecoveryKeyboard({
   assert.ok(
     decision === null ||
       decision === 'discard' ||
-      ((decision === 'recover' || decision === 'unavailable') && stageOnly),
+      (decision === 'recover' && (stageOnly || combined)) ||
+      (decision === 'unavailable' && stageOnly),
   )
   assert.ok(!stageOnly || decision)
-  assert.ok(!combined || (decision === 'discard' && !stageOnly))
+  assert.ok(!combined || (['discard', 'recover'].includes(decision) && !stageOnly))
   const withStaging = stageOnly || combined
   const recovering = decision === 'recover'
+  const saveRecovered = recovering && combined
   const candidateExportMode = process.env.IMAGEGEN_HOME_RECOVERY_EXPORT_CANDIDATE
   const exportCandidate = candidateExportMode === '1'
   assert.ok(candidateExportMode === undefined || (exportCandidate && recovering && stageOnly))
@@ -1038,13 +1091,31 @@ export async function runPackagedHomeRecoveryKeyboard({
     }
   }
 
+  let selectedShadow = witness
   async function assertPreparedShadows(discarded) {
-    if (stageOnly || discarded) await assert.rejects(lstat(shadowDirectory), { code: 'ENOENT' })
-    else assert.deepEqual(await shadowFiles(shadowDirectory), witness)
+    if (saveRecovered && discarded) {
+      const inspection = await shadow.inspect({
+        projectPath: project,
+        savedPackage: await readIgsPackage(project),
+      })
+      assert.ok(['absent', 'clean'].includes(inspection.status))
+    } else if (stageOnly || discarded) {
+      await assert.rejects(lstat(shadowDirectory), { code: 'ENOENT' })
+    } else {
+      assert.deepEqual(await shadowFiles(shadowDirectory), selectedShadow)
+    }
     if (stageOnly) await assert.rejects(lstat(neighbor.directory), { code: 'ENOENT' })
     else if (neighbor) assert.deepEqual(await shadowFiles(neighbor.directory), neighbor.witness)
   }
   await assertPreparedShadows(false)
+
+  const recoverableShadow = saveRecovered
+    ? await shadow.inspect({ projectPath: project, savedPackage: base })
+    : null
+  if (recoverableShadow) {
+    assert.equal(recoverableShadow.status, 'recoverable')
+    assert.equal(recoverableShadow.document.documentRevision, dirtyRevision)
+  }
 
   if (decision === 'unavailable') {
     const { restarted, ...unavailable } = await runUnavailableStaging({
@@ -1220,7 +1291,8 @@ export async function runPackagedHomeRecoveryKeyboard({
     })
     if (recovering) second.discardOwnedProjectId = id
     await input.press('Return', `${decision}-selected-project-recovery`)
-    await assertOpened(second, id)
+    const recoveredTab = saveRecovered ? await readSelectedProjectTab(page, id) : null
+    if (!saveRecovered) await assertOpened(second, id)
     await expect(modal).toHaveCount(0)
     const assertNoTemporaryResults = async (state) => {
       if (!withStaging) return
@@ -1232,6 +1304,8 @@ export async function runPackagedHomeRecoveryKeyboard({
       assert.deepEqual(results.value.candidates, [])
       assert.equal(results.value.lastActualSeed, 0)
     }
+    let committed
+    let expectedIndex = baseline
     const assertRecoveryOwners = async (state, discarded) => {
       await assertPreparedShadows(discarded)
       if (preparedStaging)
@@ -1244,9 +1318,14 @@ export async function runPackagedHomeRecoveryKeyboard({
         )
       await assertNeighborBytes()
       await assertOriginalBytes(original.path, identity)
-      await assertOriginalBytes(project, identity)
       const selected = await regularFile(project)
-      assert.deepEqual([selected.dev, selected.ino], [originalFile.dev, originalFile.ino])
+      if (committed) {
+        assert.deepEqual(await identity(project), committed.bytes)
+        assert.deepEqual([String(selected.dev), String(selected.ino)], committed.inode)
+      } else {
+        await assertOriginalBytes(project, identity)
+        assert.deepEqual([selected.dev, selected.ino], [originalFile.dev, originalFile.ino])
+      }
       const { projects } = await readPorts(state)
       assert.equal(projects.value.length, 2)
       const selectedStatus = projects.value.find((summary) => summary.id === id)?.recoveryStatus
@@ -1255,17 +1334,41 @@ export async function runPackagedHomeRecoveryKeyboard({
       )?.recoveryStatus
       assert.equal(selectedStatus, 'none')
       assert.equal(neighborStatus, 'recoverable')
-      assert.deepEqual(indexSnapshot(database), baseline)
+      assert.deepEqual(indexSnapshot(database), expectedIndex)
       return { selectedStatus, neighborStatus }
     }
 
     let recovered
     let candidateExport
     if (recovering) {
+      let recoveredDocument
+      if (recoveredTab) {
+        const { documentRevision } = recoveredTab
+        assert.notEqual(documentRevision, base.project.documentRevision)
+        assert.notEqual(documentRevision, dirtyRevision)
+        recoveredDocument = parseProjectDocumentV1({
+          ...recoverableShadow.document,
+          documentRevision,
+        })
+        assertRecoveredProjectTab(recoveredTab, id, recoveredDocument, true)
+        const republished = await shadow.inspect({ projectPath: project, savedPackage: base })
+        assert.equal(republished.status, 'recoverable')
+        assert.deepEqual(republished.document, recoveredDocument)
+        selectedShadow = await shadowFiles(
+          shadowDirectory,
+          path.join(root, 'opened-recovery-shadow'),
+        )
+        assert.equal(selectedShadow.length, 2)
+        await record({
+          phase: 'recovered-document-shadow-republished',
+          documentRevision,
+          selectedShadow,
+        })
+      }
       const preserved = await assertRecoveryOwners(second, false)
-      const opened = await assertRecoveredResults(page, id, preparedStaging.selected)
+      const opened = await assertRecoveredResults(page, id, preparedStaging.selected, saveRecovered)
       assert.equal(opened.documentId, base.project.documentId)
-      assert.equal(opened.documentRevision, base.project.documentRevision)
+      assert.equal(opened.documentRevision, (recoveredDocument ?? base.project).documentRevision)
       await page.screenshot({
         path: path.join(root, 'recovery-opened-temporary-results-900x620.png'),
         animations: 'disabled',
@@ -1290,26 +1393,81 @@ export async function runPackagedHomeRecoveryKeyboard({
         })
       }
 
-      const cancel = await askToCloseRecoveredProject(page, input, 'to-cancel')
+      const closeOptions = { dirty: saveRecovered }
+      const cancel = await askToCloseRecoveredProject(page, input, 'to-cancel', closeOptions)
       await input.press('Escape', 'cancel-close-after-recover')
       await expect(cancel).toHaveCount(0)
       assert.deepEqual(await assertRecoveryOwners(second, false), preserved)
-      assert.deepEqual(await assertRecoveredResults(page, id, preparedStaging.selected), opened)
+      assert.deepEqual(
+        await assertRecoveredResults(page, id, preparedStaging.selected, saveRecovered),
+        opened,
+      )
 
-      const confirmation = await askToCloseRecoveredProject(page, input, 'to-confirm')
+      const confirmation = await askToCloseRecoveredProject(page, input, 'to-confirm', closeOptions)
       const confirm = confirmation.getByRole('button', {
-        name: 'Discard Candidates and Close',
+        name: saveRecovered ? 'Save and Close' : 'Discard Candidates and Close',
         exact: true,
       })
-      await tabToControl(input, confirm, 'reach-discard-candidates-and-close')
+      await tabToControl(
+        input,
+        confirm,
+        saveRecovered ? 'reach-save-and-close' : 'reach-discard-candidates-and-close',
+      )
       assert.equal((await activeFocus(page)).focusVisible, true)
       await page.screenshot({
         path: path.join(root, 'recovery-close-temporary-results-900x620.png'),
         animations: 'disabled',
       })
-      await input.press('Return', 'confirm-close-after-recover')
+      const originalAssets = saveRecovered
+        ? await Promise.all(
+            projectAssetReferences(base.project).map(async ({ path: memberPath }) => ({
+              memberPath,
+              bytes: await base.readMember(memberPath),
+            })),
+          )
+        : []
+      if (saveRecovered) {
+        assert.deepEqual(await assertRecoveryOwners(second, false), preserved)
+      }
+      await input.press(
+        'Return',
+        saveRecovered ? 'save-and-close-after-recover' : 'confirm-close-after-recover',
+      )
       await expect(page.getByRole('tab', { name: title, exact: true })).toHaveCount(0)
       await expect(confirmation).toHaveCount(0)
+      if (saveRecovered) {
+        const savedPackage = await readIgsPackage(project)
+        const document = parseProjectDocumentV1({
+          ...recoveredDocument,
+          lastActualSeedSnapshot: 0,
+        })
+        assert.deepEqual(savedPackage.project, document)
+        for (const { memberPath, bytes } of originalAssets) {
+          assert.deepEqual(await savedPackage.readMember(memberPath), bytes, memberPath)
+        }
+        const bytes = await identity(project)
+        assert.notEqual(bytes.sha256, original.sha256)
+        const { dev, ino } = await regularFile(project)
+        assert.equal(dev, originalFile.dev)
+        assert.notEqual(ino, originalFile.ino)
+        committed = { bytes, document, inode: [String(dev), String(ino)] }
+        expectedIndex = {
+          ...baseline,
+          projects: baseline.projects.map((row) =>
+            row.id === id
+              ? {
+                  ...row,
+                  bytes: bytes.sizeBytes,
+                  preview: savedPackage.manifest.preview.status,
+                  revision: document.documentRevision,
+                }
+              : row,
+          ),
+          accepted: baseline.accepted.map((row) =>
+            row.id === id ? { ...row, revision: document.documentRevision } : row,
+          ),
+        }
+      }
       const closedStatuses = await page.evaluate(
         async (urls) => await Promise.all(urls.map(async (url) => (await fetch(url)).status)),
         opened.resources.map(({ imageUrl }) => imageUrl),
@@ -1326,6 +1484,7 @@ export async function runPackagedHomeRecoveryKeyboard({
       recovering ? 'after-close-recovered-results' : 'after-discard-recovery',
       filename,
     )
+    if (committed) assert.deepEqual(afterDecision.project, committed.bytes)
 
     const third = await launch(
       recovering ? 'closed-results-home-cold-reopen' : 'discarded-home-cold-reopen',
@@ -1340,7 +1499,16 @@ export async function runPackagedHomeRecoveryKeyboard({
         ? 'open-recovered-project-after-cold-restart'
         : 'open-discarded-project-after-cold-restart',
     )
-    await assertOpened(third, id)
+    if (committed) {
+      assertRecoveredProjectTab(
+        await readSelectedProjectTab(third.page, id),
+        id,
+        committed.document,
+        false,
+      )
+    } else {
+      await assertOpened(third, id)
+    }
     await expect(recoveryDialog(third.page)).toHaveCount(0)
     await assertNoTemporaryResults(third)
     if (candidateExport) {
@@ -1360,11 +1528,22 @@ export async function runPackagedHomeRecoveryKeyboard({
       recovering ? 'closed-recovered-results-restarted' : 'discarded-recovery-restarted',
       filename,
     )
+    if (committed) assert.deepEqual(restarted.project, committed.bytes)
     const final = {
       cold,
       neighbor: { id: neighborId, ...neighbor },
       ...(preparedStaging && { staging: { ...preparedStaging, beforeStageRecovery } }),
       ...(combined && { combined: { selectedDirtyRevision: dirtyRevision } }),
+      ...(committed && {
+        savedRecoveredDraft: {
+          bytes: committed.bytes,
+          documentId: committed.document.documentId,
+          documentRevision: committed.document.documentRevision,
+          primaryBbox: committed.document.primaryBbox,
+          recoveredShadow: selectedShadow,
+          inode: committed.inode,
+        },
+      }),
     }
     return {
       saved,

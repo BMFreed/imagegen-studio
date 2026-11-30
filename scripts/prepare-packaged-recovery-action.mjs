@@ -24,9 +24,15 @@ assert.ok(
   run &&
     (extra.length === 0 ||
       (extra.length === 1 &&
-        ['--kde-save', '--kde-install-next', '--kde-recover-next'].includes(extra[0]))),
+        [
+          '--kde-save',
+          '--kde-install-next',
+          '--kde-recover-next',
+          '--kde-save-current-offline',
+        ].includes(extra[0]))),
 )
 const kdeSave = extra.length === 1
+const kdeSaveCurrentOffline = extra[0] === '--kde-save-current-offline'
 const kdeRecoverNext = extra[0] === '--kde-recover-next'
 const kdeInstallNext = extra[0] === '--kde-install-next' || kdeRecoverNext
 assert.equal(await fs.realpath(run), run)
@@ -121,7 +127,7 @@ const compatibility = {
 }
 const publicTrust = { appId: config.appId, keys: trustedKeys, schemaVersion: 1 }
 const trust = { compatibility, trustedKeys }
-const releaseVersions = ['0.1.0', '0.2.0']
+const releaseVersions = kdeSaveCurrentOffline ? ['0.1.0'] : ['0.1.0', '0.2.0']
 if (!kdeSave || kdeInstallNext) releaseVersions.push('0.3.0')
 if (kdeRecoverNext) releaseVersions.push('0.4.0')
 const releases = {}
@@ -161,15 +167,23 @@ for (const version of releaseVersions) {
           asarSha256: await hash(archive),
           executableSha256: await hash(path.join(appOutDir, config.executableName)),
         }
-        await fs.writeFile(path.join(resources, 'app-update-trust.json'), canonical(publicTrust), {
+        const trustPath = path.join(resources, 'app-update-trust.json')
+        await fs.writeFile(trustPath, canonical(publicTrust), {
           flag: 'wx',
           mode: 0o644,
         })
-        await fs.writeFile(
-          path.join(resources, 'app-update.yml'),
-          `provider: generic\nurl: ${feedUrl}\nupdaterCacheDirName: imagegen-studio-recovery-qualification\n`,
-          { flag: 'wx', mode: 0o644 },
-        )
+        const feedPath = path.join(resources, 'app-update.yml')
+        if (kdeSaveCurrentOffline) {
+          await assert.rejects(fs.lstat(feedPath), { code: 'ENOENT' })
+          embedded.updateConfigAbsent = true
+          embedded.updateTrustSha256 = await hash(trustPath)
+        } else {
+          await fs.writeFile(
+            feedPath,
+            `provider: generic\nurl: ${feedUrl}\nupdaterCacheDirName: imagegen-studio-recovery-qualification\n`,
+            { flag: 'wx', mode: 0o644 },
+          )
+        }
       },
     },
   })
@@ -228,6 +242,7 @@ await writeJson('package-manifest.json', {
   ...(kdeInstallNext ? { kdeInstallNext } : {}),
   ...(kdeRecoverNext ? { kdeRecoverNext } : {}),
   ...(kdeSave ? { kdeSave } : {}),
+  ...(kdeSaveCurrentOffline ? { kdeSaveCurrentOffline } : {}),
   privateKeyRetained: false,
   releases,
   sqliteSha256,

@@ -48,6 +48,7 @@ assert.ok(
           '--kde-save-cache-loss',
           '--kde-save-current',
           '--kde-save-current-feed-error',
+          '--kde-save-current-offline',
           '--kde-save-current-stale',
           '--kde-save-default',
           '--kde-save-download-retry',
@@ -63,10 +64,12 @@ const kdeInterruptDownload = rest[0] === '--kde-interrupt-download'
 const kdeRetireMixed = rest[0] === '--kde-retire-mixed-current'
 const kdeRetireCurrent = rest[0] === '--kde-retire-current' || kdeRetireMixed
 const kdeSaveCurrentFeedError = rest[0] === '--kde-save-current-feed-error'
+const kdeSaveCurrentOffline = rest[0] === '--kde-save-current-offline'
 const kdeSaveCurrentStale = rest[0] === '--kde-save-current-stale'
 const kdeSaveCurrent =
   rest[0] === '--kde-save-current' ||
   kdeSaveCurrentFeedError ||
+  kdeSaveCurrentOffline ||
   kdeSaveCurrentStale ||
   kdeRetireCurrent
 const kdeSaveOccupied = rest[0] === '--kde-save-occupied'
@@ -102,6 +105,7 @@ const manifest = await readJson('package-manifest.json')
 const root = path.join(run, 'payloads')
 assert.equal(await fs.realpath(root), root)
 assert.equal(manifest.kdeSave === true, kdeSave)
+assert.equal(manifest.kdeSaveCurrentOffline === true, kdeSaveCurrentOffline)
 assert.equal(manifest.kdeInstallNext === true, kdeInstallNext)
 assert.equal(manifest.kdeRecoverNext === true, kdeRecoverNext)
 if (kdeSave) {
@@ -123,7 +127,7 @@ const execute = (command, args, options) =>
         }
       : options,
   )
-const releaseVersions = ['0.1.0', '0.2.0']
+const releaseVersions = kdeSaveCurrentOffline ? ['0.1.0'] : ['0.1.0', '0.2.0']
 if (!kdeSave || kdeInstallNext) releaseVersions.push('0.3.0')
 if (kdeRecoverNext) releaseVersions.push('0.4.0')
 assert.deepEqual(Object.keys(manifest.releases).sort(), releaseVersions)
@@ -137,6 +141,10 @@ const releases = releaseVersions.map((version) => {
   return release
 })
 const [a, b, c, d] = releases
+if (kdeSaveCurrentOffline) {
+  assert.equal(a.embedded.updateConfigAbsent, true)
+  assert.match(a.embedded.updateTrustSha256, /^[a-f0-9]{64}$/)
+}
 const recoveryRelease = kdeSaveCurrent ? a : b
 const recoveryVersion = kdeSaveCurrent ? '0.1.0' : '0.2.0'
 assert.ok(
@@ -1006,7 +1014,10 @@ async function launch(filename, version, suffix = '') {
   const stdout = await fs.open(path.join(run, `${logName}.stdout`), 'wx', 0o600)
   const stderr = await fs.open(stderrPath, 'wx', 0o600)
   try {
-    const args = kdeSaveCurrentStale || kdeSaveCurrentFeedError ? ['--disable-gpu'] : []
+    const args =
+      kdeSaveCurrentStale || kdeSaveCurrentFeedError || kdeSaveCurrentOffline
+        ? ['--disable-gpu']
+        : []
     state.child = spawn(filename, args, { cwd, env, stdio: ['ignore', stdout.fd, stderr.fd] })
     state.exit = once(state.child, 'close')
     // Capture failure in the bounded poll below rather than as an unhandled rejection.
@@ -1425,7 +1436,14 @@ async function openUpdates(page, expected = 'download') {
   await page.getByRole('button', { name: 'Help menu', exact: true }).click()
   await page.getByText('Check for Updates…', { exact: true }).click()
   const modal = page.getByRole('dialog', { name: 'Application Updates', exact: true })
-  if (expected === 'error') {
+  if (expected === 'unavailable') {
+    await expect(modal.getByText('Updates unavailable', { exact: true })).toBeVisible()
+    await expect(
+      modal.getByText('Update checking is not available in this build.', { exact: true }),
+    ).toBeVisible()
+    await expect(modal.getByRole('button', { name: 'Check again', exact: true })).toBeEnabled()
+    await expect(modal.getByRole('button', { name: 'Download', exact: true })).toBeHidden()
+  } else if (expected === 'error') {
     await expect(modal.getByText('Update check failed', { exact: true })).toBeVisible()
     await expect(modal.getByRole('button', { name: 'Check again', exact: true })).toBeEnabled()
     await expect(modal.getByRole('button', { name: 'Download', exact: true })).toBeHidden()
@@ -2516,9 +2534,30 @@ async function exerciseRecoveryAction() {
   const project = path.join(workspace, packages[0])
   const projectSha = await hash(project)
   const beforeRecovery =
-    kdeSaveCurrentFeedError || kdeSaveDownloadRetry || kdeSaveCacheLoss
+    kdeSaveCurrentFeedError || kdeSaveCurrentOffline || kdeSaveDownloadRetry || kdeSaveCacheLoss
       ? (await readIgsPackage(project)).project
       : null
+  const offline = kdeSaveCurrentOffline
+    ? {
+        prompt: 'Owned unsaved Project draft during offline recovery publication',
+        archive: await fileWitness(project),
+        preserved: [],
+      }
+    : null
+  const assertOfflineOriginal = async (phase) => {
+    const { tab } = await call(first, 'projects', 'open', projectId)
+    assert.equal(tab.dirty, true)
+    assert.equal(tab.documentId, beforeRecovery.documentId)
+    assert.equal(tab.generationDraft.positivePrompt.text, offline.prompt)
+    assert.deepEqual(await fileWitness(project), offline.archive)
+    assert.deepEqual(await call(first, 'applicationUpdates', 'getRecoveryStatus'), recovery)
+    assert.deepEqual(requests, [])
+    offline.preserved.push({
+      phase,
+      dirty: tab.dirty,
+      prompt: tab.generationDraft.positivePrompt.text,
+    })
+  }
   const mixedNeighbors = kdeRetireMixed ? await prepareMixedNeighbors(project) : null
   if (installedProject) {
     assert.equal(project, installedProject.filename)
@@ -2527,11 +2566,13 @@ async function exerciseRecoveryAction() {
     assert.equal((await call(first, 'projects', 'open', projectId)).tab.dirty, false)
   }
   if (kdeSaveCurrentStale) await editPositivePrompt(first, projectId, staleDraft)
-  offered = kdeSaveCurrentFeedError ? null : recoveryRelease
-  const updates = await openUpdates(
-    first,
-    kdeSaveCurrentFeedError ? 'error' : kdeSaveCurrent ? 'up-to-date' : 'download',
-  )
+  if (offline) {
+    report.currentRecoveryOffline = offline
+    await editPositivePrompt(first, projectId, offline.prompt)
+  }
+  offered = kdeSaveCurrentFeedError || offline ? null : recoveryRelease
+  const currentStatus = offline ? 'unavailable' : kdeSaveCurrentFeedError ? 'error' : 'up-to-date'
+  const updates = await openUpdates(first, kdeSaveCurrent ? currentStatus : 'download')
   const save = updates.getByRole('button', { name: 'Save recovery AppImage', exact: true })
   if (kdeSaveDefault) {
     const status = updates.getByRole('region', { name: 'Application update recovery at startup' })
@@ -2568,16 +2609,18 @@ async function exerciseRecoveryAction() {
   }
   if (!kdeSaveCurrent) await expect(save).toBeEnabled({ timeout: 120_000 })
   const checked = await call(first, 'applicationUpdates', 'getStatus')
-  const onlyMetadataRequest = [
-    {
-      method: 'GET',
-      range: null,
-      route: '/latest-linux.yml',
-      status: kdeSaveCurrentFeedError ? 503 : 200,
-    },
-  ]
+  const onlyMetadataRequest = offline
+    ? []
+    : [
+        {
+          method: 'GET',
+          range: null,
+          route: '/latest-linux.yml',
+          status: kdeSaveCurrentFeedError ? 503 : 200,
+        },
+      ]
   if (kdeSaveCurrent) {
-    assert.equal(checked.status, kdeSaveCurrentFeedError ? 'error' : 'up-to-date')
+    assert.equal(checked.status, currentStatus)
     assert.equal(checked.currentVersion, recoveryVersion)
     assert.equal(checked.availableVersion, null)
     assert.deepEqual(requests, onlyMetadataRequest)
@@ -2587,7 +2630,7 @@ async function exerciseRecoveryAction() {
       save,
       'A verified retained AppImage can be saved without a newer release.',
     ).toBeEnabled({ timeout: 5_000 })
-    if (kdeSaveCurrentFeedError) {
+    if (kdeSaveCurrentFeedError || offline) {
       await expect(save).toBeVisible()
       assert.deepEqual(checked, {
         availableVersion: null,
@@ -2595,15 +2638,24 @@ async function exerciseRecoveryAction() {
         downloadedBytes: null,
         notesTruncated: false,
         releaseNotes: null,
-        status: 'error',
+        status: currentStatus,
         totalBytes: null,
         verification: null,
       })
-      report.currentRecoveryFeedError = {
+      const evidence = {
         saveActionEnabled: true,
         viewport: await first.evaluate(() => ({ height: innerHeight, width: innerWidth })),
       }
-      await first.screenshot({ path: path.join(run, 'feed-error-recovery-available.png') })
+      if (offline) {
+        Object.assign(offline, evidence)
+        await assertOfflineOriginal('before-chooser')
+      } else {
+        report.currentRecoveryFeedError = evidence
+      }
+      const screenshot = offline
+        ? 'unavailable-recovery-available.png'
+        : 'feed-error-recovery-available.png'
+      await first.screenshot({ path: path.join(run, screenshot) })
     }
   } else {
     assert.equal(checked.availableVersion, recoveryVersion)
@@ -2750,10 +2802,17 @@ async function exerciseRecoveryAction() {
   } else {
     await expect(save).toBeEnabled()
   }
-  if (kdeSaveCurrentFeedError) {
+  if (kdeSaveCurrentFeedError || offline) {
     assert.deepEqual(requests, onlyMetadataRequest)
     assert.deepEqual(await call(first, 'applicationUpdates', 'getStatus'), checked)
     assert.equal(await hash(project), projectSha)
+  }
+  if (offline) {
+    const canceled = await nativeEvent('recovery-response', old.version)
+    assert.equal(canceled.pid, old.pid)
+    assert.deepEqual(canceled.result, firstSaveResult)
+    assert.equal(report.kdeSave.portal[0].responseCode, 1)
+    await assertOfflineOriginal('after-cancel')
   }
   if (occupied) {
     await expect(updates.getByText(conflictMessage, { exact: true })).toBeVisible()
@@ -2808,6 +2867,12 @@ async function exerciseRecoveryAction() {
   assert.notEqual(materialized.ino, kdeSaveCurrent ? packaged[0].ino : packaged[1].ino)
   assert.notEqual(materialized.ino, retained.image.ino)
   assert.equal(materialized.sizeBytes, recoveryRelease.sizeBytes)
+  if (offline) {
+    assert.equal(report.kdeSave.portal[1].responseCode, 0)
+    assert.notEqual(report.kdeSave.portal[0].requestPath, report.kdeSave.portal[1].requestPath)
+    assert.equal(await hash(newPath, 'sha512'), recoveryRelease.sha512)
+    await assertOfflineOriginal('after-save-copy')
+  }
   assert.deepEqual(
     (await events())
       .filter((event) => event.name === 'recovery-response')
@@ -2822,6 +2887,17 @@ async function exerciseRecoveryAction() {
   await updates.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(projectTab(first)).toBeVisible()
   assert.equal(await hash(project), projectSha)
+  if (offline) {
+    await projectTab(first)
+      .getByRole('button', { name: `Close ${title}`, exact: true })
+      .click()
+    const close = first.getByRole('dialog', { name: 'Close Project', exact: true })
+    await expect(close.getByText('Unsaved changes', { exact: true })).toBeVisible()
+    await close.getByRole('button', { name: 'Discard Changes', exact: true }).click()
+    await expect(projectTab(first)).toHaveCount(0)
+    assert.deepEqual(await fileWitness(project), offline.archive)
+    offline.explicitDiscard = true
+  }
   await closeNormally(old)
   if (kdeSave) {
     report.kdeSave.afterOriginal = await retainClosedDatabase('original-closed.sqlite')
@@ -2847,14 +2923,31 @@ async function exerciseRecoveryAction() {
   if (beforeRecovery) {
     assert.equal(recoveredTab.documentId, beforeRecovery.documentId)
     assert.equal(recoveredTab.documentRevision, beforeRecovery.documentRevision)
-    const recoveryEvidence = kdeSaveCurrentFeedError
-      ? report.currentRecoveryFeedError
-      : (cacheLoss ?? report.downloadRetry)
+    const recoveryEvidence =
+      offline ?? report.currentRecoveryFeedError ?? cacheLoss ?? report.downloadRetry
     recoveryEvidence.reopened = {
       documentId: recoveredTab.documentId,
       documentRevision: recoveredTab.documentRevision,
       recovery: recoveryAfterReopen,
     }
+  }
+  if (offline) {
+    assert.equal(
+      recoveredTab.generationDraft.positivePrompt.text,
+      beforeRecovery.generationDraft.positivePrompt.text,
+    )
+    const coldUpdates = await openUpdates(second, 'unavailable')
+    for (const name of ['Save recovery AppImage', 'Review installation', 'Install and restart']) {
+      await expect(coldUpdates.getByRole('button', { name, exact: true })).toBeHidden()
+    }
+    const checkAgain = coldUpdates.getByRole('button', { name: 'Check again', exact: true })
+    await checkAgain.click()
+    await expect(checkAgain).toBeEnabled()
+    assert.deepEqual(await call(second, 'applicationUpdates', 'getStatus'), checked)
+    assert.deepEqual(requests, [])
+    offline.cold = { check: checked, recovery: recoveryAfterReopen, saveHidden: true }
+    await second.screenshot({ path: path.join(run, 'unavailable-recovery-clear.png') })
+    await coldUpdates.getByRole('button', { name: 'Close', exact: true }).click()
   }
   const recoveredRuntime = installedRuntime ? await readInstalledReady(second) : undefined
   let downloadedC
@@ -2998,6 +3091,17 @@ async function exerciseRecoveryAction() {
   }
   if (kdeSaveCurrent) {
     assert.deepEqual(requests, onlyMetadataRequest)
+    if (offline) {
+      assert.deepEqual(await retainedState(), retained)
+      assert.deepEqual(await fileWitness(project), offline.archive)
+      await assert.rejects(fs.lstat(stageFor(newPath)), { code: 'ENOENT' })
+      await assert.rejects(fs.lstat(stageFor(newPath) + '.lock'), { code: 'ENOENT' })
+      report.kdeSave.retainedAfterReopen = await retainedState()
+      assert.equal(lifetimes.length, 2)
+      assert.ok(
+        lifetimes.every(({ normalCode, scopeExit }) => normalCode === 0 && scopeExit?.confirmed),
+      )
+    }
   } else if (cacheLoss) {
     assert.deepEqual(requests, [
       ...onlyMetadataRequest,
@@ -3125,6 +3229,7 @@ try {
       kdeLateStage ||
       kdeSaveCurrentStale ||
       kdeSaveCurrentFeedError ||
+      kdeSaveCurrentOffline ||
       kdeInterruptDownload
         ? { start }
         : {}),

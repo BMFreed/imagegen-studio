@@ -210,6 +210,12 @@ environment and remaining limits, and update the current stage and next run.
         Explicit Discard and Close revoked their URLs, preserved the
         neighbor and left the saved revision available after cold restart.
         [Staging-only Recover and close](./phase-5-packaged-home-recovery-wayland-keyboard-research.md#recover-temporary-generation-results-and-close-explicitly)
+  - [x] With both recovery sources present, keyboard Recover restored
+        the dirty draft and the two exact temporary candidates.
+        **Save and Close** committed the recovered revision, kept its
+        accepted Raster, retired only the selected temporary results
+        and reopened the saved revision on a cold launch.
+        [Recover and Save and Close](./phase-5-packaged-home-recovery-wayland-keyboard-research.md#save-a-recovered-draft-with-staged-results)
   - [x] KDE Cancel left the export directory empty. Saving a recovered
         candidate published the exact selected PNG, preserved the Project
         and staging, and kept the export readable after explicit discard
@@ -409,6 +415,12 @@ environment and remaining limits, and update the current stage and next run.
         retained current image. The saved copy reopened the exact Project
         revision and reported recovery clear with no artifact transfer.
         [Recovery after a publisher error](./phase-5-application-update-interruption-research.md#save-a-verified-local-copy-after-a-publisher-error)
+  - [x] A signed AppImage with bundled trust and no configured update
+        channel offered verified local recovery. KDE Cancel left the
+        destination empty. Save published an exact copy without saving
+        the open Project. After explicit discard, the copy reopened the
+        saved revision with recovery clear and zero HTTP requests.
+        [Recovery without a configured channel](./phase-5-application-update-interruption-research.md#save-a-verified-local-copy-without-a-configured-update-channel)
   - [x] After successful signed metadata, the AppImage download returned
         HTTP 503. Explicit Retry fetched the same signed B. KDE saved it
         to a fresh path and the copy reopened the exact Project revision.

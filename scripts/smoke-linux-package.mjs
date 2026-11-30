@@ -79,11 +79,11 @@ const offlineProject = process.env.IMAGEGEN_LINUX_PACKAGE_OFFLINE_PROJECT
 const homeRecoveryDiscardMode = process.env.IMAGEGEN_HOME_RECOVERY_DISCARD
 const homeRecoveryRecoverMode = process.env.IMAGEGEN_HOME_RECOVERY_RECOVER
 const homeRecoveryUnavailableMode = process.env.IMAGEGEN_HOME_RECOVERY_UNAVAILABLE
-const homeRecoveryRecover = homeRecoveryRecoverMode === 'staging'
+const homeRecoveryRecover = ['staging', 'combined'].includes(homeRecoveryRecoverMode)
 const homeRecoveryUnavailable = homeRecoveryUnavailableMode === 'staging'
-const homeRecoveryCombined = homeRecoveryDiscardMode === 'combined'
-const homeRecoveryDiscard =
-  homeRecoveryDiscardMode === '1' || homeRecoveryDiscardMode === 'staging' || homeRecoveryCombined
+const homeRecoveryCombined =
+  homeRecoveryDiscardMode === 'combined' || homeRecoveryRecoverMode === 'combined'
+const homeRecoveryDiscard = ['1', 'staging', 'combined'].includes(homeRecoveryDiscardMode)
 const homeRecoveryStaging =
   homeRecoveryDiscardMode === 'staging' ||
   homeRecoveryCombined ||
@@ -107,7 +107,7 @@ assert.ok(
       offlineProject === 'home-recovery-keyboard' &&
       kdeChooser &&
       homeRecoveryDecision !== null),
-  'Use only one private KDE Home recovery mode: DISCARD=1, staging or combined, RECOVER=staging, or UNAVAILABLE=staging.',
+  'Use only one private KDE Home recovery mode: DISCARD=1, staging or combined, RECOVER=staging or combined, or UNAVAILABLE=staging.',
 )
 const homeScale = offlineProject === 'home-scale'
 const updatesKeyboard = offlineProject === 'application-updates-keyboard'
@@ -702,7 +702,9 @@ const offlineProjectScope = {
   'home-recovery-keyboard': homeRecoveryUnavailable
     ? 'Stock AppImage opens the saved Project while staging is unavailable, then keeps the exact recovery bytes across normal close and a cold restart.'
     : homeRecoveryRecover
-      ? 'Stock AppImage restores the selected Project’s exact temporary results by native keyboard, then checks explicit clean close and cold reopen.'
+      ? homeRecoveryCombined
+        ? 'Stock AppImage recovers the selected Project’s autosave shadow and exact temporary results, then checks native Save and Close and cold reopen.'
+        : 'Stock AppImage restores the selected Project’s exact temporary results by native keyboard, then checks explicit clean close and cold reopen.'
       : homeRecoveryCombined
         ? 'Stock AppImage discards the selected Project’s autosave shadow and staged candidates together through native keyboard input and reopens its exact saved Project.'
         : homeRecoveryStaging
