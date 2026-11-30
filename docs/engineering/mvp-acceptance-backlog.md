@@ -24,7 +24,9 @@ at both tested denoising strengths.
 Explicit Refresh and indexed restart passed local
 256-project checks. Early selection, preview and Open also passed with
 one workspace. Broader complete-discovery performance remains open in step 2.
-The native keyboard canceled an active signed Setup download in step 2.
+Per-stage CPU accounting on this Ryzen host places most of the first-scan
+work in Electron Main. Native keyboard cancellation passed during both
+signed Setup and signed Repair downloads in step 2.
 The local installed NoobAI EPS case passed across two AppImage source
 revisions in step 3. Retained update ownership and the historic PNG
 comparison remain open.
@@ -202,6 +204,11 @@ environment and remaining limits, and update the current stage and next run.
         settled once, and the partial payload and runtime slot were absent.
         Cold launch stayed not installed and made no second request.
         [Native Setup cancellation](./phase-5-runtime-setup-ui-research.md#native-keyboard-cancellation-during-setup-download)
+  - [x] Trusted Enter canceled an active signed Repair download. The
+        original runtime pointer retained its bytes and inode. After cold
+        launch the same profile still showed needs-repair, with no second
+        request, partial payload or new slot.
+        [Native Repair cancellation](./phase-5-runtime-setup-ui-research.md#native-keyboard-cancellation-during-repair-download)
   - [x] On the stock AppImage, keyboard Discard removed only the selected
         Project's recovery draft and opened its saved revision. After cold
         restart, the selected Project opened directly and the neighboring
@@ -394,6 +401,13 @@ environment and remaining limits, and update the current stage and next run.
         archive and catalog readback. The speed target and supported
         host coverage remain open.
         [Current-host CPU quota comparison](./phase-5-packaged-home-scale-research.md#complete-discovery-under-two-cpu-quotas-on-ryzen)
+  - [x] Sampled the bounded cgroup, Main and the enrolled renderer at Home,
+        the first selectable cards and the full 256-project catalog. On
+        the fresh index Main accounted for most scope CPU after Home at
+        both quotas. Indexed restart exposed the whole catalog on its
+        first observed list. Main's internal costs and the host target
+        remain open.
+        [Home CPU by observation window](./phase-5-packaged-home-scale-research.md#cpu-accounting-at-home-milestones)
 - [ ] **3. Finish interrupted application-update recovery.** Saving and
       launching a signed recovery copy and applying the next signed update from
       that path already passed locally. Manual archive procedures for

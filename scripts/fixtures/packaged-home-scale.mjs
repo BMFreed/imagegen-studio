@@ -837,7 +837,9 @@ async function measureHome(
     await assertCards(cards, files, 60_000)
     await expect(grid).toBeVisible()
     await framePair(page)
-    return performance.now()
+    const readyAt = performance.now()
+    state.homeCpu?.capture('allCards', readyAt, state.homeCpuProcesses)
+    return readyAt
   }
   const defaultCardsReady = progressiveSearch || progressiveWorkspace ? null : observeAllCards()
   const firstCardObserved = measureFirstCard
@@ -852,7 +854,11 @@ async function measureHome(
           gridSelectionButtons,
           { timeout: 60_000 },
         )
-        .then((observation) => ({ ...observation, readyAt: performance.now() }))
+        .then((observation) => {
+          const readyAt = performance.now()
+          state.homeCpu?.capture('firstSelectableCard', readyAt, state.homeCpuProcesses)
+          return { ...observation, readyAt }
+        })
     : Promise.resolve(null)
   const earlyPreviewObserved = earlyPreview
     ? firstCardObserved.then((first) => {
@@ -1049,6 +1055,7 @@ async function measureHome(
       searches: searchSamples,
       startup: {
         allExpectedCardsMs: cardsReadyAt - spawnAt,
+        ...(state.homeCpu && { cpuAccounting: state.homeCpu.evidence }),
         ...(firstCard && {
           firstSelectableCard: firstCard.name,
           firstSelectableCardCount: firstCard.cardCount,
@@ -1189,6 +1196,22 @@ export async function runPackagedHomeScale({
   const earlyOpen = process.env.IMAGEGEN_HOME_SCALE_EARLY_OPEN
   const progressiveSearch = process.env.IMAGEGEN_HOME_SCALE_PROGRESSIVE_SEARCH
   const progressiveNavigation = process.env.IMAGEGEN_HOME_SCALE_PROGRESSIVE_NAVIGATION
+  const cpuPhases = process.env.IMAGEGEN_HOME_SCALE_CPU_PHASES
+  assert.ok(
+    cpuPhases === undefined ||
+      (cpuPhases === '1' &&
+        singleDistinct &&
+        layered256 &&
+        [
+          thumbnailTiming,
+          earlyPreview,
+          earlyOpen,
+          progressiveSearch,
+          progressiveNavigation,
+          process.env.IMAGEGEN_HOME_SCALE_REFRESH_CONTROL,
+        ].every((mode) => mode === undefined)),
+    'Use CPU phase observations only with untouched startup on the 256-Project fixture.',
+  )
   assert.ok(
     layered256 ||
       (cardThumbnails && countArgument === '128') ||

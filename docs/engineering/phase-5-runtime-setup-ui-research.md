@@ -313,3 +313,42 @@ root. The lane covers Setup cancellation during download. Repair in progress
 and cancellation during extraction or assembly have different preconditions.
 The closed SQLite, marker, screenshot and request/focus/process receipts
 are retained. Disposable package, test profile and scratch copies were removed.
+
+### Native keyboard cancellation during Repair download
+
+The `cancel-repair-keyboard` lane opened the signed repair review from a
+private runtime pointer to an absent environment. The qualification
+AppImage was built from `afe6436f`. The installer entered the actual
+download stage after trusted Enter on Repair. In the 900×620 stock
+renderer, Cancel received focus automatically and its green border was
+visible with the progress text and whole action.
+
+Trusted Enter on Cancel settled the same Repair operation with one
+`canceled` event. The server closed its incomplete GET after sending one
+MiB. The test pointer kept the same bytes and inode. No partial archive,
+runtime slot, install journal or LaMa file was published. The cold
+launch opened the same profile with `needs-repair`, no active operation
+and no repeat request. Both native lifetimes closed normally.
+
+InvokeAI `64ff2c600f04d220e470fdaeec570bd402af42a7`
+delegates desktop installation to Invoke Launcher. In Launcher
+`c267bdb439519216b277a7a8c6ad408b9d79efce`,
+`src/renderer/features/InstallFlow/{InstallFlowStepReview,InstallFlowStepInstall}.tsx`
+calls `state.ts::startInstall/cancelInstall`. The
+`src/main/install-manager.ts` IPC handlers delegate to
+`startInstall` and `cancelInstall`. Cancel waits for the active command
+to stop. Repair in Launcher removes the existing virtual environment
+before reinstalling. Studio's signed transfer and retained pointer are
+exercised here through the existing runtime owners.
+
+The receipt, exact pointer copy, focus screenshot, network evidence and
+closed database are under
+`runs/packaged-runtime-setup/20261130-repair-cancel-keyboard-r1`.
+The independent audit checked 15 trusted events, the visible 1 px
+border at 9.03:1 against its surround, 20 exited process identities,
+the actual 42 packaged dist members, both qualification signatures and
+30 exact migration bodies. The AppImage, generated profile and scratch
+were removed after retaining the evidence.
+The lane covers active download cancellation with a missing target slot.
+Assembly, cancellation at later stages and successful Repair have
+separate fixtures.

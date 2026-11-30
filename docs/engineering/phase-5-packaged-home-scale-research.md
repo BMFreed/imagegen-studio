@@ -2077,9 +2077,9 @@ zero of 712 at 400%. Those counters include fixture preparation
 and ordinary post-start interactions. Each cell is one observation
 in fixed order. The fixture creates its archives before spawn and
 the test does not clear the system cache. The pair shows shorter
-complete discovery with the larger test quota on this host. The
-per-stage CPU breakdown, speed target and supported host matrix
-remain open.
+complete discovery with the larger test quota on this host. These
+receipts did not include per-stage accounting. The next measurement
+below adds it on the current AppImage.
 
 The current InvokeAI checkout was clean at
 `64ff2c600f04d220e470fdaeec570bd402af42a7`. Projects read managed
@@ -2110,3 +2110,84 @@ The retained data include the closed databases, a representative
 archive per case and the exact archive inventories. Cleanup released
 2,571,124,736 allocated bytes of owned profiles, scratch and the
 shared package.
+
+### CPU accounting at Home milestones
+
+The `IMAGEGEN_HOME_SCALE_CPU_PHASES=1` opt-in uses the same untouched
+256-Project, 1,024-distinct-Raster fixture and the indexed restart control.
+It records cgroup v2 `cpu.stat` immediately before AppImage spawn, when
+the launcher observes visible Home, on the first visible enabled card,
+and after the observer confirms all 256 exact titles plus two renderer
+frames. It records the observation time and the beginning and end of
+each counter read. The Home snapshot follows CDP process enrollment,
+while the Home observation timestamp precedes that enrollment.
+
+CDP identifies Main and the renderer processes present at Home. The
+probe checks the common bounded scope and samples those process
+identities through `/proc/<pid>/stat`, with the start tick checked at
+each read. Cgroup totals also include KWin, the launcher, test driver
+and other Electron processes. The per-process deltas cover the
+enrolled cohort. The scope residual does not identify I/O or assign
+CPU time to a specific operation inside Main. Indexed restart may
+publish every card in its first observable list.
+
+The first attempt reached Home, then the observer rejected a
+CDP-identified renderer because its Linux command line lacked an exact
+argument token. The application exited normally. The observer now uses
+CDP for the role and Linux for group membership, process identity and
+accounting. Both quotas replay the same stock AppImage bytes.
+
+Fresh InvokeAI `64ff2c600f04d220e470fdaeec570bd402af42a7` sources
+reviewed include `invokeai/frontend/webv2/src/workbench/launchpad/pages/ProjectsPage.tsx`,
+`invokeai/app/api/routers/projects.py::list_projects`,
+`invokeai/app/services/project_records/project_records_default.py::list`,
+`invokeai/app/services/shared/database/queries/projects.py::summaries`
+and `invokeai/app/services/fonts/fonts_default.py::_rescan_directory`.
+InvokeAI displays managed summary rows. Its nearest file-scan comparison
+hashes the bytes before reusing validation. This Studio change instruments
+the existing native Project path in the qualification harness.
+
+The serial runs on the Ryzen 5 7600X used the stock AppImage from
+`afe6436f` (SHA-256
+`9cde9f5536ab892c2cbc0bcc2687f9d693119a91005e9483e0a26126a278967a`).
+Each run used software Wayland, a 4 GiB scope with zero swap and an
+untouched 256-Project startup. The OS file cache was left in place.
+The table uses elapsed seconds and CPU-seconds. For the first window,
+process CPU is cumulative from process creation. The other rows are
+counter deltas between the indicated snapshots.
+
+| Fresh-index observation window | CPU quota | Elapsed | Scope CPU | Main CPU | Tracked renderer CPU |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Spawn → Home | 120% | 2.90 | 3.09 | 1.32 | 0.23 |
+| Home → first 60 cards | 120% | 4.46 | 5.22 | 3.50 | 0.70 |
+| First 60 cards → all 256 | 120% | 13.53 | 15.93 | 10.52 | 3.22 |
+| Spawn → Home | 400% | 2.44 | 3.15 | 1.36 | 0.23 |
+| Home → first 60 cards | 400% | 2.38 | 5.12 | 3.75 | 0.63 |
+| First 60 cards → all 256 | 400% | 6.71 | 13.79 | 9.88 | 2.56 |
+
+Complete fresh discovery took 20.89 s and 11.53 s. From visible Home
+to all cards, Main accounted for 66% and 72% of the respective scope
+CPU deltas. The same windows saw 174 of 180 periods throttled at 120%
+and one of 91 at 400%. On indexed restart the first visible list
+already held all 256 cards. The full readiness boundary was 6.43 s
+and 4.98 s after spawn. The largest Home observation-to-sample offset
+in the four lifetimes was 84 ms.
+
+The first-scan cost is concentrated in Main on this workload.
+The measurements leave the relative cost of archive hashing, parsing,
+validation and index writes open. They also leave the target and
+supported-host matrix open. The historical CPU-quota measurements
+remain a separate pair from a different AppImage revision.
+
+The independent audit matched the actual AppImage ASAR and 42 dist
+members, 512 first-scan archives and their 4,608 ZIP members, the exact
+256 witnesses and 30 migrations in each final SQLite index, and 40
+exited process identities. Both native scopes had no OOM and zero
+swap. The report and package proof are in
+`runs/packaged-home-scale/20261130-cpu-phase-package`. The native
+evidence is under `20261130-r4` and `20261130-r5` in the same suite.
+`20261130-r2` retains the initial observer failure. Closed stores,
+representative archives, sample windows and raw receipts were retained
+before disposing of the temporary profiles and package.
+The shared focused Home, runtime and resource-limit suite passed all
+236 cases.

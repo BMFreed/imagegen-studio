@@ -183,6 +183,7 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
       'review-repair-keyboard',
       'cancel',
       'cancel-keyboard',
+      'cancel-repair-keyboard',
       'corrupt',
       'disk',
       'success',
@@ -192,7 +193,8 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
     mode,
   )
   assert.equal(Boolean(protocolRepair), mode === 'protocol-repair')
-  const cancelKeyboard = mode === 'cancel-keyboard'
+  const cancelRepairKeyboard = mode === 'cancel-repair-keyboard'
+  const cancelKeyboard = mode === 'cancel-keyboard' || cancelRepairKeyboard
   const cancelTransfer = mode === 'cancel' || cancelKeyboard
   const runs = path.join(
     os.userInfo().homedir,
@@ -222,7 +224,7 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
   assert.equal(manifest.requiredFreeBytes, runtimeFloor)
 
   let seededPointer = null
-  if (mode === 'review-repair-keyboard') {
+  if (mode === 'review-repair-keyboard' || cancelRepairKeyboard) {
     // Use a valid pointer shape with an absent owned environment. The real Main
     // status classifies it as needs-repair before any Python lookup can start.
     const runtimeId = 'release-00000000-0000-4000-8000-000000000001'
@@ -236,6 +238,7 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
     await writeFile(filename, JSON.stringify(value) + '\n', { flag: 'wx', mode: 0o600 })
     seededPointer = { value, witness: await readPointerWitness(filename) }
   }
+  const setup = seededPointer ? 'repair' : 'install'
 
   const expectedRoutes = {
     incompatible: [],
@@ -243,6 +246,7 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
     'review-repair-keyboard': [],
     cancel: ['/runtime.zip'],
     'cancel-keyboard': ['/runtime.zip'],
+    'cancel-repair-keyboard': ['/runtime.zip'],
     corrupt: ['/runtime.zip'],
     disk: ['/runtime.zip', '/big-lama.pt'],
     success: ['/runtime.zip', '/big-lama.pt', '/big-lama.pt'],
@@ -373,7 +377,7 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
     stop,
     async observeCanceledRestart({ page }, previousStatus) {
       assert.ok(cancelKeyboard)
-      await waitForRuntimeSetupEntry(page, 'install')
+      await waitForRuntimeSetupEntry(page, setup)
       const status = await getRuntimeSetupStatus(page)
       assert.deepEqual(status, previousStatus)
       const progress = await getRuntimeSetupProgress(page)
@@ -382,7 +386,7 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
         requests.map(({ route }) => route),
         expectedRoutes,
       )
-      await absentSlots(runtime)
+      await absentSlots(runtime, seededPointer)
       await absence(journal)
       await absence(lama)
       await assertIncomplete(cache)
@@ -414,7 +418,6 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
     },
     async run(state) {
       const { page } = state
-      const setup = seededPointer ? 'repair' : 'install'
       const initialStatus = await getRuntimeSetupStatus(page)
       if (seededPointer) {
         assert.deepEqual(initialStatus, {
@@ -470,7 +473,7 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
       if (cancelKeyboard) {
         const { preparePackagedRuntimeSetupCancelKeyboard } =
           await import('./packaged-runtime-setup-keyboard.mjs')
-        keyboard = await preparePackagedRuntimeSetupCancelKeyboard({ root, state })
+        keyboard = await preparePackagedRuntimeSetupCancelKeyboard({ root, state, mode: setup })
       } else {
         await openRuntimeSetupReview(page, setup, review)
         await noConsentWrites()
@@ -544,10 +547,15 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
         assert.equal(request.closed, true)
         assert.equal(request.finished, !cancelTransfer)
       }
-      await absentSlots(runtime)
+      await absentSlots(runtime, seededPointer)
       const status = await getRuntimeSetupStatus(page)
-      assert.equal(status.kind, 'not-installed')
-      assert.equal(status.runtimeId, undefined)
+      if (seededPointer) {
+        assert.deepEqual(status, initialStatus)
+        await waitForRuntimeSetupEntry(page, setup)
+      } else {
+        assert.equal(status.kind, 'not-installed')
+        assert.equal(status.runtimeId, undefined)
+      }
 
       const freeBytesAfter = await freeSpace(runtime)
       let outcome
@@ -639,6 +647,7 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
         outcome,
         requests,
         ...(keyboard ? { keyboard: { cancelFocus, terminalEvents } } : {}),
+        ...(seededPointer ? { seededPointer, initialStatus } : {}),
       }
     },
   }

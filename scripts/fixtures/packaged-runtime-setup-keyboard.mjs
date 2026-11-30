@@ -19,32 +19,33 @@ async function openReviewWithKeyboard(input, opener, scenario) {
   await input.press('Return', `open-${scenario}`)
 }
 
-export async function preparePackagedRuntimeSetupCancelKeyboard({ root, state }) {
+export async function preparePackagedRuntimeSetupCancelKeyboard({ root, state, mode }) {
   const { page } = state
-  const { cancel, confirm, dialog } = runtimeSetupControls(page, 'install')
-  const trace = path.join(root, 'setup-transfer-keyboard.ndjson')
+  const { cancel, confirm, dialog } = runtimeSetupControls(page, mode)
+  const scenario = mode === 'repair' ? 'repair' : 'setup'
+  const trace = path.join(root, `${scenario}-transfer-keyboard.ndjson`)
   await writeFile(trace, '', { flag: 'wx', mode: 0o600 })
   const record = (entry) => appendFile(trace, JSON.stringify(entry) + '\n')
   const input = await connectNativeInput(state, record, root)
   await input.resize(900, 620)
   return {
-    open: (opener) => openReviewWithKeyboard(input, opener, 'setup'),
+    open: (opener) => openReviewWithKeyboard(input, opener, scenario),
     async confirm() {
       await expect(dialog).toHaveAttribute('aria-modal', 'true')
       await expect(cancel).toBeFocused()
       assert.equal(await focusVisible(cancel), true)
-      await input.press('Tab', 'select-install')
+      await input.press('Tab', `select-${mode}`)
       await expect(confirm).toBeFocused()
       assert.equal(await focusVisible(confirm), true)
-      await input.press('Return', 'start-install')
+      await input.press('Return', `start-${mode}`)
     },
     async cancel() {
-      // Observe the handoff from Install before any other key moves focus.
+      // Observe the handoff from confirmation before any other key moves focus.
       await expect(cancel).toBeEnabled()
       await expect(cancel).toBeFocused()
       await expect(cancel).toBeInViewport()
       await page.screenshot({
-        path: path.join(root, 'setup-active-cancel.png'),
+        path: path.join(root, `${scenario}-active-cancel.png`),
         animations: 'disabled',
       })
       // Naive UI draws this button's focus indicator with its state border.

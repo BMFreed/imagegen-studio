@@ -43,7 +43,9 @@ const runtimeSetupControl = process.env.IMAGEGEN_LINUX_PACKAGE_RUNTIME_SETUP_CON
 const runtimeSetupReviewKeyboard = ['review-keyboard', 'review-repair-keyboard'].includes(
   runtimeSetupControl,
 )
-const runtimeSetupCancelKeyboard = runtimeSetupControl === 'cancel-keyboard'
+const runtimeSetupCancelKeyboard = ['cancel-keyboard', 'cancel-repair-keyboard'].includes(
+  runtimeSetupControl,
+)
 const runtimeSetupKeyboard = runtimeSetupReviewKeyboard || runtimeSetupCancelKeyboard
 const protocolRepair = runtimeSetupControl === 'protocol-repair'
 const protocolRepairTrainedFlag = process.env.IMAGEGEN_LINUX_PACKAGE_PROTOCOL_REPAIR_TRAINED
@@ -114,6 +116,7 @@ assert.ok(
   'Use only one private KDE Home recovery mode: DISCARD=1, staging or combined, RECOVER=staging or combined, or UNAVAILABLE=staging.',
 )
 const homeScale = offlineProject === 'home-scale'
+const homeCpuPhases = process.env.IMAGEGEN_HOME_SCALE_CPU_PHASES
 const updatesKeyboard = offlineProject === 'application-updates-keyboard'
 const forceUpdatesAccessibility = ['forced', 'orca-forced'].includes(
   process.env.IMAGEGEN_APPLICATION_UPDATES_ATSPI,
@@ -131,6 +134,10 @@ if (homeScaleSoftwareMode !== undefined) {
     'Use IMAGEGEN_HOME_SCALE_SOFTWARE=1 with the private KDE Home scale session and software Mesa.',
   )
 }
+assert.ok(
+  homeCpuPhases === undefined || (homeCpuPhases === '1' && homeScaleSoftware),
+  'Use IMAGEGEN_HOME_SCALE_CPU_PHASES=1 only with the private software Home scale session.',
+)
 const workspaceChooser = offlineProject === 'workspace-chooser'
 const workspaceAddKeyboardMode = process.env.IMAGEGEN_WORKSPACE_ADD_KEYBOARD
 const workspaceAddKeyboard = workspaceAddKeyboardMode === '1'
@@ -429,6 +436,7 @@ assert.ok(
       'review-repair-keyboard',
       'cancel',
       'cancel-keyboard',
+      'cancel-repair-keyboard',
       'corrupt',
       'disk',
       'success',
@@ -1596,7 +1604,12 @@ async function launch(name, selectedAppImage = appImage, projectArguments = []) 
   } else {
     delete launchEnvironment.IMAGEGEN_PACKAGED_RUNTIME_SETUP_CONFIG
   }
+  if (homeCpuPhases) {
+    const { createHomeCpuProbe } = await import('./fixtures/packaged-home-cpu.mjs')
+    state.homeCpu = createHomeCpuProbe()
+  }
   if (homeScale) state.spawnedAt = performance.now()
+  state.homeCpu?.capture('beforeSpawn', state.spawnedAt)
   state.child = spawn(
     selectedAppImage,
     [
@@ -1671,6 +1684,22 @@ async function launch(name, selectedAppImage = appImage, projectArguments = []) 
     })
   }
   if (homeScale) state.homeVisibleAt = performance.now()
+  if (state.homeCpu) {
+    assert.deepEqual(state.aggregateLimits.groups, [state.homeCpu.evidence.scope])
+    const session = await state.browser.newBrowserCDPSession()
+    try {
+      const { processInfo } = await session.send('SystemInfo.getProcessInfo')
+      const renderers = processInfo.filter(({ type }) => type === 'renderer')
+      assert.ok(renderers.length > 0)
+      state.homeCpuProcesses = [
+        { pid: state.mainPid, role: 'main' },
+        ...renderers.map(({ id }) => ({ pid: id, role: 'renderer' })),
+      ]
+      state.homeCpu.capture('visibleHome', state.homeVisibleAt, state.homeCpuProcesses)
+    } finally {
+      await session.detach()
+    }
+  }
   if (modelInstallCrash && state.name === 'first') {
     const [check] = state.checks
     state.modelInstallFaultAuthority = await privateInstallMainFault(state, check, 'verify')
@@ -2666,7 +2695,7 @@ try {
             }
             await closeNormally(state)
             if (runtimeSetupCancelKeyboard) {
-              const reopened = await launch('cancel-keyboard-restarted')
+              const reopened = await launch(`${runtimeSetupControl}-restarted`)
               let restarted
               try {
                 restarted = await setupControl.observeCanceledRestart(reopened, result.status)
@@ -2932,7 +2961,9 @@ try {
                   ? 'Actual fused AppImage through public CivitAI Preview, exact file choice and Cancel with real ModelService and SQLite.'
                   : runtimeSetupKeyboard
                     ? runtimeSetupCancelKeyboard
-                      ? 'Qualification AppImage cancels an active signed Setup transfer by native keyboard and reopens without an installed runtime.'
+                      ? runtimeSetupControl === 'cancel-repair-keyboard'
+                        ? 'Qualification AppImage cancels an active signed Repair transfer by native keyboard and reopens with the preserved needs-repair status.'
+                        : 'Qualification AppImage cancels an active signed Setup transfer by native keyboard and reopens without an installed runtime.'
                       : `Qualification AppImage reviews signed ${runtimeSetupControl === 'review-repair-keyboard' ? 'Repair' : 'Setup'} metadata and dismisses by native keyboard in private software-rendered KDE Wayland.`
                     : runtimeSetupControl
                       ? 'Actual fused qualification AppImage through reviewed Setup with existing runtime owners and isolated loopback transfer.'
