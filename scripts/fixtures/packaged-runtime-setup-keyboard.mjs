@@ -8,36 +8,46 @@ import { expect } from '@playwright/test'
 import { connectNativeInput } from './packaged-home-recovery-keyboard.mjs'
 import { waitForRuntimeSetupEntry } from './packaged-runtime-setup-ui.mjs'
 
-export async function runPackagedRuntimeSetupKeyboard({ root, state, review, noConsentWrites }) {
+export async function runPackagedRuntimeSetupKeyboard({
+  root,
+  state,
+  review,
+  mode = 'install',
+  noConsentWrites,
+}) {
+  assert.ok(mode === 'install' || mode === 'repair')
+  const repair = mode === 'repair'
+  const scenario = repair ? 'repair' : 'setup'
   const page = state.page
-  const trace = path.join(root, 'setup-review-keyboard.ndjson')
+  const trace = path.join(root, `${scenario}-review-keyboard.ndjson`)
   await writeFile(trace, '', { flag: 'wx', mode: 0o600 })
   const record = (entry) => appendFile(trace, JSON.stringify(entry) + '\n')
   const screenshot = (name) =>
-    page.screenshot({ path: path.join(root, `setup-${name}.png`), animations: 'disabled' })
-  const title = 'Set up image generation'
+    page.screenshot({ path: path.join(root, `${scenario}-${name}.png`), animations: 'disabled' })
+  const title = repair ? 'Repair image generation' : 'Set up image generation'
+  const confirmName = repair ? 'Repair' : 'Install'
   const dialog = page.getByRole('dialog', { name: title, exact: true })
   const cancel = dialog.getByRole('button', { name: 'Cancel', exact: true })
-  const install = dialog.getByRole('button', { name: 'Install', exact: true })
-  const opener = await waitForRuntimeSetupEntry(page, 'install')
+  const confirm = dialog.getByRole('button', { name: confirmName, exact: true })
+  const opener = await waitForRuntimeSetupEntry(page, mode)
   const focused = (locator) => locator.evaluate((element) => element.matches(':focus-visible'))
   const input = await connectNativeInput(state, record, root)
 
   async function openReview() {
     for (let index = 0; index < 35 && !(await focused(opener)); index++) {
-      await input.press('Tab', 'reach-setup')
+      await input.press('Tab', `reach-${scenario}`)
     }
     await expect(opener).toBeFocused()
     assert.equal(await focused(opener), true)
-    await input.press('Return', 'open-setup')
+    await input.press('Return', `open-${scenario}`)
     await expect(dialog).toBeVisible()
-    await expect(install).toBeEnabled()
+    await expect(confirm).toBeEnabled()
     await expect(dialog.getByText(review.releaseId, { exact: true })).toBeVisible()
     await expect(dialog.getByRole('button')).toHaveCount(2)
     await noConsentWrites()
   }
 
-  async function returnedToSetup(choice) {
+  async function returnedToOpener(choice) {
     await expect(dialog).toBeHidden()
     await expect(opener).toBeEnabled()
     await expect(opener).toBeFocused()
@@ -78,7 +88,7 @@ export async function runPackagedRuntimeSetupKeyboard({ root, state, review, noC
     }
 
     const geometry = await Promise.all(
-      [cancel, install].map((button) =>
+      [cancel, confirm].map((button) =>
         button.evaluate((element) => {
           const { x, y, width, height } = element.getBoundingClientRect()
           return {
@@ -102,9 +112,9 @@ export async function runPackagedRuntimeSetupKeyboard({ root, state, review, noC
     assert.equal(await focused(cancel), true)
     const dwell = []
     for (const [key, expected] of [
-      ['Tab', 'Install'],
+      ['Tab', confirmName],
       ['Tab', 'Cancel'],
-      ['shift+Tab', 'Install'],
+      ['shift+Tab', confirmName],
       ['shift+Tab', 'Cancel'],
     ]) {
       const after = await input.press(key, 'review-focus-cycle')
@@ -115,11 +125,11 @@ export async function runPackagedRuntimeSetupKeyboard({ root, state, review, noC
     }
     await screenshot('review-focus-900x620')
     await input.press('Escape', 'dismiss-escape')
-    const escape = await returnedToSetup('escape')
+    const escape = await returnedToOpener('escape')
     await openReview()
     await expect(cancel).toBeFocused()
     await input.press('Return', 'dismiss-cancel')
-    const canceled = await returnedToSetup('cancel')
+    const canceled = await returnedToOpener('cancel')
 
     return { accessibility, geometry, dwell, escape, canceled }
   } catch (error) {

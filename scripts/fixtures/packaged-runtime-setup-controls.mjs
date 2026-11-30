@@ -2,7 +2,16 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { constants, createReadStream } from 'node:fs'
-import { lstat, readFile, readdir, readlink, realpath, statfs, writeFile } from 'node:fs/promises'
+import {
+  lstat,
+  mkdir,
+  readFile,
+  readdir,
+  readlink,
+  realpath,
+  statfs,
+  writeFile,
+} from 'node:fs/promises'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
@@ -67,9 +76,30 @@ async function freeSpace(directory) {
   return Number(volume.bavail * volume.bsize)
 }
 
-async function absentSlots(runtime) {
+async function readPointerWitness(filename) {
+  const info = await lstat(filename, { bigint: true })
+  assert.ok(info.isFile() && info.nlink === 1n && info.uid === BigInt(process.getuid()))
+  assert.equal(await realpath(filename), filename)
+  assert.ok(info.size > 0n && info.size <= 16n * 1024n)
+  const bytes = await readFile(filename)
+  assert.equal(BigInt(bytes.length), info.size)
+  return {
+    dev: String(info.dev),
+    ino: String(info.ino),
+    mode: Number(info.mode & 0o777n),
+    sha256: sha(bytes),
+    sizeBytes: bytes.length,
+  }
+}
+
+async function absentSlots(runtime, seededPointer = null) {
+  const pointer = path.join(runtime, 'current-runtime.json')
+  if (seededPointer) {
+    assert.deepEqual(await readPointerWitness(pointer), seededPointer.witness)
+  } else {
+    await absence(pointer)
+  }
   for (const name of [
-    'current-runtime.json',
     '.igs-runtime-install.claim.json',
     '.igs-runtime-install-recovery.claim.json',
   ]) {
@@ -149,6 +179,7 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
     [
       'incompatible',
       'review-keyboard',
+      'review-repair-keyboard',
       'cancel',
       'corrupt',
       'disk',
@@ -186,9 +217,26 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
   assert.equal(transport.entryCount, manifest.files.length)
   assert.equal(manifest.requiredFreeBytes, runtimeFloor)
 
+  let seededPointer = null
+  if (mode === 'review-repair-keyboard') {
+    // Use a valid pointer shape with an absent owned environment. The real Main
+    // status classifies it as needs-repair before any Python lookup can start.
+    const runtimeId = 'release-00000000-0000-4000-8000-000000000001'
+    const value = {
+      schemaVersion: 1,
+      runtimeId,
+      pythonExecutable: path.join(runtime, 'environments', runtimeId, 'bin', 'python'),
+    }
+    await mkdir(runtime, { recursive: true, mode: 0o700 })
+    const filename = path.join(runtime, 'current-runtime.json')
+    await writeFile(filename, JSON.stringify(value) + '\n', { flag: 'wx', mode: 0o600 })
+    seededPointer = { value, witness: await readPointerWitness(filename) }
+  }
+
   const expectedRoutes = {
     incompatible: [],
     'review-keyboard': [],
+    'review-repair-keyboard': [],
     cancel: ['/runtime.zip'],
     corrupt: ['/runtime.zip'],
     disk: ['/runtime.zip', '/big-lama.pt'],
@@ -344,23 +392,32 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
     },
     async run(state) {
       const { page } = state
-      const setup = 'install'
+      const setup = seededPointer ? 'repair' : 'install'
       const initialStatus = await getRuntimeSetupStatus(page)
-      assert.equal(initialStatus.kind, 'not-installed')
-      await absentSlots(runtime)
+      if (seededPointer) {
+        assert.deepEqual(initialStatus, {
+          detail: 'The installed runtime metadata or Python executable is missing or invalid.',
+          kind: 'needs-repair',
+          profile: 'linux-nvidia',
+        })
+      } else {
+        assert.equal(initialStatus.kind, 'not-installed')
+      }
+      await absentSlots(runtime, seededPointer)
       const review = expectedReview(transport)
       const noConsentWrites = async () => {
         assert.deepEqual(requests, [])
         assert.equal((await getRuntimeSetupProgress(page)).operation, null)
         assert.deepEqual(await readdir(downloads), [])
-        await absentSlots(runtime)
+        await absentSlots(runtime, seededPointer)
         await absence(journal)
         await absence(lama)
       }
-      if (mode === 'review-keyboard') {
+      if (mode === 'review-keyboard' || mode === 'review-repair-keyboard') {
         const { runPackagedRuntimeSetupKeyboard } =
           await import('./packaged-runtime-setup-keyboard.mjs')
         const progress = await getRuntimeSetupProgress(page)
+        if (seededPointer) assert.deepEqual(progress, { operation: null, revision: 0 })
         const assertPristine = async () => {
           await noConsentWrites()
           assert.deepEqual(await getRuntimeSetupProgress(page), progress)
@@ -371,12 +428,21 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
           root,
           state,
           review,
+          mode: setup,
           noConsentWrites: assertPristine,
         })
         const status = await getRuntimeSetupStatus(page)
         assert.deepEqual(status, initialStatus)
         await assertPristine()
-        return { mode, review, keyboard, status, progress, requests }
+        return {
+          mode,
+          review,
+          keyboard,
+          status,
+          progress,
+          requests,
+          ...(seededPointer ? { seededPointer, initialStatus } : {}),
+        }
       }
       await openRuntimeSetupReview(page, setup, review)
       await noConsentWrites()

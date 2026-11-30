@@ -213,6 +213,46 @@ the original outer check receipt. No executed outcome or raw payload was lost.
 The subsequent full membership/byte audit and exact disposal completed. This
 finalization incident is not a semantic RED or independent audit.
 
+### Native keyboard dismissal from Repair
+
+On Studio `1cc0040e`, `review-repair-keyboard` used the same signed test
+publisher and started from a private `current-runtime.json` pointing
+at a deliberately absent runtime slot. Main reported `needs-repair`
+before and after the review. The renderer opened **Repair image
+generation**, exposed a named modal dialog, and kept both actions
+inside the 900×620 viewport.
+
+Nineteen trusted keyboard events reached Repair, visited both actions
+in both Tab directions, then dismissed the review by Escape and by
+keyboard Cancel. Each dismissal returned visible focus and the
+two-pixel outline to Repair. The pointer kept its bytes and inode
+through both actions. There was no transfer, setup operation, new slot,
+claim, journal or worker log. AppImage exited normally. The signed
+qualification bundle SHA-256 is
+`47e1e5fb4e147b95742c75bb8b0c279f1fcf65f7eeed2772d9997bbebdc5029e`.
+
+Fresh reads of InvokeAI `64ff2c600f04d220e470fdaeec570bd402af42a7`
+covered `invokeai/app/run_app.py`, `invokeai/app/util/startup_utils.py`,
+and the model installation owner and callers under
+`invokeai/app/api/routers/model_manager.py` and
+`invokeai/app/services/model_install/model_install_default.py`.
+Invoke Launcher `c267bdb439519216b277a7a8c6ad408b9d79efce` routes repair
+through `src/renderer/features/InstallFlow/state.ts` and
+`src/main/install-manager.ts`. The new lane uses Studio's existing
+Repair review. Its boundary is keyboard dismissal and preservation of
+the test runtime pointer before consent.
+
+Receipts are under
+`runs/packaged-runtime-setup/20261130-repair-keyboard-r1`.
+The first attempt stopped at the private launcher's scenario allowlist
+before starting AppImage. Its logs are under `launcher-admission-failure`.
+Independent readback checked the raw ASAR and all 42 production members,
+the qualification entry point, both signed metadata envelopes, the exact
+pointer, the 30 SQLite migrations and ten exited AppImage processes.
+The package preparer checked the pinned transfer bodies by hash. The
+native review made no artifact request. The focused runtime, Project
+catalog and packaging suite passed all 281 tests.
+
 ## Focus when Setup starts
 
 In the production renderer with a controlled runtime IPC peer, Tab and Enter

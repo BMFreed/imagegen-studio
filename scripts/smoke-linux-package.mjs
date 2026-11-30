@@ -40,7 +40,9 @@ import {
 const execute = promisify(execFile)
 const trainedFixture = process.env.IMAGEGEN_LINUX_PACKAGE_TRAINED_FIXTURE
 const runtimeSetupControl = process.env.IMAGEGEN_LINUX_PACKAGE_RUNTIME_SETUP_CONTROL
-const runtimeSetupReviewKeyboard = runtimeSetupControl === 'review-keyboard'
+const runtimeSetupReviewKeyboard = ['review-keyboard', 'review-repair-keyboard'].includes(
+  runtimeSetupControl,
+)
 const protocolRepair = runtimeSetupControl === 'protocol-repair'
 const protocolRepairTrainedFlag = process.env.IMAGEGEN_LINUX_PACKAGE_PROTOCOL_REPAIR_TRAINED
 const protocolRepairTrained = protocolRepairTrainedFlag === '1'
@@ -422,6 +424,7 @@ assert.ok(
     ([
       'incompatible',
       'review-keyboard',
+      'review-repair-keyboard',
       'cancel',
       'corrupt',
       'disk',
@@ -2902,7 +2905,7 @@ try {
                 : noobaiPreview
                   ? 'Actual fused AppImage through public CivitAI Preview, exact file choice and Cancel with real ModelService and SQLite.'
                   : runtimeSetupReviewKeyboard
-                    ? 'Qualification AppImage reviews signed Setup metadata and dismisses by native keyboard in private software-rendered KDE Wayland.'
+                    ? `Qualification AppImage reviews signed ${runtimeSetupControl === 'review-repair-keyboard' ? 'Repair' : 'Setup'} metadata and dismisses by native keyboard in private software-rendered KDE Wayland.`
                     : runtimeSetupControl
                       ? 'Actual fused qualification AppImage through reviewed Setup with existing runtime owners and isolated loopback transfer.'
                       : trainedGeneration

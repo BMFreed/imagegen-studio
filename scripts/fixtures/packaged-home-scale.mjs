@@ -680,6 +680,134 @@ async function observeProgressiveSearch(home, root, files) {
   return receipt
 }
 
+async function observeProgressiveNavigation(home, root, files, workspace) {
+  const page = home.page()
+  const nav = home.getByRole('complementary', { exact: true, name: 'Workspace navigation' })
+  const aggregate = nav.getByRole('button', { exact: true, name: 'Projects' })
+  const folder = nav.getByRole('button', { name: /^Uncategorized\s+\d+$/ })
+  const search = home.getByRole('textbox', { exact: true, name: 'Search projects' })
+  const query = 'Scale Project 0'
+  const readState = () =>
+    home.evaluate(
+      (element, { gridSelectionButtons, workspaceDirectory }) => {
+        const nav = element.querySelector('[aria-label="Workspace navigation"]')
+        const aggregate = Array.from(nav.querySelectorAll('button.workspace-select')).find(
+          (button) => button.textContent.trim() === 'Projects',
+        )
+        const workspace = Array.from(nav.querySelectorAll('button[title]')).find(
+          (button) => button.title === workspaceDirectory,
+        )
+        const cards = Array.from(element.querySelectorAll(gridSelectionButtons))
+        const inspector = element.querySelector('[aria-label="Project inspector"]')
+        return {
+          aggregatePressed: aggregate?.getAttribute('aria-pressed'),
+          workspacePressed: workspace?.getAttribute('aria-pressed'),
+          heading: element.querySelector('.browser-heading h1')?.textContent.trim(),
+          busy:
+            element
+              .querySelector('button[aria-label="Refresh projects"]')
+              ?.getAttribute('aria-busy') === 'true',
+          query: element.querySelector('input[aria-label="Search projects"]')?.value,
+          labels: cards.map((card) => card.getAttribute('aria-label')).sort(),
+          selected: cards
+            .filter((card) => card.getAttribute('aria-pressed') === 'true')
+            .map((card) => ({
+              label: card.getAttribute('aria-label'),
+              projectId: card.closest('[data-project-id]')?.getAttribute('data-project-id'),
+            })),
+          inspectorTitle: inspector?.querySelector('.inspector-header h2')?.textContent.trim(),
+          inspectorEmpty: Boolean(
+            inspector?.querySelector('.inspector-empty')?.getClientRects().length,
+          ),
+        }
+      },
+      { gridSelectionButtons, workspaceDirectory: workspace.directoryPath },
+    )
+  const receipt = { initial: await readState(), routes: [] }
+  const inconclusive = (reason) => Object.assign(receipt, { outcome: 'INCONCLUSIVE', reason })
+  try {
+    const { initial } = receipt
+    if (!initial.busy || initial.labels.length >= files.length) {
+      inconclusive('The first selectable card was sampled after the partial catalog boundary.')
+    } else {
+      assert.equal(initial.heading, 'Projects')
+      assert.equal(initial.aggregatePressed, 'true')
+      assert.equal(initial.workspacePressed, 'false')
+      assert.equal(initial.labels.length, 60)
+      assert.equal(new Set(initial.labels).size, initial.labels.length)
+      assert.ok(files.every(({ title }) => title.includes(query)))
+      const expected = new Set(files.map(({ title }) => `Select ${title}`))
+      assert.ok(initial.labels.every((label) => expected.has(label)))
+      await search.fill(query)
+      const card = home.getByRole('button', { exact: true, name: initial.labels[0] })
+      const selected = files.find(({ title }) => `Select ${title}` === initial.labels[0])
+      await card.click()
+      await framePair(page)
+      receipt.selection = {
+        projectId: selected.id,
+        title: selected.title,
+        state: await readState(),
+      }
+      const selectedState = receipt.selection.state
+      if (!selectedState.busy || selectedState.labels.length >= files.length) {
+        inconclusive('The catalog settled before the selection and route transitions.')
+      } else {
+        assert.deepEqual(selectedState.labels, initial.labels)
+        assert.equal(selectedState.query, query)
+        assert.deepEqual(selectedState.selected, [
+          { label: initial.labels[0], projectId: selected.id },
+        ])
+        assert.equal(selectedState.inspectorTitle, selected.title)
+        assert.equal(selectedState.inspectorEmpty, false)
+        await expect(folder).toHaveAttribute('title', workspace.directoryPath)
+        for (const [route, button] of [
+          [workspace.displayName, folder],
+          ['Projects', aggregate],
+        ]) {
+          const before = await readState()
+          if (!before.busy || before.labels.length >= files.length) {
+            inconclusive(`The catalog settled before navigating to ${route}.`)
+            break
+          }
+          const start = performance.now()
+          await button.click()
+          await framePair(page)
+          const after = await readState()
+          receipt.routes.push({ route, ms: performance.now() - start, before, after })
+          if (!after.busy || after.labels.length >= files.length) {
+            inconclusive(`The catalog settled before the new ${route} route could be sampled.`)
+            break
+          }
+          assert.equal(after.heading, route)
+          assert.equal(after.aggregatePressed, String(route === 'Projects'))
+          assert.equal(after.workspacePressed, String(route !== 'Projects'))
+          assert.deepEqual(after.labels, initial.labels)
+          assert.equal(after.query, query)
+          assert.deepEqual(after.selected, [])
+          assert.equal(after.inspectorTitle, undefined)
+          assert.equal(after.inspectorEmpty, true)
+        }
+        if (receipt.outcome === undefined) {
+          receipt.outcome = 'PASS'
+        }
+        if ((await readState()).aggregatePressed === 'false') {
+          await aggregate.click()
+        }
+      }
+      await search.fill('')
+    }
+  } catch (error) {
+    await writeJson(root, 'progressive-navigation.json', {
+      ...receipt,
+      outcome: 'FAIL',
+      error: error.message,
+    })
+    throw error
+  }
+  await writeJson(root, 'progressive-navigation.json', receipt)
+  return receipt
+}
+
 async function measureHome(
   state,
   root,
@@ -690,6 +818,7 @@ async function measureHome(
   earlyPreview,
   thumbnailCheck,
   progressiveSearch,
+  progressiveWorkspace,
 ) {
   const { page } = state
   const visibleAt = state.homeVisibleAt ?? performance.now()
@@ -710,7 +839,7 @@ async function measureHome(
     await framePair(page)
     return performance.now()
   }
-  const defaultCardsReady = progressiveSearch ? null : observeAllCards()
+  const defaultCardsReady = progressiveSearch || progressiveWorkspace ? null : observeAllCards()
   const firstCardObserved = measureFirstCard
     ? cards
         .and(grid.locator('button:enabled:visible'))
@@ -739,23 +868,34 @@ async function measureHome(
   const progressiveSearchObserved = progressiveSearch
     ? firstCardObserved.then(() => observeProgressiveSearch(home, root, files))
     : null
-  const cardsReady = progressiveSearchObserved
-    ? progressiveSearchObserved.then(observeAllCards)
-    : defaultCardsReady
+  const progressiveNavigationObserved = progressiveWorkspace
+    ? firstCardObserved.then(() =>
+        observeProgressiveNavigation(home, root, files, progressiveWorkspace),
+      )
+    : null
+  const progressiveObservation = progressiveSearchObserved ?? progressiveNavigationObserved
+  const cardsReady = progressiveObservation?.then(observeAllCards) ?? defaultCardsReady
   const firstThumbnailObserved = thumbnailTiming
     ? observeFirstLayeredThumbnail(page, grid, files).then((observation) => ({
         ...observation,
         ms: performance.now() - spawnAt,
       }))
     : null
-  const [cardsReadyAt, firstCard, earlyPreviewResult, firstThumbnail, progressiveSearchResult] =
-    await Promise.all([
-      cardsReady,
-      firstCardObserved,
-      earlyPreviewObserved,
-      firstThumbnailObserved,
-      progressiveSearchObserved,
-    ])
+  const [
+    cardsReadyAt,
+    firstCard,
+    earlyPreviewResult,
+    firstThumbnail,
+    progressiveSearchResult,
+    progressiveNavigationResult,
+  ] = await Promise.all([
+    cardsReady,
+    firstCardObserved,
+    earlyPreviewObserved,
+    firstThumbnailObserved,
+    progressiveSearchObserved,
+    progressiveNavigationObserved,
+  ])
   if (firstCard) {
     assert.ok(files.some(({ title }) => firstCard.name === `Select ${title}`))
   }
@@ -889,6 +1029,7 @@ async function measureHome(
   return {
     ...(cardThumbnails && { cardThumbnails }),
     ...(progressiveSearchResult && { progressiveSearch: progressiveSearchResult }),
+    ...(progressiveNavigationResult && { progressiveNavigation: progressiveNavigationResult }),
     checks: {
       cardCount: count,
       cardNamesMatch: true,
@@ -1047,6 +1188,7 @@ export async function runPackagedHomeScale({
   const earlyPreview = process.env.IMAGEGEN_HOME_SCALE_EARLY_PREVIEW
   const earlyOpen = process.env.IMAGEGEN_HOME_SCALE_EARLY_OPEN
   const progressiveSearch = process.env.IMAGEGEN_HOME_SCALE_PROGRESSIVE_SEARCH
+  const progressiveNavigation = process.env.IMAGEGEN_HOME_SCALE_PROGRESSIVE_NAVIGATION
   assert.ok(
     layered256 ||
       (cardThumbnails && countArgument === '128') ||
@@ -1089,6 +1231,18 @@ export async function runPackagedHomeScale({
         earlyPreview === undefined &&
         process.env.IMAGEGEN_HOME_SCALE_REFRESH_CONTROL === undefined),
     'Use shared or distinct thumbnail timing on the 256-Project single layered workload without other timing or refresh controls.',
+  )
+  assert.ok(
+    progressiveNavigation === undefined ||
+      (progressiveNavigation === '1' &&
+        singleDistinct &&
+        layered256 &&
+        earlyOpen === undefined &&
+        earlyPreview === undefined &&
+        progressiveSearch === undefined &&
+        thumbnailTiming === undefined &&
+        process.env.IMAGEGEN_HOME_SCALE_REFRESH_CONTROL === undefined),
+    'Use IMAGEGEN_HOME_SCALE_PROGRESSIVE_NAVIGATION=1 only with the 256-Project single layered workload without other timing or refresh controls.',
   )
   assert.ok(process.env.IMAGEGEN_CHOOSER_KWIN_PID, 'Use the isolated native KWin session.')
   const projectCount = Number(countArgument)
@@ -1256,6 +1410,7 @@ export async function runPackagedHomeScale({
                 }
               : undefined,
             progressiveSearch === '1' && name === 'first-index',
+            progressiveNavigation === '1' && name === 'first-index' ? workspaces[0] : undefined,
           )
       if (linked && !openDuringDiscovery) {
         measured.navigation = await measureWorkspaceNavigation(state, root, workspaces, files)
@@ -1329,6 +1484,10 @@ export async function runPackagedHomeScale({
       ...(progressiveSearch === '1' && {
         progressiveSearch:
           'Opt-in first-index interaction. A later fixture title is searched while the first results are visible. This interaction is separate from an untouched startup timing sample.',
+      }),
+      ...(progressiveNavigation === '1' && {
+        progressiveNavigation:
+          'Opt-in first-index interaction. Both workspace routes are observed while discovery stays busy. Each sample is before the action through two renderer frames and an atomic state read.',
       }),
       initialList:
         'Exact rendered card names followed by two renderer frames, before native resize',

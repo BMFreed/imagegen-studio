@@ -2010,6 +2010,44 @@ under the isolated Wayland launcher. The opt-in records
 `progressive-search.json` and reports an inconclusive early phase if
 discovery settles before a pending miss can be observed.
 
+### Switch between Projects and its workspace during first discovery
+
+The stock AppImage from `1cc0040e` ran
+`IMAGEGEN_HOME_SCALE_PROGRESSIVE_NAVIGATION=1` with 256 Projects and
+1,024 distinct Raster bodies in one ext4 workspace. Its SHA-256 was
+`84896a666bbbdf112933de831f78ff366da2ca8033b53e2fb6f33dfef08bc0c3`.
+The fixture ran in private software-rendered KDE Wayland with a 120%
+CPU quota, 4 GiB memory and zero swap.
+
+While the catalog showed its first 60 checked cards, the fixture entered
+a nonempty search, selected an exact card and verified its Inspector.
+It switched to **Uncategorized** and then back to **Projects**. Both
+post-transition snapshots had the correct heading and pressed route,
+the same 60 card labels, the existing search and an empty Inspector.
+**Refresh projects** was still busy in both snapshots. Time from click
+to readback after two frames was 395 ms and 327 ms respectively. These
+are observations on this host, including the fixture's readback.
+All 256 exact Projects appeared after the scan and on indexed restart.
+Both applications exited normally and every fixture archive stayed exact.
+
+Fresh InvokeAI `64ff2c600f04d220e470fdaeec570bd402af42a7` reads covered
+`invokeai/frontend/webv2/src/workbench/launchpad/pages/{HomePage,ProjectsPage}.tsx`,
+`launchpad/projects/{ProjectsBrowser.tsx,projectLibraryView.ts}`,
+`workbench/projects/{library,api}.ts` and
+`invokeai/app/api/routers/projects.py` through
+`services/project_records/project_records_default.py` and
+`services/shared/database/queries/projects.py`. InvokeAI derives the
+displayed rows from its managed summaries. This fixture drives Studio's
+existing route selection while Main validates portable archives.
+
+The exact route snapshots and the two lifetimes are retained in
+`runs/packaged-home-scale/20261130-r1`. An earlier attempt at
+`20261130-nav-r1` stopped at the artifact name guard before AppImage
+launch. Independent readback checked 42 embedded members, all 256
+archives and 2,304 ZIP members, the final closed index and 20 exited
+AppImage processes. The first lifetime database is represented by
+its recorded hash. This run does not set a catalog performance target.
+
 ### Complete discovery under two CPU quotas on Ryzen
 
 The current Ryzen 5 7600X host ran the ordinary startup fixture with

@@ -109,7 +109,7 @@ def start_private_session(command):
                     or (scenario is None and
                         os.environ.get('IMAGEGEN_LINUX_PACKAGE_NOOBAI_COMPONENT_REMOVE') == 'keyboard')
                     or (scenario is None and os.environ.get('IMAGEGEN_LINUX_PACKAGE_RUNTIME_SETUP_CONTROL')
-                        == 'review-keyboard'))
+                        in ('review-keyboard', 'review-repair-keyboard')))
         if (scenario not in ('home-recovery-keyboard', 'model-install-history', 'trash', 'home-scale',
                              'workspace-trash-restore', 'application-updates-keyboard')
                 and not opted_in):

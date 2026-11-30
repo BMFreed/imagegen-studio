@@ -185,6 +185,11 @@ environment and remaining limits, and update the current stage and next run.
         and Cancel. The returned outline measures 8.07:1 against the button
         fill. Browser controls also cover Repair and retained focus on Help.
         [Setup and Repair keyboard result](./phase-5-runtime-setup-ui-research.md#keyboard-dismissal-and-focus-return)
+  - [x] A qualification AppImage opened signed Repair Review from a
+        private pointer to a missing runtime. Tab stayed in the modal.
+        Escape and Cancel restored visible focus to Repair and kept the
+        pointer exact, with no transfer, install operation or worker.
+        [Native Repair keyboard result](./phase-5-runtime-setup-ui-research.md#native-keyboard-dismissal-from-repair)
   - [x] Starting Setup from the keyboard in Chromium gives the enabled
         Cancel button visible focus. Enter sends one cancellation for that
         operation. The sampled outline contrasts 9.03:1 with its surround.
@@ -368,6 +373,12 @@ environment and remaining limits, and update the current stage and next run.
         query found the exact Project at completion. An absent name showed
         the settled empty state, and all 256 Projects survived cold restart.
         [Search during first discovery](./phase-5-packaged-home-scale-research.md#search-during-first-discovery)
+  - [x] Both Projects and Uncategorized were selectable while the first
+        60 verified cards were visible and the initial scan was busy.
+        Switching preserved the search and the exact cards and cleared
+        the Inspector. All 256 Projects appeared after discovery and
+        after cold restart.
+        [Navigation during first discovery](./phase-5-packaged-home-scale-research.md#switch-between-projects-and-its-workspace-during-first-discovery)
   - [x] Measured ordinary launch on the current Ryzen host with the same
         AppImage and 256-Project fixture at two test CPU quotas. All
         cards appeared in 21.92 s and 12.83 s from a fresh index, and
