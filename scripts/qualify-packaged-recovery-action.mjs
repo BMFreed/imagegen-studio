@@ -46,6 +46,7 @@ assert.ok(
           '--kde-save',
           '--kde-save-after-replace',
           '--kde-save-cache-loss',
+          '--kde-save-cache-loss-keyboard',
           '--kde-save-current',
           '--kde-save-current-feed-error',
           '--kde-save-current-offline',
@@ -73,7 +74,8 @@ const kdeSaveCurrent =
   kdeSaveCurrentStale ||
   kdeRetireCurrent
 const kdeSaveOccupied = rest[0] === '--kde-save-occupied'
-const kdeSaveCacheLoss = rest[0] === '--kde-save-cache-loss'
+const kdeSaveCacheLossKeyboard = rest[0] === '--kde-save-cache-loss-keyboard'
+const kdeSaveCacheLoss = rest[0] === '--kde-save-cache-loss' || kdeSaveCacheLossKeyboard
 const kdeSaveDownloadRetry = rest[0] === '--kde-save-download-retry'
 const kdeSaveDefault =
   rest[0] === '--kde-save-default' ||
@@ -2728,6 +2730,17 @@ async function exerciseRecoveryAction() {
       }
     : null
   if (cacheLoss) report.cacheLoss = cacheLoss
+  let cacheLossInput
+  if (kdeSaveCacheLossKeyboard) {
+    const { connectNativeInput } = await import('./fixtures/packaged-home-recovery-keyboard.mjs')
+    cacheLoss.keyboard = { events: [] }
+    cacheLossInput = await connectNativeInput(
+      old,
+      (event) => cacheLoss.keyboard.events.push(event),
+      run,
+    )
+    await cacheLossInput.resize(900, 620)
+  }
   const firstSaveResult = occupied
     ? {
         error: { code: 'APPLICATION_UPDATE_RECOVERY_DESTINATION_EXISTS', message: conflictMessage },
@@ -2749,24 +2762,44 @@ async function exerciseRecoveryAction() {
     const confirmExistingRecovery = occupied !== null && destination === occupiedPath
     const focusAttempt = saveFocus ? { destination: destination !== null } : null
     if (focusAttempt) saveFocus.attempts.push(focusAttempt)
+    let trigger = save
+    if (cacheLossInput) {
+      trigger = {
+        async click() {
+          for (let hop = 0; hop < 12; hop++) {
+            if (
+              await save.evaluate(
+                (button) => button === document.activeElement && button.matches(':focus-visible'),
+              )
+            ) {
+              break
+            }
+            await cacheLossInput.press('Tab', 'select-recovery-save')
+          }
+          await expect(save).toBeFocused()
+          assert.equal((await readRecoveryFocus(first)).focusVisible, true)
+          await cacheLossInput.press('Return', 'choose-recovery-path')
+        },
+      }
+    } else if (focusAttempt) {
+      trigger = {
+        async click() {
+          const check = updates.getByRole('button', { name: 'Check again', exact: true })
+          await check.focus()
+          for (let hop = 0; hop < 3; hop++) {
+            await first.keyboard.press('Tab')
+            if (await save.evaluate((button) => button === document.activeElement)) break
+          }
+          await expect(save).toBeFocused()
+          focusAttempt.before = await readRecoveryFocus(first)
+          await first.keyboard.press('Enter')
+        },
+      }
+    }
     const choice = await driveKdeSaveChooser({
       state: old,
       destination,
-      trigger: focusAttempt
-        ? {
-            async click() {
-              const check = updates.getByRole('button', { name: 'Check again', exact: true })
-              await check.focus()
-              for (let hop = 0; hop < 3; hop++) {
-                await first.keyboard.press('Tab')
-                if (await save.evaluate((button) => button === document.activeElement)) break
-              }
-              await expect(save).toBeFocused()
-              focusAttempt.before = await readRecoveryFocus(first)
-              await first.keyboard.press('Enter')
-            },
-          }
-        : save,
+      trigger,
       windowTitle: 'Save Recovery AppImage',
       acceptDefault: kdeSaveDefault && destination === newPath,
       confirmExistingRecovery,
@@ -2826,9 +2859,26 @@ async function exerciseRecoveryAction() {
     assert.deepEqual(await retainedState(), retained)
     assert.equal(await hash(project), projectSha)
     assert.equal(requests.length, downloadRequests)
+    const retryDownload = updates.getByRole('button', { name: 'Retry download', exact: true })
+    if (cacheLossInput) {
+      await expect
+        .poll(async () => {
+          cacheLoss.keyboard.retryFocus = await readRecoveryFocus(first)
+          return cacheLoss.keyboard.retryFocus
+        })
+        .toMatchObject({
+          tag: 'BUTTON',
+          name: 'Retry download',
+          inDialog: true,
+          focusVisible: true,
+          disabled: false,
+          windowFocused: true,
+          outline: { style: 'solid', width: '2px' },
+        })
+    }
     await first.screenshot({ path: path.join(run, 'recovery-download-lost.png') })
-
-    await updates.getByRole('button', { name: 'Retry download', exact: true }).click()
+    if (cacheLossInput) await cacheLossInput.press('Return', 'retry-recovery-download')
+    else await retryDownload.click()
     await expect(save).toBeEnabled({ timeout: 120_000 })
     cacheLoss.retried = await fileWitness(cacheLoss.download)
     assert.equal(cacheLoss.retried.sha256, cacheLoss.before.sha256)

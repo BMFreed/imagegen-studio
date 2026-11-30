@@ -110,7 +110,13 @@ def start_private_session(command):
                         os.environ.get('IMAGEGEN_LINUX_PACKAGE_NOOBAI_COMPONENT_REMOVE') == 'keyboard')
                     or (scenario is None and os.environ.get('IMAGEGEN_LINUX_PACKAGE_RUNTIME_SETUP_CONTROL')
                         in ('review-keyboard', 'review-repair-keyboard', 'cancel-keyboard',
-                            'cancel-repair-keyboard')))
+                            'cancel-repair-keyboard'))
+                    or (scenario is None and len(command) == 6
+                        and command[1:3] == ['--import', 'tsx']
+                        and Path(command[3]).resolve() ==
+                            Path(__file__).resolve().parents[1] / 'qualify-packaged-recovery-action.mjs'
+                        and Path(command[4]).parent == artifacts / 'runs/packaged-recovery-action'
+                        and command[5] == '--kde-save-cache-loss-keyboard'))
         if (scenario not in ('home-recovery-keyboard', 'model-install-history', 'trash', 'home-scale',
                              'workspace-trash-restore', 'application-updates-keyboard')
                 and not opted_in):

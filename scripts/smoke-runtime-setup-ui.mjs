@@ -23,6 +23,9 @@ import {
   confirmQualificationProcessExit,
 } from './qualification-resource-limits.mjs'
 
+const setupStatus = (dialog) =>
+  dialog.getByRole('group', { name: 'Image generation setup status', exact: true })
+
 const execute = promisify(execFile)
 const boundedExecute = (command, args, options) =>
   execute(
@@ -248,14 +251,19 @@ await build({
         const unsubscribeProgress=service.onInstallationProgressChanged(snapshot=>{
           if(!caller.isDestroyed())caller.send(ipcChannels.runtime.installationProgress,snapshot);
         });
-        const empty=()=>({ok:true,value:[]});
-        const homeChannels=[ipcChannels.models.getCatalog,ipcChannels.projects.list,
-          ipcChannels.projects.listTrash,ipcChannels.projects.listWorkspaces,ipcChannels.presets.list];
-        for(const channel of homeChannels) ipcMain.handle(channel,()=>{state.requests.push(channel);return empty();});
-        ipcMain.handle(ipcChannels.projects.getGenerationProgress,()=>{
-          state.requests.push(ipcChannels.projects.getGenerationProgress);
-          return {ok:true,value:{current:null,revision:0}};
-        });
+        const homeResponses={
+          [ipcChannels.models.getCatalog]:[],
+          [ipcChannels.projects.list]:[],
+          [ipcChannels.projects.listHomeCatalog]:{projects:[],workspaces:[]},
+          [ipcChannels.projects.listTrash]:[],
+          [ipcChannels.projects.listWorkspaces]:[],
+          [ipcChannels.projects.takeLaunchImport]:null,
+          [ipcChannels.projects.getGenerationProgress]:{current:null,revision:0},
+          [ipcChannels.presets.list]:[]
+        };
+        for(const [channel,value] of Object.entries(homeResponses)){
+          ipcMain.handle(channel,()=>{state.requests.push(channel);return {ok:true,value};});
+        }
         const invalidateOnNavigation=(_event,_url,_inPlace,isMainFrame)=>{
           if(isMainFrame){state.navigationInvalidations++;owner.invalidateReview();}
         };
@@ -265,7 +273,7 @@ await build({
           unsubscribeProgress();owner.dispose();state.disposed=true;
           caller.removeListener('did-start-navigation',invalidateOnNavigation);
           caller.removeListener('render-process-gone',owner.invalidateReview);
-          for(const channel of [...homeChannels,ipcChannels.projects.getGenerationProgress]) ipcMain.removeHandler(channel);
+          for(const channel of Object.keys(homeResponses)) ipcMain.removeHandler(channel);
         });
         app.on('will-quit',()=>writeFileSync(${JSON.stringify(closeReceipt)},JSON.stringify(state,null,2)+'\\n'));
         app.on('window-all-closed',()=>app.quit());
@@ -461,7 +469,7 @@ try {
 
   await controls({ holdPreview: true })
   await setupButton.click()
-  await expect(installDialog.getByRole('status')).toContainText('Preparing installation review…')
+  await expect(setupStatus(installDialog)).toContainText('Preparing installation review…')
   await expect(installDialog.getByRole('button', { name: /^(loading )?Install$/ })).toBeDisabled()
   await expect.poll(async () => (await snapshot()).pendingPreview).toBe(true)
   const pendingReview = await lastReview()
@@ -539,7 +547,7 @@ try {
     button.click()
   })
   await expect.poll(async () => (await snapshot()).pendingOperation).toBe(true)
-  await expect(installDialog.getByRole('status')).toContainText('Downloading image engine')
+  await expect(setupStatus(installDialog)).toContainText('Downloading image engine')
   await expect(installDialog.getByRole('button', { name: /^(loading )?Install$/ })).toHaveCount(0)
   await expect(installDialog.getByRole('button', { exact: true, name: 'Cancel' })).toBeEnabled()
   await page.keyboard.press('Escape')
@@ -621,10 +629,10 @@ try {
   await waitReview(repairDialog)
   const cancelReview = await lastReview()
   await repairDialog.getByRole('button', { exact: true, name: 'Repair' }).click()
-  await expect(repairDialog.getByRole('status')).toContainText('Downloading image engine')
+  await expect(setupStatus(repairDialog)).toContainText('Downloading image engine')
   await expect(repairDialog).toContainText('488.3 KiB of 976.6 KiB')
   await repairDialog.getByRole('button', { exact: true, name: 'Cancel' }).click()
-  await expect(repairDialog.getByRole('status')).toContainText('Cancelling…')
+  await expect(setupStatus(repairDialog)).toContainText('Cancelling…')
   await expect(
     repairDialog.getByRole('button', { exact: true, name: 'Cancelling…' }),
   ).toBeDisabled()
@@ -640,7 +648,7 @@ try {
   await capture('cancel-pending-1280x800.png')
   await page.reload({ waitUntil: 'load' })
   await expect(repairDialog).toBeVisible()
-  await expect(repairDialog.getByRole('status')).toContainText('Cancelling…')
+  await expect(setupStatus(repairDialog)).toContainText('Cancelling…')
   await expect(
     repairDialog.getByRole('button', { exact: true, name: 'Cancelling…' }),
   ).toBeDisabled()
@@ -663,9 +671,9 @@ try {
   await waitReview(repairDialog)
   const lateReview = await lastReview()
   await repairDialog.getByRole('button', { exact: true, name: 'Repair' }).click()
-  await expect(repairDialog.getByRole('status')).toContainText('Finishing setup')
+  await expect(setupStatus(repairDialog)).toContainText('Finishing setup')
   await repairDialog.getByRole('button', { exact: true, name: 'Cancel' }).click()
-  await expect(repairDialog.getByRole('status')).toContainText('Cancelling…')
+  await expect(setupStatus(repairDialog)).toContainText('Cancelling…')
   await expect.poll(async () => (await snapshot()).cancelRequests.length).toBe(2)
   await assertCounts(5, 3)
   await application.evaluate(() => globalThis.setupUiProbe.resolveOperation())

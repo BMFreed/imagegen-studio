@@ -63,7 +63,9 @@ def read_owned_tree(app, dialog_title):
         if setup and inside:
             if role == Atspi.Role.PROGRESS_BAR or name == 'Current download progress':
                 progress.append(describe(node))
-            if role == Atspi.Role.STATUS_BAR or name == 'Downloading image engine':
+            if role == Atspi.Role.STATUS_BAR or name in (
+                'Image generation setup status', 'Downloading image engine',
+            ):
                 attributes = node.get_attributes() or {}
                 status.append({**describe(node), 'live': attributes.get('live'),
                                'containerLive': attributes.get('container-live')})

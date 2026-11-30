@@ -129,7 +129,8 @@ export async function waitForRuntimeSetupProgress(page, mode, { stage, minimumBy
   const { cancel, confirm, dialog } = runtimeSetupControls(page, mode)
   const stageLabel = stages[stage]
   assert.ok(stageLabel)
-  await expect(dialog.getByRole('status').getByText(stageLabel, { exact: true })).toBeVisible({
+  const status = dialog.getByRole('group', { name: 'Image generation setup status', exact: true })
+  await expect(status.getByText(stageLabel, { exact: true })).toBeVisible({
     timeout: operationTimeout,
   })
   await expect(confirm).toHaveCount(0)

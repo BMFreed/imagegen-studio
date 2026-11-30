@@ -396,6 +396,8 @@ const dialog = (page: Page, mode: RuntimeSetupMode = 'install') =>
     exact: true,
     name: mode === 'install' ? 'Set up image generation' : 'Repair image generation',
   })
+const setupStatus = (scope: Locator) =>
+  scope.getByRole('group', { exact: true, name: 'Image generation setup status' })
 const setupAction = (options: SetupOptions) =>
   options.status === 'needs-repair' ? 'Repair' : 'Set up'
 
@@ -476,7 +478,7 @@ test('production Setup reviews complete bytes and unknown peak, then submits its
   await expect.poll(() => review.evaluate((el) => getComputedStyle(el).transform)).toBe('none')
   await page.screenshot({ path: testInfo.outputPath('setup-review.png') })
   await review.getByRole('button', { exact: true, name: 'Install' }).click()
-  await expect(review.getByRole('status')).toHaveText('Preparing setup')
+  await expect(setupStatus(review)).toHaveText('Preparing setup')
   await expect(review.getByRole('button', { name: /^(loading )?Install$/ })).toHaveCount(0)
   await expect(review.getByRole('button', { exact: true, name: 'Cancel' })).toBeEnabled()
   await page.keyboard.press('Escape')
@@ -675,7 +677,7 @@ test('dismissed pending review cannot reopen on its late response, and dismissal
   await mountSetupApp(page, { discardHeld: true, preview: 'hold' })
   const setup = notice(page).getByRole('button', { name: /^(loading )?Set up$/ })
   await setup.click()
-  await expect(dialog(page).getByRole('status')).toContainText('Preparing installation review…')
+  await expect(setupStatus(dialog(page))).toContainText('Preparing installation review…')
   await expect(dialog(page).getByRole('button', { exact: true, name: 'Install' })).toBeDisabled()
   await dialog(page).getByRole('button', { exact: true, name: 'Cancel' }).click()
   await expect(dialog(page)).toHaveCount(0)
@@ -700,7 +702,7 @@ test('dismissal acknowledgment cannot enable new consent while the earlier previ
   await mountSetupApp(page, { discardHeld: true, preview: 'hold' })
   const setup = notice(page).getByRole('button', { name: /^(loading )?Set up$/ })
   await setup.click()
-  await expect(dialog(page).getByRole('status')).toContainText('Preparing installation review…')
+  await expect(setupStatus(dialog(page))).toContainText('Preparing installation review…')
   await dialog(page).getByRole('button', { exact: true, name: 'Cancel' }).click()
   await expect(dialog(page)).toHaveCount(0)
   await expect.poll(async () => (await snapshot(page)).discards).toBe(1)
@@ -763,7 +765,7 @@ test('unmount invalidates a pending renderer review before its API response retu
 }) => {
   await mountSetupApp(page, { preview: 'hold' })
   await notice(page).getByRole('button', { exact: true, name: 'Set up' }).click()
-  await expect(dialog(page).getByRole('status')).toContainText('Preparing installation review…')
+  await expect(setupStatus(dialog(page))).toContainText('Preparing installation review…')
   await page.evaluate(() => (globalThis as SetupGlobal).runtimeSetupFixture.unmount())
   await release(page, 'preview')
   await expect.poll(async () => (await snapshot(page)).returnedPreviews).toBe(1)
@@ -836,6 +838,9 @@ test('Setup hands keyboard focus from Install to the running Cancel action', asy
   const cancel = review.getByRole('button', { exact: true, name: 'Cancel' })
   await expect(install).toBeEnabled()
   await expect(cancel).toBeFocused()
+  const status = setupStatus(review)
+  await expect(status).toHaveCount(1)
+  const reviewStatus = await status.elementHandle()
   await page.keyboard.press('Tab')
   await expect(install).toBeFocused()
   await page.keyboard.press('Enter')
@@ -850,7 +855,9 @@ test('Setup hands keyboard focus from Install to the running Cancel action', asy
     bytesTotal: 2 * 1024 ** 2,
     stage: 'downloading-runtime',
   })
-  await expect(review.getByRole('status')).toHaveText('Downloading image engine')
+  await expect(status).toHaveText('Downloading image engine')
+  expect(await status.evaluate((current, before) => current === before, reviewStatus)).toBe(true)
+  await reviewStatus?.dispose()
   await expect(cancel).toBeEnabled()
   expect((await snapshot(page)).cancels).toEqual([])
   const focus = await review.evaluate((dialog) => {
@@ -872,7 +879,7 @@ test('Setup hands keyboard focus from Install to the running Cancel action', asy
     path: testInfo.outputPath('running-setup-cancel-focus.png'),
   })
   await page.keyboard.press('Enter')
-  await expect(review.getByRole('status')).toHaveText('Cancelling…')
+  await expect(setupStatus(review)).toHaveText('Cancelling…')
   expect((await snapshot(page)).cancels).toEqual([token])
 
   await release(page, 'operation')
@@ -895,7 +902,7 @@ test('download bytes and Cancel stay attached to the accepted operation until ca
     bytesTotal: 2 * 1024 ** 2,
     stage: 'downloading-runtime',
   })
-  await expect(review.getByRole('status')).toHaveText('Downloading image engine')
+  await expect(setupStatus(review)).toHaveText('Downloading image engine')
   await expect(review.getByText('1.0 MiB of 2.0 MiB', { exact: true })).toBeVisible()
   await expect(review.getByRole('button', { exact: true, name: 'Cancel' })).toBeEnabled()
   await expect.poll(() => review.evaluate((el) => getComputedStyle(el).transform)).toBe('none')
@@ -907,7 +914,7 @@ test('download bytes and Cancel stay attached to the accepted operation until ca
     ;(button as HTMLButtonElement).click()
     ;(button as HTMLButtonElement).click()
   })
-  await expect(review.getByRole('status')).toHaveText('Cancelling…')
+  await expect(setupStatus(review)).toHaveText('Cancelling…')
   await expect(review.getByRole('button', { exact: true, name: 'Cancelling…' })).toBeDisabled()
   await page.keyboard.press('Escape')
   await expect(review).toBeVisible()
@@ -940,7 +947,7 @@ test('stale getter, old terminal and old invoke reply cannot replace a newer set
     (snapshot) => (globalThis as SetupGlobal).runtimeSetupFixture.emitSnapshot(snapshot),
     early,
   )
-  await expect(dialog(page).getByRole('status')).toHaveText('Downloading image engine')
+  await expect(setupStatus(dialog(page))).toHaveText('Downloading image engine')
   const old = (await snapshot(page)).progress.operation!
   await release(page, 'operation')
   await expect.poll(async () => (await snapshot(page)).progress.operation?.state).toBe('succeeded')
@@ -953,7 +960,7 @@ test('stale getter, old terminal and old invoke reply cannot replace a newer set
     stage: 'checking-runtime',
     state: 'running',
   })
-  await expect(dialog(page, 'repair').getByRole('status')).toHaveText('Checking image engine')
+  await expect(setupStatus(dialog(page, 'repair'))).toHaveText('Checking image engine')
   await page.evaluate(
     (operation) =>
       (globalThis as SetupGlobal).runtimeSetupFixture.publish({
@@ -966,7 +973,7 @@ test('stale getter, old terminal and old invoke reply cannot replace a newer set
     old,
   )
   await page.evaluate(() => (globalThis as SetupGlobal).runtimeSetupFixture.releaseOperationReply())
-  await expect(dialog(page, 'repair').getByRole('status')).toHaveText('Checking image engine')
+  await expect(setupStatus(dialog(page, 'repair'))).toHaveText('Checking image engine')
   await expect(
     dialog(page, 'repair').getByRole('button', { exact: true, name: 'Cancel' }),
   ).toBeEnabled()
@@ -994,15 +1001,15 @@ test('remount restores accepted setup and cancellation from the current snapshot
     stage: 'extracting-runtime',
   })
   await page.evaluate(() => (globalThis as SetupGlobal).runtimeSetupFixture.remount())
-  await expect(dialog(page).getByRole('status')).toHaveText('Unpacking image engine')
+  await expect(setupStatus(dialog(page))).toHaveText('Unpacking image engine')
   await expect(
     dialog(page).getByText('Preparing installation review…', { exact: true }),
   ).toHaveCount(0)
   await expect(dialog(page).locator('dt')).toHaveCount(0)
   await dialog(page).getByRole('button', { exact: true, name: 'Cancel' }).click()
-  await expect(dialog(page).getByRole('status')).toHaveText('Cancelling…')
+  await expect(setupStatus(dialog(page))).toHaveText('Cancelling…')
   await page.evaluate(() => (globalThis as SetupGlobal).runtimeSetupFixture.remount())
-  await expect(dialog(page).getByRole('status')).toHaveText('Cancelling…')
+  await expect(setupStatus(dialog(page))).toHaveText('Cancelling…')
   await expect(
     dialog(page).getByRole('button', { exact: true, name: 'Cancelling…' }),
   ).toBeDisabled()
@@ -1018,7 +1025,7 @@ test('a late Cancel request cannot turn a successful setup into canceled', async
   await notice(page).getByRole('button', { exact: true, name: 'Set up' }).click()
   await dialog(page).getByRole('button', { exact: true, name: 'Install' }).click()
   await dialog(page).getByRole('button', { exact: true, name: 'Cancel' }).click()
-  await expect(dialog(page).getByRole('status')).toHaveText('Cancelling…')
+  await expect(setupStatus(dialog(page))).toHaveText('Cancelling…')
   await release(page, 'operation')
   await expect(dialog(page)).toHaveCount(0)
   await expect(notice(page)).toHaveCount(0)

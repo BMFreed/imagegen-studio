@@ -260,3 +260,31 @@ and scoped lint passed with the final style. The sampled straight edge
 has 10.03:1 contrast against the adjacent dialog surface. The final
 screenshot and pixel receipt are in
 `runs/recovery-save-retry-focus/20261130-outline-r1`.
+
+### Native keyboard retry after the cache loss
+
+The `--kde-save-cache-loss-keyboard` lane built signed A and B from
+Studio `5b8c333a` and ran them in private software-rendered KDE
+Wayland at 900×620. Trusted Tab reached Save. Enter opened the actual
+KDE SaveFile dialog. When the signed cache body was displaced, the
+refusal left the destination absent and handed focus to **Retry
+download**. The screenshot and DOM show its solid two-pixel outline.
+The independent edge readback measured 9.40:1 on this surface.
+
+The next trusted Enter requested the same signed B. Keyboard Save
+then opened a second native chooser and published the same signed
+bytes. The private publisher received one metadata GET and two full
+B GETs. The recovered AppImage reopened the exact Project. The
+original stage and displaced bytes were preserved. Both AppImages
+closed normally.
+
+The independent audit verified seven trusted keys, the two SaveFile
+requests and both actual ASARs with 42 production members each. It
+also checked both signed envelopes, the closed Projects and databases
+and the exit of 16 recorded process identities. Retained evidence is
+under `runs/packaged-recovery-action/20261201-retry-keyboard-r1`.
+
+Fresh Launcher `c267bdb439519216b277a7a8c6ad408b9d79efce`
+`src/main/main-process-manager.ts` and `src/main/updater.ts` reads
+confirmed the separate explicit Download and Restart and Install
+actions. This lane drives Studio's existing signed recovery action.

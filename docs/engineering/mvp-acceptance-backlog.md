@@ -217,6 +217,11 @@ environment and remaining limits, and update the current stage and next run.
         focus, the download status was polite, the progress bar had a
         name and trusted Enter settled one cancellation.
         [Setup AT-SPI readback](./phase-5-runtime-setup-ui-research.md#native-at-spi-readback-during-setup)
+  - [x] Orca enabled accessibility without forcing Chromium. In the
+        rebuilt AppImage it generated the Setup title and download
+        announcement before any separate AT-SPI probe. Trusted Enter
+        canceled the held transfer and cold launch stayed not installed.
+        [Setup with unforced Orca](./phase-5-runtime-setup-ui-research.md#setup-announcements-with-unforced-orca)
   - [x] On the stock AppImage, keyboard Discard removed only the selected
         Project's recovery draft and opened its saved revision. After cold
         restart, the selected Project opened directly and the neighboring
@@ -458,6 +463,11 @@ environment and remaining limits, and update the current stage and next run.
         at a fresh path. Both lifetimes closed normally with the exact
         Project and old stage preserved.
         [Occupied recovery destination](./phase-5-packaged-recovery-kde-chooser-research.md#an-occupied-recovery-destination-selected-through-kde)
+  - [x] After a signed cache loss during native Save, Retry download
+        received visible keyboard focus. Trusted Enter fetched the same
+        signed B once. A second native Save published it and reopened
+        the exact Project.
+        [Native keyboard Retry](./phase-5-public-appimage-recovery-research.md#native-keyboard-retry-after-the-cache-loss)
   - [x] With the same version in the signed feed, the AppImage reported
         up-to-date. KDE Cancel and Save published a verified copy to a new
         path using only the local target. The copy reopened the exact

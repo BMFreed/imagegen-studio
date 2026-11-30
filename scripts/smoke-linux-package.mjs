@@ -67,13 +67,14 @@ const portableImport = process.env.IMAGEGEN_LINUX_PACKAGE_PORTABLE_IMPORT
 const portableLocate = process.env.IMAGEGEN_LINUX_PACKAGE_PORTABLE_LOCATE
 const portableChooser = portableImport ?? portableLocate
 const kdeChooser = process.env.IMAGEGEN_CHOOSER_KWIN_PID !== undefined
-const forceSetupAccessibility = process.env.IMAGEGEN_RUNTIME_SETUP_ATSPI
+const setupAccessibility = process.env.IMAGEGEN_RUNTIME_SETUP_ATSPI
+const forceSetupAccessibility = setupAccessibility === 'forced'
 assert.ok(
-  forceSetupAccessibility === undefined ||
-    (forceSetupAccessibility === 'forced' &&
+  setupAccessibility === undefined ||
+    (['forced', 'orca'].includes(setupAccessibility) &&
       runtimeSetupControl === 'cancel-keyboard' &&
       kdeChooser),
-  'Use IMAGEGEN_RUNTIME_SETUP_ATSPI=forced only with private KDE Setup keyboard cancellation.',
+  'Use IMAGEGEN_RUNTIME_SETUP_ATSPI=forced or orca only with private KDE Setup keyboard cancellation.',
 )
 const componentRemove = process.env.IMAGEGEN_LINUX_PACKAGE_NOOBAI_COMPONENT_REMOVE
 const componentRemoveKeyboard = componentRemove === 'keyboard'
@@ -1331,8 +1332,10 @@ if (runtimeSetupKeyboard) {
     ].map((file) => path.join(repo, file)),
   )
 }
-if (forceSetupAccessibility)
+if (setupAccessibility)
   sourcePaths.push(path.join(repo, 'scripts/fixtures/packaged-updates-atspi.py'))
+if (setupAccessibility === 'orca')
+  sourcePaths.push(path.join(repo, 'scripts/fixtures/packaged-updates-orca.py'))
 if (protocolRepair) {
   sourcePaths.push(
     ...[
@@ -2698,10 +2701,10 @@ try {
             assert.equal(lifetimes.length, protocolRepairTrained ? 3 : protocolRepair ? 2 : 4)
             assert.ok(lifetimes.every((state) => state.normalPhysicalExit && !state.forcedCleanup))
           } else {
-            if (forceSetupAccessibility) {
-              const { enableRuntimeSetupAtspi } =
+            if (setupAccessibility) {
+              const { prepareRuntimeSetupAccessibility } =
                 await import('./fixtures/packaged-runtime-setup-keyboard.mjs')
-              await enableRuntimeSetupAtspi(root)
+              await prepareRuntimeSetupAccessibility(root, setupAccessibility)
             }
             const state = await launch(runtimeSetupControl)
             try {

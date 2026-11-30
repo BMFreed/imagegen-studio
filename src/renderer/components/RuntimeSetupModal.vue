@@ -154,11 +154,7 @@ function formatBytes(bytes: number | null): string {
       size="small"
       :title
     >
-      <div v-if="!review && !submitting" aria-live="polite" class="setup-pending" role="status">
-        <NSpin size="small" />
-        <span>Preparing installation review…</span>
-      </div>
-      <template v-else-if="review">
+      <template v-if="review">
         <p class="setup-intro">
           Review the image engine and its shared outpainting resource before continuing.
         </p>
@@ -194,15 +190,28 @@ function formatBytes(bytes: number | null): string {
           The full installation may need more space than the runtime minimum.
         </p>
       </template>
-      <div v-if="submitting" class="setup-progress">
-        <div aria-live="polite" class="setup-pending" role="status">
+      <div :class="{ 'setup-progress': submitting }">
+        <!-- Keep the live region mounted before confirmation so readers observe text changes. -->
+        <div
+          aria-atomic="true"
+          aria-label="Image generation setup status"
+          aria-live="polite"
+          class="setup-pending"
+          role="group"
+        >
           <NSpin
-            v-if="!progress || progress.state === 'running' || progress.state === 'cancelling'"
+            v-if="
+              submitting
+                ? !progress || progress.state === 'running' || progress.state === 'cancelling'
+                : !review
+            "
             size="small"
           />
-          <span>{{ stageLabel }}</span>
+          <span>
+            {{ submitting ? stageLabel : review ? '' : 'Preparing installation review…' }}
+          </span>
         </div>
-        <template v-if="transferPercent !== null && progress">
+        <template v-if="submitting && transferPercent !== null && progress">
           <p class="setup-transfer">
             {{ formatBytes(progress.bytesDownloaded) }} of {{ formatBytes(progress.bytesTotal) }}
           </p>

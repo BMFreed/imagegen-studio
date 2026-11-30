@@ -1,7 +1,7 @@
 /** Drive signed runtime Setup and Repair with a private compositor keyboard. */
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { appendFile, writeFile } from 'node:fs/promises'
+import { appendFile, lstat, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
@@ -17,8 +17,29 @@ const execute = promisify(execFile)
 const atspiHelper = fileURLToPath(new URL('./packaged-updates-atspi.py', import.meta.url))
 const setupTitle = 'Set up image generation'
 
-export async function enableRuntimeSetupAtspi(root) {
+export async function prepareRuntimeSetupAccessibility(root, mode) {
   await assertPrivateWayland()
+  const sessionFile = path.join(root, 'setup-atspi-session.json')
+  if (mode === 'orca') {
+    const orca = JSON.parse(
+      await readFile(path.join(path.dirname(root), 'orca-ready.json'), 'utf8'),
+    )
+    assert.deepEqual(orca.statusBefore, {
+      IsEnabled: '(<false>,)',
+      ScreenReaderEnabled: '(<false>,)',
+    })
+    assert.equal(orca.statusAfter.IsEnabled, '(<true>,)')
+    assert.equal(orca.atspiAddress, process.env.AT_SPI_BUS_ADDRESS)
+    assert.equal(orca.ssipAutospawn, false)
+    assert.equal(orca.capture, null)
+    await writeFile(
+      sessionFile,
+      JSON.stringify({ rendererAccessibilityForced: false, orca }, null, 2) + '\n',
+      { flag: 'wx', mode: 0o600 },
+    )
+    return
+  }
+  assert.equal(mode, 'forced')
   const bus = (method, property, ...values) =>
     sessionMethod(
       'org.a11y.Bus',
@@ -38,10 +59,45 @@ export async function enableRuntimeSetupAtspi(root) {
     status[property] = { before, enabled }
   }
   await writeFile(
-    path.join(root, 'setup-atspi-session.json'),
+    sessionFile,
     JSON.stringify({ rendererAccessibilityForced: true, status }, null, 2) + '\n',
     { flag: 'wx', mode: 0o600 },
   )
+}
+
+async function observeOrcaSpeech(speechLog, offset, boundary, phrase, record) {
+  assert.ok(Number.isSafeInteger(offset) && offset > 0)
+  let line
+  try {
+    await expect
+      .poll(
+        async () => {
+          const log = (await readFile(speechLog)).subarray(offset).toString('utf8')
+          const lines = log.split('\n').slice(0, -1)
+          // The Home notice has the same title. Require Orca's modal context for the review.
+          const start =
+            boundary === 'review title'
+              ? lines.findIndex(
+                  (entry) =>
+                    entry.includes(`SPEECH: Speak [[${phrase},`) &&
+                    entry.includes('}, dialog,') &&
+                    entry.includes('], Cancel,'),
+                )
+              : 0
+          line =
+            start < 0
+              ? undefined
+              : lines
+                  .slice(start)
+                  .find((entry) => entry.includes('SPEECH OUTPUT:') && entry.includes(phrase))
+          return Boolean(line)
+        },
+        { timeout: 8000, message: `Orca did not speak the Setup ${boundary}.` },
+      )
+      .toBe(true)
+  } finally {
+    await record({ phase: 'setup-orca-speech', boundary, offset, line: line ?? null })
+  }
 }
 
 async function observeSetupAtspi(state, boundary, record) {
@@ -71,7 +127,13 @@ async function observeSetupAtspi(state, boundary, record) {
             ) &&
             tree.focused.some(({ name, insideDialog }) => name === 'Cancel' && insideDialog) &&
             (!downloading ||
-              (tree.status.some(({ name }) => name === 'Downloading image engine') &&
+              (tree.status.some(
+                ({ name, live }) => name === 'Image generation setup status' && live === 'polite',
+              ) &&
+                tree.status.some(
+                  ({ name, containerLive }) =>
+                    name === 'Downloading image engine' && containerLive === 'polite',
+                ) &&
                 tree.progress.some(
                   ({ name, role }) =>
                     name === 'Current download progress' && role === 'progress bar',
@@ -86,12 +148,13 @@ async function observeSetupAtspi(state, boundary, record) {
   }
 }
 
-async function openReviewWithKeyboard(input, opener, scenario) {
+async function openReviewWithKeyboard(input, opener, scenario, beforeReturn) {
   for (let index = 0; index < 35 && !(await focusVisible(opener)); index++) {
     await input.press('Tab', `reach-${scenario}`)
   }
   await expect(opener).toBeFocused()
   assert.equal(await focusVisible(opener), true)
+  await beforeReturn?.()
   await input.press('Return', `open-${scenario}`)
 }
 
@@ -99,23 +162,40 @@ export async function preparePackagedRuntimeSetupCancelKeyboard({ root, state, m
   const { page } = state
   const { cancel, confirm, dialog } = runtimeSetupControls(page, mode)
   const scenario = mode === 'repair' ? 'repair' : 'setup'
-  const atspi = process.env.IMAGEGEN_RUNTIME_SETUP_ATSPI === 'forced'
+  const atspi = process.env.IMAGEGEN_RUNTIME_SETUP_ATSPI
+  const usesOrca = atspi === 'orca'
   assert.ok(!atspi || mode === 'install')
+  const speechLog = path.join(path.dirname(root), 'orca-debug.log')
+  let reviewSpeechOffset
+  let installSpeechOffset
   const trace = path.join(root, `${scenario}-transfer-keyboard.ndjson`)
   await writeFile(trace, '', { flag: 'wx', mode: 0o600 })
   const record = (entry) => appendFile(trace, JSON.stringify(entry) + '\n')
   const input = await connectNativeInput(state, record, root)
   await input.resize(900, 620)
   return {
-    open: (opener) => openReviewWithKeyboard(input, opener, scenario),
+    open: (opener) =>
+      openReviewWithKeyboard(
+        input,
+        opener,
+        scenario,
+        usesOrca
+          ? async () => {
+              reviewSpeechOffset = (await lstat(speechLog)).size
+            }
+          : undefined,
+      ),
     async confirm() {
       await expect(dialog).toHaveAttribute('aria-modal', 'true')
       await expect(cancel).toBeFocused()
-      assert.equal(await focusVisible(cancel), true)
-      if (atspi) await observeSetupAtspi(state, 'review', record)
+      await expect.poll(() => focusVisible(cancel)).toBe(true)
+      if (usesOrca)
+        await observeOrcaSpeech(speechLog, reviewSpeechOffset, 'review title', setupTitle, record)
+      if (atspi === 'forced') await observeSetupAtspi(state, 'review', record)
       await input.press('Tab', `select-${mode}`)
       await expect(confirm).toBeFocused()
-      assert.equal(await focusVisible(confirm), true)
+      await expect.poll(() => focusVisible(confirm)).toBe(true)
+      if (usesOrca) installSpeechOffset = (await lstat(speechLog)).size
       await input.press('Return', `start-${mode}`)
     },
     async cancel() {
@@ -143,6 +223,14 @@ export async function preparePackagedRuntimeSetupCancelKeyboard({ root, state, m
       assert.equal(focus.borderTopStyle, 'solid')
       assert.ok(Number.parseFloat(focus.borderTopWidth) > 0)
       await record({ phase: 'active-cancel-focus', ...focus })
+      if (usesOrca)
+        await observeOrcaSpeech(
+          speechLog,
+          installSpeechOffset,
+          'download status',
+          'Downloading image engine',
+          record,
+        )
       if (atspi) await observeSetupAtspi(state, 'download', record)
       await input.press('Return', 'cancel-active-transfer')
       return focus

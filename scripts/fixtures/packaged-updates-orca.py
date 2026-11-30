@@ -1,4 +1,4 @@
-"""Run installed Orca with the owned Wayland session and retain its speech log."""
+"""Run installed Orca with an owned packaged-app Wayland session."""
 
 import argparse
 import ast
@@ -140,15 +140,24 @@ def main():
     parser.add_argument('command', nargs=argparse.REMAINDER)
     opts = parser.parse_args()
     assert opts.command == ['--', 'node', '--import', 'tsx', 'scripts/smoke-linux-package.mjs']
-    assert os.environ.get('IMAGEGEN_LINUX_PACKAGE_OFFLINE_PROJECT') == 'application-updates-keyboard'
-    mode = os.environ.get('IMAGEGEN_APPLICATION_UPDATES_ATSPI')
-    assert mode in ('orca', 'orca-forced', 'orca-audio')
     artifact = Path(getpwuid(os.getuid()).pw_dir) / '.codex/artifacts/imagegen-studio'
-    run = Path(os.environ['IMAGEGEN_LINUX_PACKAGE_ARTIFACTS']).parent
+    root = Path(os.environ['IMAGEGEN_LINUX_PACKAGE_ARTIFACTS'])
+    run = root.parent
     runtime = Path(os.environ['XDG_RUNTIME_DIR'])
     home = Path(os.environ['HOME'])
-    assert run.parent == artifact / 'runs/packaged-application-updates-keyboard'
-    assert run == run.resolve(strict=True) and re.fullmatch(r'\d{8}-r[1-9]\d*', run.name)
+    project = os.environ.get('IMAGEGEN_LINUX_PACKAGE_OFFLINE_PROJECT')
+    if project == 'application-updates-keyboard':
+        mode = os.environ.get('IMAGEGEN_APPLICATION_UPDATES_ATSPI')
+        assert mode in ('orca', 'orca-forced', 'orca-audio')
+        assert run.parent == artifact / 'runs/packaged-application-updates-keyboard'
+        assert re.fullmatch(r'\d{8}-r[1-9]\d*', run.name)
+    else:
+        assert project is None and os.environ.get('IMAGEGEN_LINUX_PACKAGE_RUNTIME_SETUP_CONTROL') == 'cancel-keyboard'
+        mode = os.environ.get('IMAGEGEN_RUNTIME_SETUP_ATSPI')
+        assert mode == 'orca' and root.name == 'cancel-keyboard'
+        assert run.parent == artifact / 'runs/packaged-runtime-setup'
+        assert re.fullmatch(r'\d{8}-setup-orca-r[1-9]\d*', run.name)
+    assert run == run.resolve(strict=True)
     assert runtime.parent == artifact and runtime == runtime.resolve(strict=True)
     assert runtime.stat().st_uid == os.getuid() and runtime.stat().st_mode & 0o777 == 0o700
     assert home.is_relative_to(artifact) and home == home.resolve(strict=True)

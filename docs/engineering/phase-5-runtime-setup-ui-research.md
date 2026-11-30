@@ -387,3 +387,68 @@ both normal closes, the actual packaged ASAR and two qualification
 signatures, the wire prefix and the closed database with 30 migrations.
 Evidence is under `runs/packaged-runtime-setup/20261130-setup-atspi-r1`.
 Temporary package and browser profile files were removed.
+
+### Setup announcements with unforced Orca
+
+Installed Orca 50.3 enabled accessibility on a private KDE Wayland
+bus before the signed Setup AppImage launched. Chromium used its
+default renderer accessibility settings. The test marked Orca's log
+offsets before the trusted Enter that opened Setup and before Enter
+on Install. The review assertion required Orca's modal context for
+the title, since the Home notice uses the same title.
+
+The first AppImage spoke the dialog title. When the held download
+started, Orca received the text insertion for **Downloading image
+engine** but classified it as `UI_UPDATE` and did not announce it.
+Keeping the original `role=status` element mounted did not change that
+result. Installed Orca's `ax_utilities_event.py` checks the static text
+roles in `ax_utilities_role.py::get_text_ui_roles` before checking the
+live region attributes. That list includes the AT-SPI status bar role.
+One intermediate run stopped after keyboard focus and before consent.
+It supplies no download observation.
+
+The dialog now keeps a named group mounted from review through progress
+with an explicit polite, atomic live region. The progress text keeps
+its on-screen location. The progress bar keeps its separate accessible
+name and the running Cancel focus handoff stays in place.
+[WAI-ARIA 1.2 live region properties](https://www.w3.org/TR/wai-aria-1.2/#aria-live)
+
+In the rebuilt AppImage, Orca reported `LIVE_REGION_UPDATE` and
+generated speech text for **Image generation setup status. Downloading
+image engine** after Install and before the first separate AT-SPI
+query. That query saw the named progress bar and focused Cancel.
+Trusted Enter canceled the same operation once. The server closed the
+held connection after one MiB and the cold launch stayed
+`not-installed` without another request.
+
+The audit verified both actual ASARs, launch source pins, the raw speech
+records and offsets, both normal AppImage exits and the clean Orca
+shutdown. Evidence is under
+`runs/packaged-runtime-setup/20261201-setup-orca-r1` through
+`20261201-setup-orca-r4`. This lane captures Orca's generated text.
+The private audio sink was disabled.
+
+The final AppImage also passed the adjacent signed Repair keyboard
+control. It preserved the original pointer and cold `needs-repair`
+status after one canceled transfer. The built renderer and sandboxed
+preload smoke exercised the actual Setup IPC owner with controlled
+Main ports. The first smoke stopped because the Home fixture lacked
+the current catalog and launch-import responses. With those two stub
+responses wired, the smoke passed 20 checks and closed normally.
+Receipts are under
+`runs/packaged-runtime-setup/20261201-repair-live-region-r1` and
+`runs/runtime-setup-keyboard/20261201-live-region-ipc-r2`.
+
+Typecheck, AppImage build, scoped lint and all 386 prototype tests
+passed with two workers. The shell wrapper's exit receipt was lost.
+The complete Playwright footer and final systemd unit observations were
+retained. Temporary packages and profiles were disposed after the
+readbacks and process-exit checks.
+
+InvokeAI `64ff2c600f04d220e470fdaeec570bd402af42a7` delegates
+desktop setup through `docs/src/content/docs/start-here/installation.mdx`.
+Launcher `c267bdb439519216b277a7a8c6ad408b9d79efce` callers
+`src/renderer/features/InstallFlow/{InstallFlowStepReview,InstallFlowStepInstall}.tsx`
+and `state.ts` invoke the existing Install and Cancel commands on
+`src/main/install-manager.ts`. The Studio change is local to the
+renderer live region.
