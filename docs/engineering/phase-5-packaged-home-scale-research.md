@@ -2191,3 +2191,73 @@ representative archives, sample windows and raw receipts were retained
 before disposing of the temporary profiles and package.
 The shared focused Home, runtime and resource-limit suite passed all
 236 cases.
+
+### Sampling the first Main workspace scan
+
+The qualification-only AppImage from `608cfa6c` embeds an extra Main
+entry point. The production bundle, preload, renderer and migrations
+are pinned unchanged. The extra entry point wraps exactly the first
+`ProjectIndexRepository.scanWorkspace` per process. Its in-process
+V8 Inspector Session starts before the existing scan and stops when
+that call settles. It opens no inspector listener. The AppImage uses the
+stock fuse policy. Each raw profile pins the PID, kernel start time,
+cgroup and exact scan result count.
+
+The scan is the same one called from Home through
+`src/main/projects/project-service.ts`. Its actual owners are
+`project-index.ts::readStableArchive` for snapshot reads and SHA-256,
+`igs-package.ts::readIgsPackageSnapshot` and
+`readPreviouslyValidatedIgsMetadata` for ZIP/document parsing and image
+validation, and `project-index.ts::indexSavedLocked` for index publication.
+Fresh InvokeAI `64ff2c600f04d220e470fdaeec570bd402af42a7` reads covered
+`invokeai/app/api/routers/projects.py::list_projects`,
+`services/project_records/project_records_default.py::list`,
+`services/shared/database/queries/projects.py::summaries` and
+`services/fonts/fonts_default.py::_rescan_directory` below
+`invokeai/app`. Projects use managed summaries there. The fonts owner
+is the local-file comparison and reuses validation after checking bytes
+and a content hash.
+
+The Ryzen 5 7600X ran the same 256 distinct-layer archives with 400%
+CPU, 4 GiB scope memory and zero swap. Both the fresh index and indexed
+restart scanners returned all 256 rows. The Home fixture still checked
+all exact card titles and the closed SQLite index. V8 supplies sampled
+stacks of the Main thread. Native libuv threads handling file I/O and
+asynchronous zlib are outside those stacks. Sample counts describe the
+profiled call and concurrent work on that thread. The observer and
+400% quota are part of this environment.
+
+| Sample category | Fresh index, 3,874 active | Indexed restart, 1,090 active |
+| --- | ---: | ---: |
+| ZIP, member checks and PNG | 1,285 (33.2%) | 69 (6.3%) |
+| Archive snapshots and witnesses | 420 (10.8%) | 415 (38.1%) |
+| SQLite driver | 378 (9.8%) | 365 (33.5%) |
+| Garbage collection | 507 (13.1%) | 71 (6.5%) |
+| Unattributed | 1,284 (33.1%) | 170 (15.6%) |
+| Idle, outside the active denominator | 3,764 | 521 |
+
+ZIP and image work supplied the largest source-attributed group on
+the fresh scan. About a third of active samples remained unattributed.
+On indexed restart ZIP and image samples fell sharply. Archive and
+SQLite absolute counts stayed near the fresh counts. The SQLite
+group includes reads and transaction work through the driver.
+The wrapped calls took 8.77 s and 2.25 s under the profiler. These
+elapsed durations belong to the diagnostic build. They set no stock
+performance target.
+
+The offline summarizer checks the exact map hash, both Main identities
+and 256 scanned rows per lifetime. Every sample is counted once under
+its nearest recognized source frame, or under idle, GC or unattributed.
+The altered-map control stopped at the digest check. The source map
+and two raw profiles are retained so the tally can be reproduced.
+
+The independent audit matched 42 stock members and the profiling Main
+in the actual AppImage ASAR, both process identities and sample trees,
+all 256 archives and 2,304 members, 30 migrations and 256 index
+witnesses. Both lifetimes closed normally and the scope used zero swap.
+The package proof, summarizer output and map are under
+`runs/packaged-home-scale/20261130-main-profile`. The two raw profiles
+and closed database are under `20261130-r6/retained-native` in that
+suite. The focused Project, runtime and packaging suite passed all
+244 cases. The temporary package and profile data were removed after
+retaining the evidence.

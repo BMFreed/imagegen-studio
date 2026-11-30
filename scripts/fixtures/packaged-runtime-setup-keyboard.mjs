@@ -1,14 +1,90 @@
 /** Drive signed runtime Setup and Repair with a private compositor keyboard. */
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
 import { appendFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 
 import { expect } from '@playwright/test'
 
 import { connectNativeInput } from './packaged-home-recovery-keyboard.mjs'
+import { assertPrivateWayland, sessionMethod } from './packaged-kde-chooser.mjs'
 import { runtimeSetupControls, waitForRuntimeSetupEntry } from './packaged-runtime-setup-ui.mjs'
 
 const focusVisible = (locator) => locator.evaluate((element) => element.matches(':focus-visible'))
+const execute = promisify(execFile)
+const atspiHelper = fileURLToPath(new URL('./packaged-updates-atspi.py', import.meta.url))
+const setupTitle = 'Set up image generation'
+
+export async function enableRuntimeSetupAtspi(root) {
+  await assertPrivateWayland()
+  const bus = (method, property, ...values) =>
+    sessionMethod(
+      'org.a11y.Bus',
+      '/org/a11y/bus',
+      `org.freedesktop.DBus.Properties.${method}`,
+      'org.a11y.Status',
+      property,
+      ...values,
+    )
+  const status = {}
+  for (const property of ['IsEnabled', 'ScreenReaderEnabled']) {
+    const before = await bus('Get', property)
+    assert.match(before, /^\(<(?:true|false)>,\)$/)
+    if (before === '(<false>,)') await bus('Set', property, '<true>')
+    const enabled = await bus('Get', property)
+    assert.equal(enabled, '(<true>,)')
+    status[property] = { before, enabled }
+  }
+  await writeFile(
+    path.join(root, 'setup-atspi-session.json'),
+    JSON.stringify({ rendererAccessibilityForced: true, status }, null, 2) + '\n',
+    { flag: 'wx', mode: 0o600 },
+  )
+}
+
+async function observeSetupAtspi(state, boundary, record) {
+  const downloading = boundary === 'download'
+  const expectedActions = downloading ? ['Cancel'] : ['Cancel', 'Install']
+  let observation
+  try {
+    await expect
+      .poll(
+        async () => {
+          const { stdout } = await execute(
+            '/usr/bin/python3',
+            ['-IB', atspiHelper, '--pid', String(state.mainPid), '--dialog-title', setupTitle],
+            { timeout: 4000, maxBuffer: 32 * 1024 },
+          )
+          observation = JSON.parse(stdout)
+          assert.equal(observation.pid, state.mainPid)
+          const tree = observation.tree
+          return (
+            tree?.dialog?.role === 'dialog' &&
+            tree.dialog.modal &&
+            tree.buttons.length === expectedActions.length &&
+            expectedActions.every((name) =>
+              tree.buttons.some(
+                (button) => button.name === name && button.enabled && button.focusable,
+              ),
+            ) &&
+            tree.focused.some(({ name, insideDialog }) => name === 'Cancel' && insideDialog) &&
+            (!downloading ||
+              (tree.status.some(({ name }) => name === 'Downloading image engine') &&
+                tree.progress.some(
+                  ({ name, role }) =>
+                    name === 'Current download progress' && role === 'progress bar',
+                )))
+          )
+        },
+        { timeout: 8000, message: `AT-SPI did not expose the expected Setup ${boundary}.` },
+      )
+      .toBe(true)
+  } finally {
+    await record({ phase: 'setup-atspi', boundary, observation })
+  }
+}
 
 async function openReviewWithKeyboard(input, opener, scenario) {
   for (let index = 0; index < 35 && !(await focusVisible(opener)); index++) {
@@ -23,6 +99,8 @@ export async function preparePackagedRuntimeSetupCancelKeyboard({ root, state, m
   const { page } = state
   const { cancel, confirm, dialog } = runtimeSetupControls(page, mode)
   const scenario = mode === 'repair' ? 'repair' : 'setup'
+  const atspi = process.env.IMAGEGEN_RUNTIME_SETUP_ATSPI === 'forced'
+  assert.ok(!atspi || mode === 'install')
   const trace = path.join(root, `${scenario}-transfer-keyboard.ndjson`)
   await writeFile(trace, '', { flag: 'wx', mode: 0o600 })
   const record = (entry) => appendFile(trace, JSON.stringify(entry) + '\n')
@@ -34,6 +112,7 @@ export async function preparePackagedRuntimeSetupCancelKeyboard({ root, state, m
       await expect(dialog).toHaveAttribute('aria-modal', 'true')
       await expect(cancel).toBeFocused()
       assert.equal(await focusVisible(cancel), true)
+      if (atspi) await observeSetupAtspi(state, 'review', record)
       await input.press('Tab', `select-${mode}`)
       await expect(confirm).toBeFocused()
       assert.equal(await focusVisible(confirm), true)
@@ -64,6 +143,7 @@ export async function preparePackagedRuntimeSetupCancelKeyboard({ root, state, m
       assert.equal(focus.borderTopStyle, 'solid')
       assert.ok(Number.parseFloat(focus.borderTopWidth) > 0)
       await record({ phase: 'active-cancel-focus', ...focus })
+      if (atspi) await observeSetupAtspi(state, 'download', record)
       await input.press('Return', 'cancel-active-transfer')
       return focus
     },

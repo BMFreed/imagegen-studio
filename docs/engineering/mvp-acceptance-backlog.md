@@ -25,8 +25,11 @@ Explicit Refresh and indexed restart passed local
 256-project checks. Early selection, preview and Open also passed with
 one workspace. Broader complete-discovery performance remains open in step 2.
 Per-stage CPU accounting on this Ryzen host places most of the first-scan
-work in Electron Main. Native keyboard cancellation passed during both
-signed Setup and signed Repair downloads in step 2.
+work in Electron Main. The sampled Main stacks distinguish archive and PNG
+validation, reader/witness work and the SQLite driver. Native keyboard
+cancellation passed during both signed Setup and signed Repair downloads.
+The Setup dialog and held transfer expose their controls through AT-SPI
+with the renderer accessibility flag.
 The local installed NoobAI EPS case passed across two AppImage source
 revisions in step 3. Retained update ownership and the historic PNG
 comparison remain open.
@@ -209,6 +212,11 @@ environment and remaining limits, and update the current stage and next run.
         launch the same profile still showed needs-repair, with no second
         request, partial payload or new slot.
         [Native Repair cancellation](./phase-5-runtime-setup-ui-research.md#native-keyboard-cancellation-during-repair-download)
+  - [x] The native AT-SPI tree exposed the signed Setup review and held
+        download with the renderer accessibility flag. Cancel retained
+        focus, the download status was polite, the progress bar had a
+        name and trusted Enter settled one cancellation.
+        [Setup AT-SPI readback](./phase-5-runtime-setup-ui-research.md#native-at-spi-readback-during-setup)
   - [x] On the stock AppImage, keyboard Discard removed only the selected
         Project's recovery draft and opened its saved revision. After cold
         restart, the selected Project opened directly and the neighboring
@@ -408,6 +416,12 @@ environment and remaining limits, and update the current stage and next run.
         first observed list. Main's internal costs and the host target
         remain open.
         [Home CPU by observation window](./phase-5-packaged-home-scale-research.md#cpu-accounting-at-home-milestones)
+  - [x] Sampled the first native Main workspace scan with 256 distinct-layer
+        Project archives. ZIP and image work supplied the largest recognized
+        group on the fresh index. Indexed restart reduced those samples
+        while archive witness and SQLite counts stayed similar.
+        The sampling excludes libuv worker CPU.
+        [Main scan profile](./phase-5-packaged-home-scale-research.md#sampling-the-first-main-workspace-scan)
 - [ ] **3. Finish interrupted application-update recovery.** Saving and
       launching a signed recovery copy and applying the next signed update from
       that path already passed locally. Manual archive procedures for

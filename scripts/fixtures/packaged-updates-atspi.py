@@ -1,4 +1,4 @@
-"""Read Updates through AT-SPI on the owned private Wayland accessibility bus."""
+"""Read a qualification dialog on the owned private Wayland accessibility bus."""
 
 import argparse
 from collections import deque
@@ -31,38 +31,57 @@ def describe(node):
     }
 
 
-def read_owned_tree(app):
+def read_owned_tree(app, dialog_title):
     queue = deque([(app, False)])
     examined = 0
     buttons = []
     dialog = None
     focused = []
     exposed = []
+    progress = []
+    status = []
+    setup = dialog_title == 'Set up image generation'
     while queue:
         node, inside = queue.popleft()
         examined += 1
         if examined > 2048:
-            raise RuntimeError('The owned Updates tree exceeded its observation bound.')
+            raise RuntimeError('The owned accessibility tree exceeded its observation bound.')
         role = node.get_role()
+        name = (
+            (node.get_name() or '')
+            if examined <= 24 or role == Atspi.Role.DIALOG or (setup and inside) else ''
+        )
         if examined <= 24:
-            exposed.append({'name': (node.get_name() or '')[:120], 'role': node.get_role_name()})
-        if role == Atspi.Role.DIALOG and node.get_name() == 'Application Updates':
+            exposed.append({'name': name[:120], 'role': node.get_role_name()})
+        if role == Atspi.Role.DIALOG and name == dialog_title:
             if dialog is not None:
-                raise RuntimeError('Updates appears twice on the owned accessibility tree.')
+                raise RuntimeError(f'{dialog_title} appears twice on the owned accessibility tree.')
             dialog = describe(node)
             inside = True
         if role == Atspi.Role.PUSH_BUTTON and inside:
             buttons.append(describe(node))
+        if setup and inside:
+            if role == Atspi.Role.PROGRESS_BAR or name == 'Current download progress':
+                progress.append(describe(node))
+            if role == Atspi.Role.STATUS_BAR or name == 'Downloading image engine':
+                attributes = node.get_attributes() or {}
+                status.append({**describe(node), 'live': attributes.get('live'),
+                               'containerLive': attributes.get('container-live')})
         if node.get_state_set().contains(Atspi.StateType.FOCUSED):
             focused.append({**describe(node), 'insideDialog': inside})
         queue.extend((child, inside) for child in children(node))
-    return {'dialog': dialog, 'buttons': buttons, 'focused': focused,
+    tree = {'dialog': dialog, 'buttons': buttons, 'focused': focused,
             'examined': examined, 'exposed': exposed}
+    if setup:
+        tree.update(progress=progress, status=status)
+    return tree
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--pid', required=True, type=int)
+    parser.add_argument('--dialog-title', default='Application Updates',
+                        choices=('Application Updates', 'Set up image generation'))
     args = parser.parse_args()
     if args.pid <= 1 or not os.environ.get('AT_SPI_BUS_ADDRESS', '').startswith('unix:'):
         parser.error('Use the owned AppImage Main and private accessibility bus.')
@@ -77,7 +96,7 @@ def main():
         apps = [app for app in children(Atspi.get_desktop(0)) if app.get_process_id() == args.pid]
         if len(apps) > 1:
             raise RuntimeError('The owned AppImage has duplicate AT-SPI registrations.')
-        tree = read_owned_tree(apps[0]) if apps else None
+        tree = read_owned_tree(apps[0], args.dialog_title) if apps else None
     finally:
         listener.deregister(event_type)
     print(json.dumps({'pid': args.pid, 'tree': tree}))

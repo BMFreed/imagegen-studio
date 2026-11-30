@@ -67,6 +67,14 @@ const portableImport = process.env.IMAGEGEN_LINUX_PACKAGE_PORTABLE_IMPORT
 const portableLocate = process.env.IMAGEGEN_LINUX_PACKAGE_PORTABLE_LOCATE
 const portableChooser = portableImport ?? portableLocate
 const kdeChooser = process.env.IMAGEGEN_CHOOSER_KWIN_PID !== undefined
+const forceSetupAccessibility = process.env.IMAGEGEN_RUNTIME_SETUP_ATSPI
+assert.ok(
+  forceSetupAccessibility === undefined ||
+    (forceSetupAccessibility === 'forced' &&
+      runtimeSetupControl === 'cancel-keyboard' &&
+      kdeChooser),
+  'Use IMAGEGEN_RUNTIME_SETUP_ATSPI=forced only with private KDE Setup keyboard cancellation.',
+)
 const componentRemove = process.env.IMAGEGEN_LINUX_PACKAGE_NOOBAI_COMPONENT_REMOVE
 const componentRemoveKeyboard = componentRemove === 'keyboard'
 const componentReinstall = componentRemove === 'reinstall'
@@ -1323,6 +1331,8 @@ if (runtimeSetupKeyboard) {
     ].map((file) => path.join(repo, file)),
   )
 }
+if (forceSetupAccessibility)
+  sourcePaths.push(path.join(repo, 'scripts/fixtures/packaged-updates-atspi.py'))
 if (protocolRepair) {
   sourcePaths.push(
     ...[
@@ -1617,7 +1627,9 @@ async function launch(name, selectedAppImage = appImage, projectArguments = []) 
       '--remote-debugging-port=0',
       `--user-data-dir=${profile}`,
       kdeChooser ? '--ozone-platform=wayland' : '--ozone-platform=x11',
-      ...(forceUpdatesAccessibility ? ['--force-renderer-accessibility=complete'] : []),
+      ...(forceUpdatesAccessibility || forceSetupAccessibility
+        ? ['--force-renderer-accessibility=complete']
+        : []),
       // Exercise unavailable secure storage by default. The opt-in uses the stock
       // credential providers with the same private KWin and software graphics.
       ...(softwareRenderer || noobaiCandidateX11 || (kdeChooser && modelInstallHistory)
@@ -2686,6 +2698,11 @@ try {
             assert.equal(lifetimes.length, protocolRepairTrained ? 3 : protocolRepair ? 2 : 4)
             assert.ok(lifetimes.every((state) => state.normalPhysicalExit && !state.forcedCleanup))
           } else {
+            if (forceSetupAccessibility) {
+              const { enableRuntimeSetupAtspi } =
+                await import('./fixtures/packaged-runtime-setup-keyboard.mjs')
+              await enableRuntimeSetupAtspi(root)
+            }
             const state = await launch(runtimeSetupControl)
             try {
               result = await setupControl.run(state)

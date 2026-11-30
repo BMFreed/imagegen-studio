@@ -352,3 +352,38 @@ were removed after retaining the evidence.
 The lane covers active download cancellation with a missing target slot.
 Assembly, cancellation at later stages and successful Repair have
 separate fixtures.
+
+### Native AT-SPI readback during Setup
+
+The signed `cancel-keyboard` path on Studio `608cfa6c` ran with
+`IMAGEGEN_RUNTIME_SETUP_ATSPI=forced` in the private KDE Wayland
+session. The harness enabled accessibility and the screen-reader
+setting on its own bus and passed Chromium's complete renderer
+accessibility flag. It queried the AT-SPI tree of the actual AppImage
+Main process by PID.
+
+Before Install, AT-SPI exposed **Set up image generation** as a
+named modal, with enabled Install and focused Cancel. During the
+held download, the same modal contained enabled focused Cancel,
+the **Downloading image engine** text under a polite live status
+and the named **Current download progress** progress bar. The keyboard
+driver pressed Enter on Cancel. One terminal cancellation settled
+that operation. The incomplete connection closed after one MiB from
+the test server. The cold launch did not resume the transfer or
+publish a runtime.
+
+Fresh InvokeAI `64ff2c600f04d220e470fdaeec570bd402af42a7` and
+Launcher `c267bdb439519216b277a7a8c6ad408b9d79efce` reads followed
+the desktop install link, then
+`src/renderer/features/InstallFlow/{InstallFlowStepReview,InstallFlowStepInstall}.tsx`,
+`state.ts` and `src/main/install-manager.ts`. The new harness
+observation uses Studio's existing modal and signed cancellation path.
+The result verifies native tree exposure in the forced renderer
+configuration. Screen-reader speech and unforced activation during
+Setup remain separate checks.
+
+The audit matched the native tree reads to the owned Main and verified
+both normal closes, the actual packaged ASAR and two qualification
+signatures, the wire prefix and the closed database with 30 migrations.
+Evidence is under `runs/packaged-runtime-setup/20261130-setup-atspi-r1`.
+Temporary package and browser profile files were removed.
