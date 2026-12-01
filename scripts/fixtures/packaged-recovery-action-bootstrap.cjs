@@ -1,6 +1,8 @@
 /** Qualification-only native picker and IPC observation wrapper. Production bundle is unchanged. */
 const assert = require('node:assert/strict')
+const { createHash } = require('node:crypto')
 const fs = require('node:fs')
+const { syncBuiltinESMExports } = require('node:module')
 const os = require('node:os')
 const path = require('node:path')
 const { app, BrowserWindow, dialog, ipcMain } = require('electron')
@@ -114,6 +116,43 @@ const event = (name, details) =>
 const flag = (name) => path.join(root, name)
 const start = fs.readFileSync('/proc/self/stat', 'utf8').split(') ').at(-1).split(' ')[19]
 const identity = () => ({ group: group(), pid: process.pid, start })
+const interrupt = process.env.IGS_RECOVERY_QUALIFICATION_INTERRUPT
+if (interrupt !== undefined) {
+  assert.ok(interrupt === '1' && kdeSave && installNext && version === '0.1.0')
+  const original = path.join(root, 'Applications/Original.AppImage')
+  assert.equal(process.env.APPIMAGE, original)
+  assert.equal(fs.realpathSync(original), original)
+  const inherited = group()
+  assert.match(inherited, /^\/[^\n]+\/igs-[\w-]+\.service$/)
+  const scope = path.join('/sys/fs/cgroup', inherited)
+  assert.equal(fs.readFileSync(path.join(scope, 'memory.max'), 'utf8').trim(), '4294967296')
+  assert.equal(fs.readFileSync(path.join(scope, 'memory.swap.max'), 'utf8').trim(), '0')
+  const stageId = createHash('sha256').update(path.basename(original)).digest('hex').slice(0, 16)
+  const staging = path.join(path.dirname(original), `.igs-app-update-${stageId}`)
+  const nativeRename = fs.renameSync
+  fs.renameSync = function (from, to) {
+    if (
+      typeof from === 'string' &&
+      typeof to === 'string' &&
+      path.basename(from) === 'candidate.AppImage' &&
+      path.basename(to) === path.basename(original)
+    ) {
+      assert.match(path.dirname(from), /^\/proc\/self\/fd\/\d+$/)
+      assert.match(path.dirname(to), /^\/proc\/self\/fd\/\d+$/)
+      assert.equal(fs.realpathSync(from), path.join(staging, 'candidate.AppImage'))
+      assert.equal(fs.realpathSync(to), original)
+      const journal = readPrivateRecord(path.join(staging, 'journal.json'))
+      assert.equal(journal.schemaVersion, 2)
+      assert.equal(journal.state, 'activating')
+      assert.equal(journal.current.path, original)
+      event('activation-before-publication', identity())
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30_000)
+      process.exit(2)
+    }
+    return Reflect.apply(nativeRename, this, [from, to])
+  }
+  syncBuiltinESMExports()
+}
 if (!kdeSave) {
   const nativePicker = dialog.showSaveDialog
   let selections = 0

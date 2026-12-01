@@ -174,3 +174,77 @@ remain in the run directories.
 This qualifies repeated explicit recovery with a loopback publisher and
 isolated AppData. Shipping trust, installed-engine compatibility, legacy
 process ownership and retirement of either used path remain open.
+
+## Native interruption and ownership refusals
+
+`--kde-interrupted-install-next` combines a real signed install, an
+intentional interruption, KDE recovery and the next signed install on
+base `abfcfa5f`. All AppImage and Project paths were on local ext4. The
+three qualification AppImages contain the pinned production Main,
+preload and renderer with a private test bootstrap. The bootstrap parks
+only at A's descriptor-anchored candidate-to-target rename, after Project
+close, backup and the `activating` journal. The controller verifies the
+Main identity and sends the deliberate fault through its PID descriptor.
+
+The fresh source check used InvokeAI
+`64ff2c600f04d220e470fdaeec570bd402af42a7`. The claim, stale-owner
+inspection and recovery preservation mechanisms are in
+`invokeai/app/services/model_install/install_staging_ledger.py`,
+called by `model_install_default.py::start`, restore handling and the
+orphan cleanup service in `services/orphaned_models`. Create-only
+publication comes from `invokeai/app/util/no_replace.py` and the
+verified copy caller in `invokeai/app/util/database_copy.py`. Launcher
+`c267bdb439519216b277a7a8c6ad408b9d79efce` uses a profile instance lock
+in `src/main/index.ts` and calls the updater from
+`src/main/main-process-manager.ts` and `src/main/updater.ts`.
+Its bundled electron-updater can replace the AppImage by pathname
+independently of Studio's advisory lock. The donor provides no general
+exclusion of unleased legacy writers. This qualification exercises the
+existing conservative production recovery and admission owners.
+
+- The cut left exact A at the original path, a separate exact A backup,
+  exact signed B at the candidate path and the `activating` journal with
+  B's authority. The saved Project revision reopened after the cut.
+- A separate live Node process held the exact original AppImage and its
+  writable parent without taking the admission lock. The real cooperating
+  lock was available. Review still refused on the retained path, Install
+  had no authorized Review, and the renderer offered Recovery Save.
+  The original stage, backup, candidate and Project kept their exact bytes
+  and identities. The actor is a model of a legacy writer with pathname
+  replacement access. This check reaches the retained-stage veto.
+- The real KDE chooser canceled once and then saved exact signed B to a
+  fresh path. B opened the saved revision. After Review for C, an
+  indeterminate lock file at B's path made the real Install action refuse
+  reservation before Project close. The draft, archive, installed AppImage
+  and old recovery files were preserved. The refreshed Review and
+  normal Install saved the draft, installed signed C at B's path, and
+  relaunched it. C reopened the saved edit and retained the exact B backup.
+
+The interrupted Main exited at the deliberate cut. The restarted A, B and C
+each closed normally. The driver preserved the old `activating` stage across
+both refusal paths and through the subsequent install. The accepted local
+contract uses the fresh-path recovery route and requires exclusive offline
+access for archival. For the shared folder in this fixture, the incomplete
+old stage remains in place under the manual archival contract.
+
+The native wrapper exited zero on private KDE Wayland under 120% CPU,
+4 GiB memory and zero swap. The application build passed. The focused
+update, publisher and package tests recorded 727 passes and one
+inapplicable platform skip. The case is
+`runs/packaged-recovery-action/20261201-stage3-r1` under the artifact root.
+
+An independent readback verified all three test signatures, 126 packaged
+ASAR member digests, the exact old and successor stage files, and four
+closed Project and SQLite pairs with 30 migration digests each. It confirmed
+that 37 process identities from the qualification had exited. The package
+manifest records the Electron executable digest at `afterPack`. The audit
+records the final digest and confirmed that the executable changed only in
+the expected Electron fuse bytes. The audit removed two SQLite companions
+created during readback and rechecked the database digest.
+
+After the native scopes and audit readers exited, cleanup retained the
+signed declarations, journals, snapshots and process receipts. It removed
+the two exact qualification payload and scratch paths and reclaimed
+2,485,518,336 allocated bytes. The interrupted stage in the test was
+preserved through the end of the application flow. Offline archival uses
+the separately qualified procedure.

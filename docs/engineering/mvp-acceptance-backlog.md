@@ -465,12 +465,21 @@ environment and remaining limits, and update the current stage and next run.
         receipts, one complete rerun and two opt-in partitions account for
         8,556 passes and one inapplicable platform skip.
         [Local stage regression](./phase-5-packaged-home-scale-research.md#application-regression-for-the-local-stage)
-- [ ] **3. Finish interrupted application-update recovery.** Saving and
-      launching a signed recovery copy and applying the next signed update from
-      that path already passed locally. Manual archive procedures for
+- [x] **3. Finish interrupted application-update recovery.** On ext4, a
+      signed qualification AppImage passed interruption, recovery on a
+      fresh path, Project reopen and the next signed update. The accepted
+      local contract refuses installation on the retained path and requires
+      exclusive offline access for archival. Manual archive procedures for
       dedicated and shared local folders passed controlled ext4 runs.
-      General ownership of legacy writers during a live session remains open.
-      [Update ownership and recovery](./phase-5-application-update-interruption-research.md#interrupted-and-adjacent-paths)
+      [Native interruption and ownership refusals](./phase-5-packaged-recovery-kde-next-update-research.md#native-interruption-and-ownership-refusals)
+  - [x] A packaged Main was interrupted at the activation rename. The old
+        path refused Review while a live process modeling an unleased legacy
+        writer held the original image and its writable directory. An
+        indeterminate lock on the fresh path refused Install before closing
+        the dirty Project.
+        Both refusals preserved the recovery files. The verified copy
+        reopened the Project and the next signed release installed and
+        relaunched normally after the fixture lock was released.
   - [x] Signed AppImage Install and restart from `a27f8c99` to `813c12c7`
         reused the installed CUDA slot. One NoobAI EPS job per build
         matched the current-host control exactly. Explicit Add, Save and

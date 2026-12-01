@@ -27,6 +27,7 @@ assert.ok(
       (extra.length === 1 &&
         [
           '--cross-revision',
+          '--kde-interrupted-install-next',
           '--kde-save',
           '--kde-install-next',
           '--kde-recover-next',
@@ -37,7 +38,9 @@ const crossRevision = extra[0] === '--cross-revision'
 const kdeSave = extra.length === 1 && !crossRevision
 const kdeSaveCurrentOffline = extra[0] === '--kde-save-current-offline'
 const kdeRecoverNext = extra[0] === '--kde-recover-next'
-const kdeInstallNext = extra[0] === '--kde-install-next' || kdeRecoverNext
+const kdeInterruptedInstallNext = extra[0] === '--kde-interrupted-install-next'
+const kdeInstallNext =
+  extra[0] === '--kde-install-next' || kdeRecoverNext || kdeInterruptedInstallNext
 assert.equal(await fs.realpath(run), run)
 assert.equal(path.dirname(run), artifactRoot)
 assert.equal((await fs.lstat(run)).uid, process.geteuid())
@@ -366,6 +369,7 @@ await writeJson('package-manifest.json', {
   feedPort,
   fuses: config.electronFuses,
   ...(kdeInstallNext ? { kdeInstallNext } : {}),
+  ...(kdeInterruptedInstallNext ? { kdeInterruptedInstallNext } : {}),
   ...(kdeRecoverNext ? { kdeRecoverNext } : {}),
   ...(kdeSave ? { kdeSave } : {}),
   ...(kdeSaveCurrentOffline ? { kdeSaveCurrentOffline } : {}),

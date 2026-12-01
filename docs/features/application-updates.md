@@ -678,6 +678,16 @@ confirmed under exclusive offline access. An uncertain result leaves the
 verified copy available for normal use.
 [Shared folder recovery qualification](../engineering/phase-5-application-update-interruption-research.md#archive-one-old-appimage-from-a-shared-folder)
 
+### Local acceptance of interrupted update recovery
+
+After interruption, Studio refuses installation on the retained path and
+offers a verified recovery copy at a fresh path. If admission on the fresh
+path cannot be confirmed, Studio keeps the Project open and preserves its
+draft and saved file. The next signed release can install from the recovered
+path after Review and confirmed admission. The old stage stays available for
+recovery. Archival requires exclusive offline access under the procedures above.
+[Native interruption and ownership refusals](../engineering/phase-5-packaged-recovery-kde-next-update-research.md#native-interruption-and-ownership-refusals)
+
 ### Historical state compatibility checkpoint
 
 [Historical29→30](../engineering/phase-5-application-state-upgrade-research.md) now

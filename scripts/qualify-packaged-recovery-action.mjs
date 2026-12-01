@@ -39,6 +39,7 @@ assert.ok(
           '--install-next',
           '--kde-interrupt-download',
           '--kde-install-next',
+          '--kde-interrupted-install-next',
           '--kde-late-stage',
           '--kde-recover-next',
           '--kde-retire-current',
@@ -58,7 +59,9 @@ assert.ok(
 )
 const kdeRecoverNext = rest[0] === '--kde-recover-next'
 const kdeLateStage = rest[0] === '--kde-late-stage'
-const kdeInstallNext = rest[0] === '--kde-install-next' || kdeRecoverNext
+const kdeInterruptedInstallNext = rest[0] === '--kde-interrupted-install-next'
+const kdeInstallNext =
+  rest[0] === '--kde-install-next' || kdeRecoverNext || kdeInterruptedInstallNext
 const installNext = rest[0] === '--install-next' || kdeInstallNext
 const afterReplace = rest[0] === '--kde-save-after-replace'
 const kdeInterruptDownload = rest[0] === '--kde-interrupt-download'
@@ -111,6 +114,7 @@ assert.equal(await fs.realpath(root), root)
 assert.equal(manifest.kdeSave === true, kdeSave)
 assert.equal(manifest.kdeSaveCurrentOffline === true, kdeSaveCurrentOffline)
 assert.equal(manifest.kdeInstallNext === true, kdeInstallNext)
+assert.equal(manifest.kdeInterruptedInstallNext === true, kdeInterruptedInstallNext)
 assert.equal(manifest.kdeRecoverNext === true, kdeRecoverNext)
 if (kdeSave) {
   await assertPrivateWayland()
@@ -474,7 +478,7 @@ predecessor.writeUInt16LE(3, 16)
 predecessor.writeUInt16LE(62, 18)
 predecessor.writeUInt32LE(1, 20)
 predecessor.writeUInt16LE(64, 52)
-if (kdeLateStage) {
+if (kdeLateStage || kdeInterruptedInstallNext) {
   await fs.copyFile(a.filename, original, constants.COPYFILE_EXCL)
 } else {
   await fs.writeFile(original, predecessor, { flag: 'wx', mode: 0o755 })
@@ -530,6 +534,7 @@ async function prepareRetainedStage(release, expected, activate) {
 async function retainedStageFiles(directory) {
   const members = await fs.readdir(directory)
   assert.deepEqual(members.sort(), [
+    ...(kdeInterruptedInstallNext && directory === retainedDirectory ? ['candidate.AppImage'] : []),
     'journal.json',
     'previous.AppImage',
     'release-envelope.json',
@@ -637,10 +642,10 @@ async function prepareInterruptedStage() {
 }
 
 const interruption = afterReplace ? await prepareInterruptedStage() : null
-if (!afterReplace && !kdeLateStage) {
+if (!afterReplace && !kdeLateStage && !kdeInterruptedInstallNext) {
   await prepareRetainedStage(a, packaged[0], true)
 }
-const retained = kdeLateStage ? null : await retainedState()
+let retained = kdeLateStage || kdeInterruptedInstallNext ? null : await retainedState()
 
 const requests = []
 const sockets = new Set()
@@ -753,6 +758,7 @@ for (const key of [
   'IMAGEGEN_RECOVERY_QUALIFY_OCCUPIED',
   'IMAGEGEN_TEST_IMAGE_WORKER',
   'IGS_RECOVERY_QUALIFICATION_INSTALLED_RUNTIME',
+  'IGS_RECOVERY_QUALIFICATION_INTERRUPT',
   'IGS_RECOVERY_QUALIFICATION_OWNER_START',
   'NODE_OPTIONS',
   'NO_CLEANUP',
@@ -1034,7 +1040,9 @@ async function observeStartup(state) {
     await ownKdeScope(state.pid, state.start)
   }
 }
-async function launch(filename, version, suffix = '') {
+async function launch(filename, version, suffix = '', interrupt = false) {
+  if (interrupt)
+    assert.ok(kdeInterruptedInstallNext && filename === original && version === '0.1.0')
   await removePortFile()
   const label = suffix || (kdeSaveCurrent && filename === newPath ? '-saved' : '')
   const logName = `native-${version}${label}`
@@ -1054,7 +1062,11 @@ async function launch(filename, version, suffix = '') {
       kdeSaveCurrentStale || kdeSaveCurrentFeedError || kdeSaveCurrentOffline
         ? ['--disable-gpu']
         : []
-    state.child = spawn(filename, args, { cwd, env, stdio: ['ignore', stdout.fd, stderr.fd] })
+    state.child = spawn(filename, args, {
+      cwd,
+      env: interrupt ? { ...env, IGS_RECOVERY_QUALIFICATION_INTERRUPT: '1' } : env,
+      stdio: ['ignore', stdout.fd, stderr.fd],
+    })
     state.exit = once(state.child, 'close')
     // Capture failure in the bounded poll below rather than as an unhandled rejection.
     void state.exit.then(
@@ -1860,6 +1872,243 @@ async function reopenNextRecovery(recovery, project) {
   return { database, path: finalRecoveryPath, projectSha: recovery.projectSha, retained, startup }
 }
 
+async function refuseRetainedPathWithUnleasedDescriptor(old, modal, project, downloaded) {
+  const { page } = old
+  const parentBefore = await directoryWitness(applicationDir)
+  const stageBefore = await directoryWitness(retainedDirectory)
+  const retainedBefore = await retainedState()
+  const archiveBefore = await fileWitness(project.filename)
+  const { tab: tabBefore } = await call(page, 'projects', 'open', project.id)
+  const eventsBefore = await events()
+  const requestsBefore = structuredClone(requests)
+  assert.equal(archiveBefore.sha256, project.sha256)
+  assert.equal(tabBefore.dirty, false)
+  assert.equal(downloaded.status, 'downloaded')
+  assert.equal(downloaded.availableVersion, '0.2.0')
+  assert.equal(downloaded.verification, 'signed-release')
+
+  // An enrolled separate process models a legacy writer that bypasses the update lock.
+  // Replacement by pathname requires write and search access to the actual parent.
+  const owner = spawn(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `import assert from 'node:assert/strict';
+       import { accessSync, closeSync, constants, openSync } from 'node:fs';
+       assert.equal(process.getuid(), process.geteuid());
+       assert.equal(process.getgid(), process.getegid());
+       const directory = openSync(process.argv[1], constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+       const image = openSync(process.argv[2], constants.O_RDONLY | constants.O_NOFOLLOW);
+       accessSync('/proc/self/fd/' + directory, constants.W_OK | constants.X_OK);
+       process.once('message', (message) => {
+         assert.equal(message, 'release');
+         closeSync(image);
+         closeSync(directory);
+         process.disconnect();
+       });
+       process.send({ directory, image, parentWritableAndSearchable: true });`,
+      applicationDir,
+      original,
+    ],
+    { env: { LANG: 'C', LC_ALL: 'C' }, stdio: ['ignore', 'ignore', 'inherit', 'ipc'] },
+  )
+  const closed = once(owner, 'close')
+  try {
+    const [fds] = await bounded(
+      Promise.race([
+        once(owner, 'message'),
+        closed.then(([code, signal]) =>
+          assert.fail(`Unleased owner exited early: ${code}/${signal}.`),
+        ),
+      ]),
+      5000,
+      'The unleased owner did not open its descriptors.',
+    )
+    assert.ok(Number.isInteger(fds.directory) && fds.directory > 2)
+    assert.ok(Number.isInteger(fds.image) && fds.image > 2)
+    assert.notEqual(fds.directory, fds.image)
+    assert.equal(fds.parentWritableAndSearchable, true)
+    const identity = await proc(owner.pid)
+    assert.equal(identity.group, (await proc(process.pid)).group)
+    const fdRoot = `/proc/${identity.pid}/fd`
+    const assertLiveOwner = async () => {
+      assert.deepEqual(await proc(identity.pid), identity)
+      const descriptors = await Promise.all(
+        (await fs.readdir(fdRoot)).map((fd) => fs.readlink(path.join(fdRoot, fd))),
+      )
+      assert.ok(!descriptors.includes(retainedDirectory + '.lock'))
+      for (const [fd, filename, witness] of [
+        [fds.directory, applicationDir, parentBefore],
+        [fds.image, original, retainedBefore.image],
+      ]) {
+        const descriptor = path.join(fdRoot, String(fd))
+        assert.equal(await fs.readlink(descriptor), filename)
+        const held = await fs.stat(descriptor, { bigint: true })
+        assert.equal(String(held.dev), witness.dev)
+        assert.equal(String(held.ino), witness.ino)
+      }
+      const fdInfo = await fs.readFile(`/proc/${identity.pid}/fdinfo/${fds.image}`, 'utf8')
+      const flags = /^flags:\s+([0-7]+)$/m.exec(fdInfo)?.[1]
+      assert.ok(flags)
+      assert.equal(
+        Number.parseInt(flags, 8) & (constants.O_RDWR | constants.O_WRONLY),
+        constants.O_RDONLY,
+      )
+    }
+    await assertLiveOwner()
+    const admission = acquireApplicationUpdateAdmission(original)
+    try {
+      admission.assertHeld()
+    } finally {
+      admission.release()
+    }
+
+    await expect(
+      modal.getByRole('button', { name: 'Review installation', exact: true }),
+    ).toBeHidden()
+    await expect(
+      modal.getByRole('button', { name: 'Install and restart', exact: true }),
+    ).toBeHidden()
+    const review = await invoke(page, 'applicationUpdates', 'reviewInstallation', '0.2.0')
+    assert.deepEqual(review, {
+      error: {
+        code: 'APPLICATION_UPDATE_RECOVERY_REQUIRED',
+        message:
+          'Application update recovery is required before installation. Your Projects remain open.',
+      },
+      ok: false,
+    })
+    const install = await invoke(page, 'applicationUpdates', 'install', '0.2.0')
+    assert.deepEqual(install, {
+      error: {
+        code: 'APPLICATION_UPDATE_INSTALL_FAILED',
+        message: 'The application could not start installation. Review the update and try again.',
+      },
+      ok: false,
+    })
+    await assertLiveOwner()
+    const { tab: tabAfter } = await call(page, 'projects', 'open', project.id)
+    assert.deepEqual(tabAfter, tabBefore)
+    assert.deepEqual(await call(page, 'applicationUpdates', 'getStatus'), downloaded)
+    assert.deepEqual(await fileWitness(project.filename), archiveBefore)
+    assert.deepEqual(await retainedState(), retainedBefore)
+    assert.deepEqual(await directoryWitness(applicationDir), parentBefore)
+    assert.deepEqual(await directoryWitness(retainedDirectory), stageBefore)
+    assert.deepEqual(await events(), eventsBefore)
+    assert.deepEqual(requests, requestsBefore)
+    await expect(
+      modal.getByRole('button', { name: 'Save recovery AppImage', exact: true }),
+    ).toBeEnabled()
+    await page.screenshot({ path: path.join(run, 'unleased-retained-path-refusal.png') })
+
+    owner.send('release')
+    const exit = await bounded(
+      closed,
+      5000,
+      'Unleased owner did not exit after descriptor release.',
+    )
+    assert.deepEqual(exit, [0, null])
+    await assert.rejects(fs.lstat(`/proc/${identity.pid}`), { code: 'ENOENT' })
+    return {
+      archive: archiveBefore,
+      cooperativeAdmissionWasFree: true,
+      downloaded,
+      exit,
+      fds,
+      identity,
+      install,
+      parent: parentBefore,
+      targetPath: original,
+      retained: retainedBefore,
+      review,
+      stage: stageBefore,
+    }
+  } finally {
+    if (owner.exitCode === null && owner.signalCode === null) owner.kill('SIGKILL')
+    await closed
+  }
+}
+
+async function refuseAndRefreshUncertainInstall(recovered, modal, project, downloaded) {
+  const { page } = recovered
+  const stage = stageFor(newPath)
+  const lockPath = stage + '.lock'
+  const install = modal.getByRole('button', { name: 'Install and restart', exact: true })
+  const preview = modal.getByRole('region', { name: 'Installation preview', exact: true })
+  const { tab: draftBefore } = await call(page, 'projects', 'open', project.id)
+  const archiveBefore = await fileWitness(project.filename)
+  const stageBefore = await directoryWitness(retainedDirectory)
+  const retainedBefore = await retainedState()
+  const imageBefore = await fileWitness(newPath)
+  const eventsBefore = await events()
+  const requestsBefore = structuredClone(requests)
+  assert.equal(archiveBefore.sha256, project.before)
+  assert.equal(draftBefore.dirty, true)
+  assert.equal(draftBefore.generationDraft.positivePrompt.text, project.prompt)
+  await expect(install).toBeEnabled()
+  await assert.rejects(fs.lstat(stage), { code: 'ENOENT' })
+
+  // Bind the uncertain test lock from the successful Review through the real Install refusal.
+  const lock = await fs.open(
+    lockPath,
+    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+    0o600,
+  )
+  let ownedLock
+  const diagnostic =
+    'Application update installation could not be reserved. Your Projects remain open.'
+  try {
+    await lock.writeFile('Unknown retained owner data.\n')
+    await lock.sync()
+    ownedLock = await fileWitness(lockPath)
+    const held = await lock.stat({ bigint: true })
+    assert.equal(String(held.dev), ownedLock.dev)
+    assert.equal(String(held.ino), ownedLock.ino)
+    assert.ok(ownedLock.sizeBytes > 0)
+    await install.click()
+    await expect(preview.getByText('Installation could not start', { exact: true })).toBeVisible()
+    await expect(preview.getByText(diagnostic, { exact: true })).toBeVisible()
+    await expect(install).toHaveCount(0)
+    const { tab: draftAfter } = await call(page, 'projects', 'open', project.id)
+    assert.deepEqual(draftAfter, draftBefore)
+    assert.deepEqual(await events(), eventsBefore)
+    assert.deepEqual(requests, requestsBefore)
+    assert.deepEqual(await call(page, 'applicationUpdates', 'getStatus'), downloaded)
+    assert.deepEqual(await fileWitness(project.filename), archiveBefore)
+    assert.deepEqual(await fileWitness(newPath), imageBefore)
+    assert.deepEqual(await retainedState(), retainedBefore)
+    assert.deepEqual(await directoryWitness(retainedDirectory), stageBefore)
+    assert.deepEqual(await fileWitness(lockPath), ownedLock)
+    await assert.rejects(fs.lstat(stage), { code: 'ENOENT' })
+    await page.screenshot({ path: path.join(run, 'uncertain-install-ownership-refusal.png') })
+  } finally {
+    try {
+      if (ownedLock) {
+        assert.deepEqual(await fileWitness(lockPath), ownedLock)
+        await fs.unlink(lockPath)
+      }
+    } finally {
+      await lock.close()
+    }
+  }
+  await assert.rejects(fs.lstat(lockPath), { code: 'ENOENT' })
+  await modal.getByRole('button', { name: 'Refresh preview', exact: true }).click()
+  await expect(install).toBeEnabled({ timeout: 45_000 })
+  assert.deepEqual(await events(), eventsBefore)
+  assert.deepEqual(requests, requestsBefore)
+  return {
+    archive: archiveBefore,
+    diagnostic,
+    downloaded,
+    image: imageBefore,
+    lockPath,
+    ownedLock,
+    retained: retainedBefore,
+    stage: stageBefore,
+  }
+}
+
 async function installFromRecoveredPath(recovered, modal, project, trainedBefore) {
   const prior = await proc(recovered.pid)
   assert.equal(prior.start, recovered.start)
@@ -2539,22 +2788,191 @@ async function exerciseInterruptedDownload() {
   await originalWitnesses()
 }
 
+async function signalInterruptedMain(owner, state) {
+  const { group, pid, start } = owner
+  assert.deepEqual(owner, { group: kdeUpdateScope, pid: state.pid, start: state.start })
+  assert.ok(/^igs-[\w-]+\.service$/.test(path.basename(group)))
+  assert.ok(Number.isSafeInteger(pid) && pid > 1 && pid !== process.pid)
+  assert.match(start, /^[1-9]\d*$/)
+  const script = `import json,os,signal,sys
+pid=int(sys.argv[1]);start=sys.argv[2];group=sys.argv[3];controller=int(sys.argv[4])
+fd=os.pidfd_open(pid,0)
+try:
+ assert os.stat('/proc/'+str(pid)).st_uid==os.geteuid()
+ with open('/proc/'+str(pid)+'/stat') as f: value=f.read()
+ assert value[value.rfind(')')+2:].split()[19]==start
+ for member in [pid,controller,os.getpid()]:
+  with open('/proc/'+str(member)+'/cgroup') as f: assert f.read().strip()=='0::'+group
+ signal.pidfd_send_signal(fd,signal.SIGKILL)
+ print(json.dumps({'pid':pid,'start':start,'group':group,'signal':'SIGKILL','pidfd':True}))
+finally: os.close(fd)
+`
+  const { stdout } = await execute(
+    '/usr/bin/python3',
+    ['-I', '-B', '-c', script, String(pid), start, group, String(process.pid)],
+    { timeout: 10_000, maxBuffer: 32 * 1024 },
+  )
+  const result = JSON.parse(stdout)
+  assert.deepEqual(result, { ...owner, signal: 'SIGKILL', pidfd: true })
+  return result
+}
+
+async function interruptNativeInstallation() {
+  const evidence = (report.nativeInterruption = {})
+  const current = await launch(original, '0.1.0', '-before-interruption', true)
+  const { page } = current
+  const startup = await call(page, 'applicationUpdates', 'getRecoveryStatus')
+  assert.deepEqual(startup, { status: 'clear' })
+  assert.deepEqual(requests, [])
+  for (const filename of [retainedDirectory, retainedDirectory + '.lock']) {
+    await assert.rejects(fs.lstat(filename), { code: 'ENOENT' })
+  }
+  const image = await fileWitness(original)
+  assert.equal(image.sha256, a.sha256)
+  assert.notEqual(image.ino, packaged[0].ino)
+  evidence.before = { image, startup }
+
+  await createRecoveryProject(page)
+  const summaries = await call(page, 'projects', 'list')
+  assert.equal(summaries.length, 1)
+  assert.equal(summaries[0].title, title)
+  const id = summaries[0].id
+  const packages = (await fs.readdir(workspace)).filter((file) => file.endsWith('.igs'))
+  assert.equal(packages.length, 1)
+  const filename = path.join(workspace, packages[0])
+  const initial = (await readIgsPackage(filename)).project
+  const prompt = 'Owned Project revision saved before the interrupted application installation'
+  await editPositivePrompt(page, id, prompt)
+  await page.getByRole('button', { name: 'Save Project', exact: true }).click()
+  await expect.poll(async () => (await call(page, 'projects', 'open', id)).tab.dirty).toBe(false)
+  const saved = (await readIgsPackage(filename)).project
+  const { documentId, documentRevision } = saved
+  assert.equal(documentId, initial.documentId)
+  assert.notEqual(documentRevision, initial.documentRevision)
+  assert.equal(saved.generationDraft.positivePrompt.text, prompt)
+  const { tab } = await call(page, 'projects', 'open', id)
+  assert.equal(tab.documentRevision, documentRevision)
+  const witness = await fileWitness(filename)
+  evidence.project = { id, filename, documentId, documentRevision, prompt, witness }
+
+  offered = b
+  const updates = await openUpdates(page)
+  const review = updates.getByRole('button', { name: 'Review installation', exact: true })
+  const install = updates.getByRole('button', { name: 'Install and restart', exact: true })
+  await expect(review).toBeEnabled({ timeout: 120_000 })
+  const downloaded = await call(page, 'applicationUpdates', 'getStatus')
+  assert.equal(downloaded.status, 'downloaded')
+  assert.equal(downloaded.availableVersion, '0.2.0')
+  assert.equal(downloaded.verification, 'signed-release')
+  evidence.download = downloaded
+  await review.click()
+  await expect(install).toBeEnabled({ timeout: 45_000 })
+  await page.screenshot({ path: path.join(run, 'interrupted-installation-review.png') })
+  offered = null
+  const requestCount = requests.length
+  await bindNative(current)
+  await install.click()
+  const cut = await nativeEvent('activation-before-publication', current.version, 90_000)
+  const owner = await proc(current.pid)
+  assert.deepEqual(cut, {
+    ...owner,
+    name: 'activation-before-publication',
+    version: current.version,
+  })
+  evidence.cut = cut
+  assert.throws(() => acquireApplicationUpdateAdmission(original).release(), {
+    code: 'APPLICATION_UPDATE_BUSY',
+  })
+  evidence.writerAdmissionWhileParked = 'APPLICATION_UPDATE_BUSY'
+  const journal = await readOwnedRecord(path.join(retainedDirectory, 'journal.json'))
+  assert.equal(journal.state, 'activating')
+  assert.equal(journal.current.path, original)
+  assert.equal(journal.current.sha512, a.sha512)
+  assert.equal(journal.current.identity.dev, image.dev)
+  assert.equal(journal.current.identity.ino, image.ino)
+  assert.equal(journal.candidate.sha512, b.sha512)
+  evidence.journal = journal
+  current.interruptionSignal = await signalInterruptedMain(owner, current)
+  evidence.signal = current.interruptionSignal
+  const wrapperExit = await bounded(current.exit, 20_000, 'Interrupted AppImage did not exit.')
+  const [code, signal] = wrapperExit
+  if (current.child.pid === current.pid) {
+    assert.deepEqual(wrapperExit, [null, 'SIGKILL'])
+  } else {
+    assert.ok(signal === 'SIGKILL' || (signal === null && Number.isInteger(code) && code > 0))
+  }
+  evidence.wrapperExit = wrapperExit
+  current.scopeExit = await confirmQualificationProcessExit(current.checks, { execute })
+  assert.equal(current.scopeExit.confirmed, true)
+  evidence.scopeExit = current.scopeExit
+  await current.browser?.close()
+  const lifecycle = (await events()).filter(
+    ({ pid, start }) => pid === owner.pid && start === owner.start,
+  )
+  assert.ok(lifecycle.every(({ name }) => !['app-quit', 'process-exit', 'relaunch'].includes(name)))
+  assert.equal(requests.length, requestCount)
+
+  const stage = await retainedState()
+  assert.deepEqual(stage.image, image)
+  const backup = stage['previous.AppImage']
+  assert.equal(backup.sha256, a.sha256)
+  assert.equal(backup.sizeBytes, a.sizeBytes)
+  assert.equal(backup.mode, 0o600)
+  assert.notEqual(backup.ino, image.ino)
+  const candidate = stage['candidate.AppImage']
+  assert.equal(candidate.sha256, b.sha256)
+  assert.equal(candidate.sizeBytes, b.sizeBytes)
+  assert.equal(candidate.mode, 0o755)
+  assert.equal(candidate.dev, journal.candidate.snapshot.dev)
+  assert.equal(candidate.ino, journal.candidate.snapshot.ino)
+  assert.notEqual(candidate.ino, packaged[1].ino)
+  for (const [member, body] of [
+    ['release-envelope.json', b.authority.envelope],
+    ['release-notes.json', b.authority.releaseNotesJson],
+  ]) {
+    assert.equal(await fs.readFile(path.join(retainedDirectory, member), 'utf8'), body)
+  }
+  assert.deepEqual(await readOwnedRecord(path.join(retainedDirectory, 'journal.json')), journal)
+  const inspection = await inspectRetainedApplicationUpdate({
+    currentAppImage: original,
+    currentVersion: current.version,
+    readTrust: async () => manifest.trust,
+  })
+  assert.deepEqual(inspection, {
+    status: 'retained',
+    targetAuthentication: 'unverified',
+    runtimeAuthentication: 'unverified',
+  })
+  acquireApplicationUpdateAdmission(original).release()
+  assert.deepEqual(await retainedState(), stage)
+  assert.deepEqual(await fileWitness(filename), witness)
+  const projectSnapshot = path.join(run, 'interrupted-closed.igs')
+  await fs.copyFile(filename, projectSnapshot, constants.COPYFILE_EXCL)
+  assert.equal(await hash(projectSnapshot), witness.sha256)
+  evidence.project.snapshot = projectSnapshot
+  evidence.database = await retainClosedDatabase('interrupted-closed.sqlite')
+  evidence.stage = stage
+  evidence.inspection = inspection
+  return stage
+}
+
 async function exerciseRecoveryAction() {
+  const requestsBeforeLaunch = requests.length
   const old = await launch(original, '0.1.0')
   const first = old.page
-  assert.equal(requests.length, 0)
+  assert.equal(requests.length, requestsBeforeLaunch)
   const recovery = await call(first, 'applicationUpdates', 'getRecoveryStatus')
   assert.equal(recovery.status, 'required')
   if (kdeSaveDefault) {
     assert.deepEqual(recovery, {
       status: 'required',
-      target: afterReplace ? 'unverified' : 'verified',
+      target: afterReplace || kdeInterruptedInstallNext ? 'unverified' : 'verified',
       runtime: 'unverified',
     })
   }
   assert.notEqual(retained.image.ino, packaged[0].ino)
   assert.equal(retained.image.sha256, a.sha256)
-  if (installedProject) {
+  if (installedProject || kdeInterruptedInstallNext) {
     await first
       .getByRole('region', { name: 'Home', exact: true })
       .getByRole('button', { name: `Open ${title}`, exact: true })
@@ -2571,6 +2989,17 @@ async function exerciseRecoveryAction() {
   assert.equal(packages.length, 1)
   const project = path.join(workspace, packages[0])
   const projectSha = await hash(project)
+  if (kdeInterruptedInstallNext) {
+    const saved = report.nativeInterruption.project
+    const { tab } = await call(first, 'projects', 'open', projectId)
+    assert.equal(projectId, saved.id)
+    assert.equal(project, saved.filename)
+    assert.deepEqual(await fileWitness(project), saved.witness)
+    assert.equal(tab.documentId, saved.documentId)
+    assert.equal(tab.documentRevision, saved.documentRevision)
+    assert.equal(tab.generationDraft.positivePrompt.text, saved.prompt)
+    assert.equal(tab.dirty, false)
+  }
   const beforeRecovery =
     kdeSaveCurrentFeedError || kdeSaveCurrentOffline || kdeSaveDownloadRetry || kdeSaveCacheLoss
       ? (await readIgsPackage(project)).project
@@ -2619,7 +3048,7 @@ async function exerciseRecoveryAction() {
     ).toBeVisible()
     await expect(
       status.getByText(
-        afterReplace
+        afterReplace || kdeInterruptedInstallNext
           ? 'Application file: could not be verified.'
           : 'Application file: publisher signature verified.',
         { exact: true },
@@ -2698,6 +3127,14 @@ async function exerciseRecoveryAction() {
   } else {
     assert.equal(checked.availableVersion, recoveryVersion)
     assert.equal(checked.verification, 'signed-release')
+  }
+  if (kdeInterruptedInstallNext) {
+    report.unleasedRetainedPathRefusal = await refuseRetainedPathWithUnleasedDescriptor(
+      old,
+      updates,
+      { filename: project, id: projectId, sha256: projectSha },
+      checked,
+    )
   }
   if (kdeSaveCurrentStale) {
     report.currentRecoveryStale = await exerciseStaleCurrentRecovery(
@@ -3006,6 +3443,23 @@ async function exerciseRecoveryAction() {
   await expect(projectTab(second)).toBeVisible()
   const recoveredTab = (await call(second, 'projects', 'open', projectId)).tab
   assert.equal(recoveredTab.dirty, false)
+  if (kdeInterruptedInstallNext) {
+    const saved = report.nativeInterruption.project
+    assert.equal(recoveredTab.documentId, saved.documentId)
+    assert.equal(recoveredTab.documentRevision, saved.documentRevision)
+    assert.equal(recoveredTab.generationDraft.positivePrompt.text, saved.prompt)
+    assert.deepEqual(await fileWitness(project), saved.witness)
+    report.nativeInterruption.reopened = {
+      clean: !recoveredTab.dirty,
+      documentId: recoveredTab.documentId,
+      documentRevision: recoveredTab.documentRevision,
+      prompt: recoveredTab.generationDraft.positivePrompt.text,
+      originalAndStage: await retainedState(),
+      appImage: recovered.filename,
+      startup: recoveryAfterReopen,
+    }
+    assert.deepEqual(report.nativeInterruption.reopened.originalAndStage, retained)
+  }
   if (beforeRecovery) {
     assert.equal(recoveredTab.documentId, beforeRecovery.documentId)
     assert.equal(recoveredTab.documentRevision, beforeRecovery.documentRevision)
@@ -3080,9 +3534,11 @@ async function exerciseRecoveryAction() {
     try {
       await expect(
         next.getByRole('button', { name: 'Install and restart', exact: true }),
-      ).toBeEnabled({ timeout: trained ? 90_000 : kdeRecoverNext ? 45_000 : 5_000 })
+      ).toBeEnabled({
+        timeout: trained ? 90_000 : kdeRecoverNext || kdeInterruptedInstallNext ? 45_000 : 5_000,
+      })
     } catch (error) {
-      if (kdeRecoverNext && !second.isClosed()) {
+      if ((kdeRecoverNext || kdeInterruptedInstallNext) && !second.isClosed()) {
         console.error(await next.innerText({ timeout: 2_000 }).catch(() => 'Updates unavailable'))
         await second
           .screenshot({ path: path.join(run, 'b-review-unavailable.png') })
@@ -3090,9 +3546,19 @@ async function exerciseRecoveryAction() {
       }
       throw error
     }
-    if (kdeRecoverNext) report.bToCReviewElapsedMs = performance.now() - reviewStart
+    if (kdeRecoverNext || kdeInterruptedInstallNext) {
+      report.bToCReviewElapsedMs = performance.now() - reviewStart
+    }
     await second.screenshot({ path: path.join(run, 'next-signed-release-review.png') })
     if (installNext) {
+      if (kdeInterruptedInstallNext) {
+        report.uncertainInstallOwnership = await refuseAndRefreshUncertainInstall(
+          recovered,
+          next,
+          { before: projectSha, filename: project, id: projectId, prompt },
+          downloadedC,
+        )
+      }
       installed = await installFromRecoveredPath(
         recovered,
         next,
@@ -3273,9 +3739,26 @@ try {
     await exerciseInterruptedDownload()
     report.outcome = 'PASS'
   } else {
+    if (kdeInterruptedInstallNext) {
+      retained = await interruptNativeInstallation()
+      report.retainedBefore = retained
+    }
     await exerciseRecoveryAction()
+    if (kdeInterruptedInstallNext) {
+      assert.equal(lifetimes.length, 4)
+      const [interrupted, ...closed] = lifetimes
+      assert.equal(interrupted.scopeExit?.confirmed, true)
+      assert.deepEqual(interrupted.interruptionSignal, report.nativeInterruption.signal)
+      assert.equal(interrupted.normalCode, undefined)
+      assert.deepEqual(
+        closed.map((state) => state.version),
+        ['0.1.0', '0.2.0', '0.3.0'],
+      )
+      assert.ok(closed.every((state) => state.normalCode === 0 && state.scopeExit?.confirmed))
+    }
   }
 } catch (error) {
+  report.outcome = 'FAIL'
   report.error = error.stack
   if (installNext) await writeFlag('abort-install', { failed: true })
   throw error
@@ -3285,7 +3768,12 @@ try {
   for (const state of lifetimes) {
     if (state.scopeExit?.confirmed) continue
     try {
-      await closeNormally(state)
+      if (state.interruptionSignal) {
+        state.scopeExit = await confirmQualificationProcessExit(state.checks, { execute })
+        await state.browser?.close()
+      } else {
+        await closeNormally(state)
+      }
     } catch (error) {
       state.closeFailure = error.message
       // Escalation and artifact disposal require an independent owned-scope audit.
@@ -3299,6 +3787,7 @@ try {
       checks,
       closeFailure,
       filename,
+      interruptionSignal,
       normalCode,
       pid,
       scopeExit,
@@ -3312,6 +3801,7 @@ try {
       checks,
       closeFailure,
       filename,
+      ...(interruptionSignal ? { interruptionSignal } : {}),
       normalCode,
       pid,
       scopeExit,
@@ -3320,7 +3810,8 @@ try {
       kdeSaveCurrentStale ||
       kdeSaveCurrentFeedError ||
       kdeSaveCurrentOffline ||
-      kdeInterruptDownload
+      kdeInterruptDownload ||
+      kdeInterruptedInstallNext
         ? { start }
         : {}),
       version,
