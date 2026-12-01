@@ -20,6 +20,7 @@ import {
 const MAX_REDIRECTS = 5
 const MAX_DOWNLOAD_BYTES = 32 * 1024 * 1024 * 1024
 const MAX_RUNTIME_DOWNLOAD_BYTES = 65 * 1024 ** 3
+const MAX_RUNTIME_METADATA_BYTES = 1024 ** 2
 const MAX_RUNTIME_REDIRECT_ORIGINS = 32
 const DEFAULT_HEADER_TIMEOUT_MS = 20_000
 const DEFAULT_IDLE_TIMEOUT_MS = 60_000
@@ -226,6 +227,91 @@ export class ModelDownloader {
       signal: captured.signal,
       stagingDirectory: captured.stagingDirectory,
     })
+  }
+
+  /** Read one small signed envelope using the same public DNS and pinned TLS as artifacts. */
+  async readRuntimeMetadata(url: string): Promise<Buffer> {
+    const source = new URL(validateRuntimeArtifactSource({ redirectOrigins: [], url }).url)
+    const controller = new AbortController()
+    const deadline = setTimeout(() => controller.abort(), this.headerTimeoutMs)
+    let response: Response | undefined
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
+    try {
+      const { signal } = controller
+      const address = await this.assertPublicDestination(source, signal)
+      const options: RequestInit = {
+        credentials: 'omit',
+        headers: { Accept: 'application/json, application/octet-stream' },
+        redirect: 'manual',
+        signal,
+      }
+      response = await raceAbort(
+        this.transport
+          ? this.transport(source, options)
+          : requestPinnedHttps(source, options, address),
+        signal,
+      )
+      if (response.status !== 200 || !response.body) {
+        throw new ModelDownloadError(
+          'DOWNLOAD_INVALID_RESPONSE',
+          'Runtime metadata is unavailable.',
+        )
+      }
+      const encoding = response.headers.get('content-encoding')?.toLowerCase()
+      const expected = parseContentLength(response.headers.get('content-length'))
+      if (
+        (encoding && encoding !== 'identity') ||
+        (expected !== null && expected > MAX_RUNTIME_METADATA_BYTES)
+      ) {
+        throw new ModelDownloadError(
+          'DOWNLOAD_INVALID_RESPONSE',
+          'Runtime metadata encoding or size is invalid.',
+        )
+      }
+
+      reader = response.body.getReader()
+      const bytes = Buffer.allocUnsafe(expected ?? MAX_RUNTIME_METADATA_BYTES)
+      let size = 0
+      for (;;) {
+        const chunk = await raceAbort(reader.read(), signal)
+        if (chunk.done) {
+          break
+        }
+        const nextSize = size + chunk.value.byteLength
+        if (nextSize > bytes.length) {
+          throw new ModelDownloadError(
+            'DOWNLOAD_TOO_LARGE',
+            'Runtime metadata exceeds its byte limit.',
+          )
+        }
+        bytes.set(chunk.value, size)
+        size = nextSize
+      }
+      if (!size || (expected !== null && size !== expected)) {
+        throw new ModelDownloadError(
+          'DOWNLOAD_SIZE_MISMATCH',
+          'Runtime metadata size does not match.',
+        )
+      }
+      return bytes.subarray(0, size)
+    } catch (error) {
+      if (controller.signal.aborted) {
+        throw new ModelDownloadError('DOWNLOAD_TIMEOUT', 'Runtime metadata retrieval timed out.')
+      }
+      if (error instanceof ModelDownloadError) {
+        throw error
+      }
+      throw new ModelDownloadError('DOWNLOAD_FAILED', 'Runtime metadata could not be retrieved.')
+    } finally {
+      clearTimeout(deadline)
+      controller.abort()
+      if (reader) {
+        void reader.cancel().catch(() => undefined)
+        reader.releaseLock()
+      } else {
+        void response?.body?.cancel().catch(() => undefined)
+      }
+    }
   }
 
   private async assertPublicDestination(url: URL, signal: AbortSignal): Promise<string> {

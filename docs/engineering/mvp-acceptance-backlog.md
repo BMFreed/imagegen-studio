@@ -677,8 +677,10 @@ collect when the production delivery inputs and test hosts are available.
 
 - [ ] **5. Configure production delivery.** Publish signed runtime metadata
       and artifacts, provide the trusted public Ed25519 key and configure the
-      AppImage update channel. The production runtime URLs and public publisher
-      key are still unavailable. [Delivery gates](#scope-and-delivery-gates)
+      AppImage update channel. The opt-in shipping profile, signed channel
+      producer and Setup/Repair metadata wiring have local controls. The
+      production channel, runtime URLs and publisher keys are still pending.
+      [Packaged configuration](./phase-5-release-acceptance-runbook.md#packaged-configuration) · [Delivery gates](#scope-and-delivery-gates)
 - [ ] **6. Qualify delivery on supported Linux/NVIDIA hosts.** Pin the
       driver, CUDA and VRAM matrix. Exercise clean installation, upgrade with
       existing data, damaged download and interrupted update recovery. Verify

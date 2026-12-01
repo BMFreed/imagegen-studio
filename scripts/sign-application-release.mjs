@@ -1,16 +1,18 @@
 /**
  * Publisher-only, offline application-release declaration producer.
  *
- * Fresh source: InvokeAI 4875d96531ca6712b288f6e660fcbb34143408c1,
+ * Source: InvokeAI 64ff2c600f04d220e470fdaeec570bd402af42a7,
  * docs/src/content/docs/start-here/installation.mdx delegates updates to launcher
  * c267bdb439519216b277a7a8c6ad408b9d79efce, src/main/updater.ts and its caller
- * src/main/main-process-manager.ts. Neither supplies a Linux signing producer. Adapt
- * scripts/produce-runtime-transport.mjs and runtime-release-transport.ts's canonical Ed25519
- * signing caller; verify the existing application-release domain.
+ * src/main/main-process-manager.ts. The launcher's electron-builder.config.ts and
+ * .github/workflows/build-and-sign.yml use the native provider feed. Neither supplies Studio's
+ * signed Linux feed. Adapt scripts/produce-runtime-transport.mjs and runtime-release-transport.ts's
+ * canonical Ed25519 signing caller; verify the existing application-release domain.
  *
  * Usage: pnpm exec tsx scripts/sign-application-release.mjs --manifest ABS_JSON --notes ABS_JSON
- * --artifact ABS_AppImage --private-key ABS_PEM --key-id ID --output ABS_NEW_ENVELOPE v2
- * additionally requires --runtime-directory ABS_FINAL_APP_OUT_DIR after building.
+ * --artifact ABS_AppImage --private-key ABS_PEM --key-id ID --output ABS_NEW_ENVELOPE
+ * [--feed-output ABS_NEW_CHANNEL_FILE]. Use schema v2 with --runtime-directory
+ * ABS_FINAL_APP_OUT_DIR after building for a release.
  *
  * The notes file is the raw releaseNotes JSON value, not a wrapper object. Actual artifact
  * basename, size, SHA512 and notes digest override template values. This authenticates the
@@ -20,6 +22,10 @@
  * publisher inputs is involved. v2 hashes two fixed final app-directory files. Their association
  * with the artifact is the trusted publisher's declaration, not independently verified container
  * contents or loaded code.
+ *
+ * The feed references the AppImage by its encoded basename in the channel directory. Both output
+ * paths are checked before signing. An I/O failure can leave incomplete offline outputs. Publish
+ * the pair only after the CLI exits successfully with feedWritten.
  */
 import { createHash, createPrivateKey, createPublicKey, sign } from 'node:crypto'
 import { constants } from 'node:fs'
@@ -39,13 +45,13 @@ const identity = (info) =>
 
 export function applicationReleaseArguments(argv) {
   const names = ['manifest', 'notes', 'artifact', 'private-key', 'key-id', 'output']
-  const optional = 'runtime-directory'
+  const optional = ['runtime-directory', 'feed-output']
   const args = Object.create(null)
   for (let index = 0; index < argv.length; index += 2) {
     const name = argv[index]?.slice(2)
     if (
       !argv[index]?.startsWith('--') ||
-      (!names.includes(name) && name !== optional) ||
+      (!names.includes(name) && !optional.includes(name)) ||
       Object.hasOwn(args, name) ||
       !argv[index + 1] ||
       argv[index + 1].startsWith('--')
@@ -61,6 +67,9 @@ export function applicationReleaseArguments(argv) {
     if (!path.isAbsolute(args[name]) || path.resolve(args[name]) !== args[name]) {
       throw new Error('Application release paths must be canonical and absolute.')
     }
+  }
+  if (args.output === args['feed-output']) {
+    throw new Error('The release envelope and feed require different output paths.')
   }
   return args
 }
@@ -221,8 +230,18 @@ async function canonicalDirectory(directory) {
   return info
 }
 
+async function assertNewOutput(filename) {
+  await canonicalDirectory(path.dirname(filename))
+  const existing = await fs.lstat(filename).catch((error) => {
+    if (error.code !== 'ENOENT') throw error
+  })
+  if (existing) {
+    throw new Error('Application release output already exists.')
+  }
+}
+
 /** Adapt the existing runtime transport's fd-anchored, create-only output owner. */
-async function writeEnvelope(filename, bytes, assertInputs) {
+async function writeOutput(filename, bytes, assertInputs) {
   const parent = path.dirname(filename)
   const before = await canonicalDirectory(parent)
   const directory = await fs.open(parent, DIRECTORY_FLAGS)
@@ -281,6 +300,11 @@ async function writeEnvelope(filename, bytes, assertInputs) {
 
 async function main() {
   const args = applicationReleaseArguments(process.argv.slice(2))
+  const feedOutput = args['feed-output']
+  if (feedOutput) {
+    await assertNewOutput(args.output)
+    await assertNewOutput(feedOutput)
+  }
   const secret = await readInput(args['private-key'], MAX_KEY_BYTES, true)
   let privateKey
   try {
@@ -300,7 +324,7 @@ async function main() {
   const runtime = declaresRuntimeFiles
     ? await inspectApplicationReleaseRuntimeDirectory(args['runtime-directory'])
     : null
-  let artifactInput
+  let artifactInput, receipt
   try {
     artifactInput = await inspectArtifact(args.artifact)
     const { artifact } = artifactInput
@@ -340,21 +364,39 @@ async function main() {
       { version: manifest.version, ...artifact },
       releaseNotes,
     )
-    await writeEnvelope(args.output, envelope, assertInputs)
-    console.log(
-      JSON.stringify({
-        outcome: 'PASS',
-        scope: verified.scope,
+    let feed
+    if (feedOutput) {
+      const channelInfo = {
         version: verified.version,
-        releaseId: verified.releaseId,
-        keyId: args['key-id'],
-        artifact: verified.artifact,
-        installed: false,
-        packageFormatVerified: false,
-        runtimeFilesDeclared: verified.schemaVersion === 2,
-        containerContentsVerified: false,
-      }),
-    )
+        files: [
+          {
+            url: encodeURIComponent(artifact.filename),
+            sha512: artifact.sha512,
+            size: artifact.sizeBytes,
+          },
+        ],
+        releaseNotes,
+        imagegenStudioRelease: envelope.toString('utf8'),
+      }
+      feed = Buffer.from(`${JSON.stringify(channelInfo, null, 2)}\n`)
+    }
+    await writeOutput(args.output, envelope, assertInputs)
+    if (feed) {
+      await writeOutput(feedOutput, feed, assertInputs)
+    }
+    receipt = {
+      outcome: 'PASS',
+      scope: verified.scope,
+      version: verified.version,
+      releaseId: verified.releaseId,
+      keyId: args['key-id'],
+      artifact: verified.artifact,
+      installed: false,
+      packageFormatVerified: false,
+      runtimeFilesDeclared: verified.schemaVersion === 2,
+      containerContentsVerified: false,
+      ...(feed ? { feedWritten: true } : {}),
+    }
   } finally {
     try {
       await artifactInput?.close()
@@ -362,6 +404,7 @@ async function main() {
       await runtime?.close()
     }
   }
+  console.log(JSON.stringify(receipt))
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

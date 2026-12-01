@@ -293,6 +293,7 @@ import {
   ProjectWorkerError,
 } from './projects/worker-client.js'
 import { createRuntimeRoots, RuntimeManager } from './runtime/index.js'
+import { createPackagedRuntimeReleaseBackend } from './runtime/packaged-runtime-release-source.js'
 import { registerRuntimeSetupIpc } from './runtime/runtime-setup-ipc.js'
 
 const moduleDir = __dirname
@@ -823,11 +824,22 @@ if (!gotInstanceLock) {
       let generationRuntime: RuntimeManager | null = null
       try {
         const runtimeRoots = await createRuntimeRoots(paths.dataRoot)
-        generationRuntime = new RuntimeManager(runtimeRoots, undefined, undefined, undefined, {
-          resolveVerifiedOutpaintInfill: async () =>
-            await ownedGenerationContext
-              .requireRecoveredServices()
-              .infillResolver.resolveVerifiedOutpaintInfill(),
+        const resolveVerifiedOutpaintInfill = async () =>
+          await ownedGenerationContext
+            .requireRecoveredServices()
+            .infillResolver.resolveVerifiedOutpaintInfill()
+        const backend = app.isPackaged
+          ? createPackagedRuntimeReleaseBackend({
+              appVersion: app.getVersion(),
+              ensureAuxiliaryReady: async () => {
+                await resolveVerifiedOutpaintInfill()
+              },
+              resourcesDirectory: process.resourcesPath,
+              roots: runtimeRoots,
+            })
+          : undefined
+        generationRuntime = new RuntimeManager(runtimeRoots, undefined, undefined, backend, {
+          resolveVerifiedOutpaintInfill,
         })
         runtimeManager = generationRuntime
       } catch (error) {

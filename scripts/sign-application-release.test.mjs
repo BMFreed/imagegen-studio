@@ -9,6 +9,10 @@ import { promisify } from 'node:util'
 
 import { verifyApplicationRelease } from '../src/main/application-updates/application-release.ts'
 import {
+  createElectronUpdateChecker,
+  VerifiedAppImageUpdater,
+} from '../src/main/application-updates/electron-update-checker.ts'
+import {
   applicationReleaseArguments,
   inspectApplicationReleaseRuntimeDirectory,
 } from './sign-application-release.mjs'
@@ -162,6 +166,10 @@ test('application release CLI requires notes, identity and canonical explicit lo
     [...args, '--runtime-directory', 'relative/app'],
     [...args, '--runtime-directory', '/fixture/../app'],
     [...args, '--runtime-directory', '/fixture/app', '--runtime-directory', '/fixture/app'],
+    [...args, '--feed-output', 'relative/latest-linux.yml'],
+    [...args, '--feed-output', '/fixture/../latest-linux.yml'],
+    [...args, '--feed-output', '/fixture/latest-linux.yml', '--feed-output', '/fixture/feed.yml'],
+    [...args, '--feed-output', '/fixture/release.json'],
   ]) {
     assert.throws(() => applicationReleaseArguments(invalid))
   }
@@ -266,6 +274,84 @@ test('real v2 CLI signs actual final role files as publisher declarations, witho
   )
 })
 
+test('a publisher v2 feed authenticates through native Check with exact raw notes and AppImage', async () => {
+  await runtimeFixture(async ({ actualArgs, directory, files, publicKey, artifactBytes }) => {
+    const filename = 'release #1 %.AppImage'
+    const artifact = path.join(directory, filename)
+    const feed = path.join(directory, 'latest-linux.yml')
+    const releaseNotes = [
+      { version: '0.2.0', note: 'New: rendering\r\n# Notes with [links] and ü.' },
+      { version: '0.1.1', note: 'Earlier: !!! "notes" remain literal.' },
+    ]
+    await fs.rename(files.artifact, artifact)
+    await fs.writeFile(files.notes, JSON.stringify(releaseNotes))
+    const result = await cli([
+      ...actualArgs.map((value) => (value === files.artifact ? artifact : value)),
+      '--feed-output',
+      feed,
+    ])
+    assert.equal(result.stderr, '')
+    const receipt = JSON.parse(result.stdout)
+    assert.equal(receipt.outcome, 'PASS')
+    assert.equal(receipt.feedWritten, true)
+    assert.equal(receipt.runtimeFilesDeclared, true)
+    assert.equal((await fs.stat(feed)).mode & 0o777, 0o600)
+    const feedBytes = await fs.readFile(feed, 'utf8')
+    const envelope = await fs.readFile(files.output, 'utf8')
+    const expected = {
+      version: '0.2.0',
+      files: [
+        {
+          url: 'release%20%231%20%25.AppImage',
+          sha512: createHash('sha512').update(artifactBytes).digest('base64'),
+          size: artifactBytes.length,
+        },
+      ],
+      releaseNotes,
+      imagegenStudioRelease: envelope,
+    }
+
+    // Keep GenericProvider's parseUpdateInfo/resolveFiles and Studio's verification;
+    // supply only the HTTP body and the active packaged app context.
+    class FeedFixtureUpdater extends VerifiedAppImageUpdater {
+      isUpdaterActive() {
+        return true
+      }
+    }
+    const updater = new FeedFixtureUpdater(
+      null,
+      {
+        baseCachePath: directory,
+        isPackaged: true,
+        name: 'publisher-feed-fixture',
+        userDataPath: directory,
+        version: '0.1.0',
+        whenReady: async () => undefined,
+      },
+      { trustedKeys: { 'fixture-publisher': publicKey }, compatibility },
+    )
+    let response = feedBytes
+    Reflect.set(updater, 'httpExecutor', {
+      request: async ({ hostname, path: requestPath, protocol }) => {
+        assert.equal(protocol, 'https:')
+        assert.equal(hostname, 'updates.invalid')
+        assert.equal(requestPath.split('?')[0], '/fixture/latest-linux.yml')
+        return response
+      },
+    })
+    updater.setFeedURL({ provider: 'generic', url: 'https://updates.invalid/fixture/' })
+    const checker = createElectronUpdateChecker(updater)
+    const available = await checker.checkForUpdates()
+    assert.equal(available?.isUpdateAvailable, true)
+    assert.equal(available?.verification, 'signed-release')
+    assert.deepEqual(available.updateInfo, expected)
+
+    response = JSON.stringify({ ...expected, releaseNotes: 'Edited outside the signature.' })
+    await assert.rejects(checker.checkForUpdates(), { code: 'APPLICATION_RELEASE_INVALID' })
+    assert.equal(updater.getVerification(), 'metadata-only')
+  })
+})
+
 test('real CLI requires the final runtime directory exactly for v2 and preserves v1 refusal of extensions', async (t) => {
   await t.test('v2 without explicit directory', async () => {
     await runtimeFixture(async ({ actualArgs, files, secret }) => {
@@ -357,6 +443,40 @@ test('real CLI refuses an existing output without replacing its bytes', async ()
     await refuses(actualArgs, secret)
     assert.deepEqual(await fs.readFile(files.output), existing)
   })
+})
+
+test('pair preflight preserves occupied output paths and creates no sibling output', async (t) => {
+  for (const occupied of ['envelope', 'feed', 'feed symlink', 'feed parent']) {
+    await t.test(occupied, async () => {
+      await fixture(async ({ actualArgs, directory, files, secret }) => {
+        const existing = Buffer.from('Existing publisher data must survive.\n')
+        const feed = path.join(directory, 'latest-linux.yml')
+        const occupiedPath = occupied === 'envelope' ? files.output : feed
+        let feedOutput = feed
+        if (occupied === 'feed parent') {
+          const link = path.join(directory, 'linked-parent')
+          await fs.symlink(directory, link)
+          feedOutput = path.join(link, 'latest-linux.yml')
+        } else if (occupied === 'feed symlink') {
+          await fs.symlink(files.notes, feed)
+        } else {
+          await fs.writeFile(occupiedPath, existing)
+        }
+
+        await refuses([...actualArgs, '--feed-output', feedOutput], secret)
+        const absentPath = occupied === 'envelope' ? feed : files.output
+        await assert.rejects(fs.lstat(absentPath), { code: 'ENOENT' })
+        if (occupied === 'feed parent') {
+          await assert.rejects(fs.lstat(feed), { code: 'ENOENT' })
+        } else if (occupied === 'feed symlink') {
+          assert.equal(await fs.readlink(feed), files.notes)
+          assert.deepEqual(await fs.readFile(feed), await fs.readFile(files.notes))
+        } else {
+          assert.deepEqual(await fs.readFile(occupiedPath), existing)
+        }
+      })
+    })
+  }
 })
 
 test('real CLI refuses a non-Ed25519 private key without publishing or exposing it', async () => {

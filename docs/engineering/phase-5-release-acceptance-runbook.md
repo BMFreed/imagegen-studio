@@ -10,8 +10,8 @@ replayable controls below. [Acceptance checklist](./mvp-acceptance-backlog.md#pu
 
 | Delivery | Required production inputs and wiring | Available owner |
 | --- | --- | --- |
-| Runtime Setup and Repair | Signed runtime metadata URL, immutable artifact URL, allowed transfer and redirect origins, trusted runtime public Ed25519 key IDs and PEMs, exact app version and release ID. Connect a Main-owned metadata supplier with these values to the existing backend. | The transport producer binds the exact ZIP and inner release envelope. `RuntimeManager` already reviews explicit metadata before Download and consent. The default Main construction leaves the installation backend unavailable. [Runtime specification](../specs/07-python-runtime-management.md) · [Metadata provider](./phase-5-runtime-metadata-provider-research.md#expected-result-and-settled-boundary) · [Main](../../src/main/index.ts) |
-| Application Updates | Shipping feed URL and channel, final AppImage URL, version, raw release notes and signed envelope. Bundle `resources/app-update.yml` and the separate `resources/app-update-trust.json` with the app ID, schema version and shipping public keys. Native feed metadata carries the signed envelope string as `imagegenStudioRelease`. | Main loads the bundled trust, and the checker binds the selected AppImage filename, size, SHA-512 and notes to the envelope. Stock packaging uses `publish: null`, with no shipping feed or trust file. [Package configuration](../../electron-builder.config.cjs) · [Update checker](../../src/main/application-updates/electron-update-checker.ts) · [Release contract](../features/application-updates.md#signed-release-declaration-boundary) |
+| Runtime Setup and Repair | Direct HTTPS URLs for both signed runtime envelopes, immutable archive URL, allowed redirect origins, release ID and the runtime publisher's public Ed25519 keyring. Make the inner and outer releases for the packaged app version. | The shipping packager bundles `resources/runtime-release-source.json`. Main reads it on explicit Setup or Repair review and hands the authenticated selection to the existing metadata-first backend. An app packaged without this resource shows Setup unavailable. [Source loader](../../src/main/runtime/packaged-runtime-release-source.ts) · [Runtime specification](../specs/07-python-runtime-management.md) |
+| Application Updates | Shipping HTTPS feed directory and channel, stable app version, unchanged raw release notes and app publisher trust. Upload the immutable AppImage at its basename relative to the channel file. | The shipping packager bundles `resources/app-update.yml` and `resources/app-update-trust.json`. The client binds version, filename, length, SHA-512 and raw notes to the signed release. The stock package remains suitable for offline controls. [Shipping packager](../../scripts/package-shipping-appimage.mjs) · [Update checker](../../src/main/application-updates/electron-update-checker.ts) · [Release contract](../features/application-updates.md#signed-release-declaration-boundary) |
 
 Record the public-key fingerprint and the source of each trust decision. Keep
 the signing private keys in the publisher's restricted environment. The
@@ -19,6 +19,70 @@ runtime envelope and app envelope have separate consumers. An app envelope's
 schema 2 `runtimeFiles` tuple covers Electron's `app.asar` and executable.
 The installed Python runtime and its worker have separate release and readiness
 receipts. [Application runtime declaration](../features/application-updates.md#signed-publisher-declaration-of-runtime-files)
+
+### Packaged configuration
+
+Supply two files from the publisher's approved public inputs. App trust uses
+`schemaVersion: 1`, `appId: "studio.imagegen.desktop"` and a `keys` object mapping
+key IDs to Ed25519 SPKI public PEMs. Runtime source uses `schemaVersion: 1`,
+`releaseId`, `runtimeEnvelopeUrl`, `transportEnvelopeUrl`, `artifactUrl`,
+`artifactRedirectOrigins` and an independent `trustedKeys` object of the same
+public-key form. Use the three files created by the transport producer. Provide
+direct responses for the two envelopes. Metadata response bodies are limited to
+1 MiB per envelope and their URLs cannot redirect. List only the approved
+redirect origins for the runtime ZIP, or use an empty array when it is served
+directly. Keep all URLs public and free of access tokens. The app supplies its
+own version to the verifier. Packaging writes only validated fields and exports
+both keyrings as public SPKI PEM.
+
+```sh
+pnpm run typecheck
+pnpm run app:build
+pnpm exec tsx scripts/package-shipping-appimage.mjs \
+  --feed-url "$app_feed_directory_url" --channel "$app_channel" \
+  --app-update-trust "$app_public_trust" \
+  --runtime-release-source "$runtime_release_source" \
+  --output-dir "$new_package_directory"
+```
+
+Use the approved version in the exact source checkout. Publish stable versions
+on the production channel. The output directory must be new. It holds the
+AppImage, final `linux-unpacked` and the builder's unsigned native channel
+metadata. Use the latter to inspect the builder's selected filename and channel.
+The package command performs no publication. The release channel file is
+produced separately by the signing command below. [Shipping packager](../../scripts/package-shipping-appimage.mjs)
+
+### Implementation and donor boundaries
+
+The packaging and source changes began on `a3e324e4`. Fresh source review used
+InvokeAI `64ff2c600f04d220e470fdaeec570bd402af42a7` and Invoke Launcher
+`c267bdb439519216b277a7a8c6ad408b9d79efce`, both clean.
+
+- InvokeAI's `docs/src/content/docs/start-here/installation.mdx` delegates
+  installation and updates to Launcher. Launcher's `electron-builder.config.ts`,
+  `package.json` and `.github/workflows/build-and-sign.yml` package the AppImage
+  and generate native update metadata. `src/main/main-process-manager.ts` calls
+  `src/main/updater.ts` for check, user-prompted download and install.
+- Launcher's `src/main/install-manager.ts` is called from its install IPC and
+  applies a frozen lock through `uv sync`. InvokeAI's
+  `invokeai/app/services/model_install/model_install_default.py` resolves pinned
+  remote metadata before its HF/URL import callers acquire files.
+  `invokeai/app/services/download/download_default.py` can construct a job
+  before separate submission. `invokeai/app/invocations/infill.py` acquires LaMa
+  via the resource context in `invokeai/app/services/shared/invocation_context.py`.
+
+The donor has no detached Ed25519 Linux app declaration or paired signed
+managed-runtime envelopes. This gap was disclosed before connecting the
+shipping option. The app package uses the same electron-builder target and
+native provider. The feed signer uses the existing Studio application declaration.
+Runtime Review uses the existing Studio pinned HTTPS requester, signed
+transport verifier, consent token, ZIP/cache owners and pinned LaMa installer.
+Main startup performs no metadata lookup. A corrupt or incomplete reviewed
+cache cannot authorize reuse or deletion. A new review can skip a retained
+incomplete marker or a canonical empty directory left before marker creation
+and check the next owned candidate, with a limit of 32
+candidate paths per transport digest. A corrupt complete cache refuses through
+the existing verifier and preserves the bytes. [Source loader](../../src/main/runtime/packaged-runtime-release-source.ts) · [Metadata-first engine](../../src/main/runtime/engine-metadata-installation.ts)
 
 ### Build and verify the release inputs
 
@@ -62,10 +126,15 @@ receipts. [Application runtime declaration](../features/application-updates.md#s
    through Main's consumer. [Transport owner](../../scripts/produce-runtime-transport.mjs) · [Transport contract](./phase-4-runtime-release-transport-research.md)
 4. On the app publisher, use the existing `sign-application-release.mjs`
    command with the actual manifest, the unchanged notes, the final AppImage,
-   the Ed25519 identity and a new output file. For schema 2 point
+   the Ed25519 identity and new output paths. For schema 2 point
    `--runtime-directory` at the matching final `linux-unpacked` after the build
-   returns. Independently compare both signed runtime roles to the final
-   AppImage's packaged bytes before publishing the feed metadata.
+   returns. Pass `--feed-output "$new_signed_channel_file"` to produce the signed
+   `<channel>-linux.yml` with the exact signing inputs. Use a separate staging
+   directory so the builder's unsigned channel file cannot be uploaded by
+   mistake. Require exit zero and `feedWritten: true` before using the pair.
+   Independently compare both signed runtime roles to the final AppImage's
+   packaged bytes. Publish and verify the immutable artifact before publishing
+   the channel file that references it.
    [Publisher command](../features/application-updates.md#signed-publisher-declaration-of-runtime-files)
 5. In an isolated profile, verify the hosted bytes and authorities through
    Setup Review and Updates Check. Observe that Setup Review performs no
@@ -173,6 +242,52 @@ package or recipe change between adjacent cases.
 | Host / case | AppImage / runtime / model identities | Inputs and command | Result and measured boundary | Receipts / reviewer | Blocker or accepted scope |
 | --- | --- | --- | --- | --- | --- |
 | `<host-id> / <case-id>` | `<commit, release IDs, digests>` | `<profile, fixture, command>` | `<pass/fail/skip/blocked, exit, host/worker measurements>` | `<evidence paths, reviewer>` | `<missing input or exact accepted scenario>` |
+
+### Local delivery wiring qualification
+
+The `20261201-delivery-r1` run under `runs/release-preflight` used the local
+ext4/FUSE host with Ubuntu 26.04.1, kernel `7.0.0-44-generic`, glibc 2.43 and
+RTX 4080 driver `615.71.09`. The two qualification AppImages used temporary app
+authority and a separate temporary runtime key. The current package used
+`0.1.0-dev.1` and stock Main/preload. Only the local successor fixture set its
+packaged version to `0.1.0`. These versions carry no public release decision.
+
+- **Application Updates:** The real AppImage opened under a read-only FUSE
+  mount in private software-rendered KDE Wayland. Updates rejected changed
+  notes. The next Check showed version `0.1.0` and its authenticated notes.
+  Exactly two channel requests preceded the explicit Download. Download
+  retrieved 147,082,578 bytes, and the cache matched the signed SHA-512.
+  Review installation enabled Install and restart. Main closed normally with
+  code 0, and the owned process identities and FUSE mount cleared. The
+  loopback HTTPS fixture used its own certificate SPKI. The run ended at
+  installation review. `receipts/native-final.json`
+- **Independent readback:** The auditor streamed both Type 2 AppImages directly
+  from SquashFS and matched the app executable, ASAR, native channel config and
+  both trust resources against the unpacked builds. The audit matched 38
+  stock Main/preload files, including all 30 SQL migrations, in each archive.
+  The embedded Ed25519 app key verified the signed target AppImage, its two
+  runtime files and the release notes. The auditor also rechecked the exit
+  identities and unmount. `receipts/package-byte-audit.json`
+- **Runtime Setup:** A packaged runtime source with an unavailable endpoint
+  reached the visible Setup failure. Separately, a real RuntimeManager with
+  substituted envelope delivery reviewed both signed envelopes, matched the
+  app version and release ID, calculated the download plan and performed no
+  archive or LaMa transfer before consent. Wrong ID, tampered signature and
+  preserve-and-retry cache controls passed. The published HTTPS runtime path,
+  actual clean installation and CUDA workflows require the production inputs.
+- **Checks:** Full typecheck, app build, both package builds and signing passed.
+  The focused final suite passed 814 tests with zero failures and zero skips.
+  It used all 17 exact config pins, a verified copy of LaMa and real host
+  inspection. The tests exercise controlled runtime assembly, downloader or
+  worker ports where specified. `logs/final-build.log` ·
+  `logs/final-regression.tap` · `receipts/runtime-fixture-pins.json`
+
+Step 5 still needs the chosen public HTTPS channel and runtime origin, approved
+app and runtime public keys, and signing in the publisher's environment.
+Step 6 needs the published bytes and at least the reference row plus the
+selected support-boundary host. Step 7 needs linked receipts from those
+production cases. Builder diagnostics about the default app icon and launcher
+association remain visible in the package log for the release UI review.
 
 ## CPU preflight on the current checkout
 

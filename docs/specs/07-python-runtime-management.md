@@ -280,8 +280,14 @@ fields and distinguishes metadata provenance and actual verified cache.
 A failed incomplete cache needs an explicitly selected fresh owned attempt; no
 implicit deletion, partial resume or fallback is introduced. User confirmed that
 shipping metadata/artifact URLs and trusted publisher identity do not exist yet.
-Default Main remains unavailable; publisher provisioning/discovery, operation
-progress/cancel and release acceptance remain separate.
+The [explicit shipping profile](../engineering/phase-5-release-acceptance-runbook.md#packaged-configuration)
+can bundle the runtime source and public keyring. Explicit Review reads the two
+bounded HTTPS envelopes, checks the packaged release ID and the app version,
+then passes the authenticated source to the existing Setup/Repair owners.
+An app without the source resource shows Setup unavailable. A failed transfer
+preserves its incomplete cache entry. A subsequent Review can select the next
+owned entry for the same transport digest. Production publisher provisioning and
+host acceptance remain open.
 
 [Setup confirmation consumer](../engineering/phase-5-runtime-setup-ui-research.md)
 connects Set up/Repair in the production App to the existing engine review. The

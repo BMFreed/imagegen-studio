@@ -73,7 +73,7 @@ const writeJson = (name, value) =>
 await writeJson('setup-inputs.json', inputs)
 const main = path.join(repo, 'src/main/index.ts')
 const backend = path.join(repo, 'scripts/fixtures/packaged-runtime-setup-backend.ts')
-const needle = 'new RuntimeManager(runtimeRoots, undefined, undefined, undefined, {'
+const needle = 'new RuntimeManager(runtimeRoots, undefined, undefined, backend, {'
 const standardMain = path.join(repo, 'dist/main/main.cjs')
 assert.doesNotMatch(
   await readFile(standardMain, 'utf8'),
