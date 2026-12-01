@@ -2371,8 +2371,8 @@ normal close. The independent partial readback verified those rows
 against the projects, the AppImage and both Main bundles, all 256 `.igs`
 archives, all 30 migration hashes, integrity and the absence of a WAL
 after close. A complete scan profile and indexed restart at this scale
-remain open for the change. The two failures and their bounded process
-exits are recorded with their separate run receipts.
+were pending after this attempt. The two failures and their bounded
+process exits are recorded with their separate run receipts.
 
 A separate run (`20261201-r6`) finished first indexing and indexed
 restart on the 32-Project fixture. Each scan checked `sqlite_master`
@@ -2388,15 +2388,16 @@ limits. Both lifetimes completed and closed normally. Each scan made
 512 `sqlite_master` queries, down from 1,024 in the prior 256-Project
 measurement. Total attempts were 4,618 fresh and 4,613 indexed. The
 count for every other SQL label matched the corresponding earlier
-scan. The time from Home to all cards was 13.58 s fresh and 5.54 s
-indexed on the test Ryzen 5 7600X. An independent audit matched all
-256 `.igs` archives and their archive witnesses to the closed SQLite
+scan. From visible Home to all cards, the instrumented run measured
+11.19 s fresh and 3.68 s indexed on the Ryzen 5 7600X. From process
+spawn it measured 13.58 s fresh and 5.54 s indexed. An independent audit
+matched all 256 `.igs` archives and their archive witnesses to the closed SQLite
 index, verified 30 migrations and checked the two physical exits.
 The audit matched content member hashes to the earlier fixture.
 Whole ZIP hashes differed between runs.
 The count comparison establishes the SQL reduction. A repeatable
-wall-time improvement and the product response-time target remain
-open.
+wall-time improvement remains unverified. The stock timing target is
+recorded below.
 
 ### Native Home layout and Inspector keyboard focus
 
@@ -2438,3 +2439,78 @@ preserve the scan profiles, actual screenshots, SQLite copies,
 normal exits and the representative archive for each exercised lane.
 Disposable AppImages, full fixture sets and scratch paths were
 released after readback and physical exit.
+
+### Stock AppImage timing on the reference PC
+
+The reference PC for local acceptance is the Ryzen 5 7600X host.
+The stock AppImage for `f8e4bcef` was packaged from the 42 exact
+Main, preload and renderer members pinned by the Inspector run. Both
+repetitions used that AppImage, a new private profile, the same
+256-Project distinct-layer fixture and an indexed restart. The
+measurement starts when Home becomes visible and ends when all 256
+expected cards are rendered. The private KDE Wayland session used
+software rendering, a 400% CPU quota, 4 GiB memory and zero swap.
+The scope supplied no Main inspection or SQL observer.
+
+| Repetition | Visible Home to all cards, first index | Visible Home to all cards, indexed restart | Spawn to all cards, first index | Spawn to all cards, indexed restart |
+| --- | ---: | ---: | ---: | ---: |
+| `20261201-r11` | 9.59 s | 3.00 s | 12.57 s | 5.65 s |
+| `20261201-r12` | 10.75 s | 3.09 s | 13.78 s | 5.53 s |
+
+Both repetitions completed search, Grid/List, Inspector preview and
+explicit Refresh, and both lifetimes closed normally in each repetition.
+These are four observations on the reference PC in the stated envelope.
+The acceptance clock uses `shellToAllExpectedCardsMs` in the native
+receipt. `allExpectedCardsMs` uses the before-spawn clock. The earlier
+instrumented run's comparison JSON also stored the before-spawn clock
+under the `homeToAllCardsMs` label. Its original raw receipts contain
+both fields and establish the corrected values above.
+
+The agreed local limits are 13 seconds on first indexing and 4 seconds
+on indexed restart. Both repetitions meet both limits. An independent
+audit read the stock AppImage and all 42 pinned members, all 512 Project
+archives across the two cases, the closed catalogs and their witnesses.
+All four Main processes exited normally. The owner
+`runs/packaged-home-scale/20261201-stock-repeat` under the artifact root
+contains the timing, approval and audit receipts. The case directories
+retain the original timing reports, closed SQLite copies, representative
+archives and screenshots. Temporary package bodies and complete fixture
+copies were released after audit.
+
+### Application regression for the local stage
+
+The full `app:test` manifest for `f8e4bcef` covered 474 files in ten
+disjoint groups. The first run closed every process group and found
+one Regional Results assertion failure. The test read whole `.igs` bytes
+after explicit Save. `ProjectAutosaveCoordinator.save` calls the actual
+`ProjectSession.save` and `saveIgsPackage` path. Its `yazl` entries use
+the write time. Two captured archives differed in 15 timestamp bytes
+and matched across all five member bodies.
+
+The fresh InvokeAI check used `64ff2c600f04d220e470fdaeec570bd402af42a7`.
+`invokeai/frontend/webv2/src/workbench/widgets/canvas/CanvasWidgetView.tsx`,
+`stagedAcceptance.ts` beside it and `workbench/canvasProjectMutations.ts`
+show selection and staged acceptance. `workbench/projects/durableSyncedPersistence.ts`
+and `workbench/projects/api.ts` call the persistence route in
+`invokeai/app/api/routers/projects.py`, then `project_records_default.py`
+in `invokeai/app/services/project_records`. That route saves a validated
+document to the DB. Studio's explicit Save rewrites the portable archive.
+
+The repaired test puts the two Saves four seconds apart. It compares
+the verified document, manifest and exact member bytes after Save and
+checks both staged candidates remain. It verifies archive bytes and the
+inode across candidate publication and across Add. The controlled clock
+change failed the old assertion and passed the repaired test.
+An isolated early Add reached the real acceptance owner, and the repaired
+test then rejected the resulting saved document.
+
+The reconciliation reused the original nine assertion-clean partitions
+after checking their exact files, hashes, process exit and the source
+delta. The full affected `projects-5` partition ran again with the only
+changed executable file, `src/main/projects/regional-public-results.test.ts`.
+The two fixture groups then recovered all 114 gated titles. The final
+unique result is 8,556 pass, one inapplicable platform skip and zero
+failures, cancellations or TODOs. The focused file, typecheck, app build,
+scoped lint and formatting passed. The build reproduces all 42 measured
+stock members. Reports are retained under
+`runs/candidate-regression/20261201-stage2` and `20261201-stage2-repair`.

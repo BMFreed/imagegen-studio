@@ -23,11 +23,13 @@ The wall-star criterion also failed in InvokeAI with an empty negative
 at both tested denoising strengths.
 Explicit Refresh and indexed restart passed local
 256-project checks. Early selection, preview and Open also passed with
-one workspace. Step 2 still needs an agreed complete-discovery time
-target on a named reference host. One busy-host attempt reached 160
-indexed rows at the 60-second interaction deadline. The quieter retry
-completed all 256 cards in 13.58 seconds from Home on first launch and
-5.54 seconds on indexed restart.
+one workspace. The Ryzen 5 7600X is the agreed reference PC for step 2.
+Two stock AppImage repetitions took 9.59–10.75 seconds from visible Home
+to all 256 cards on first index and 3.00–3.09 seconds on indexed restart.
+Both repetitions met the agreed local limits of 13 and 4 seconds.
+A prior busy-host attempt reached 160 indexed rows at the 60-second
+interaction deadline. The local UI and data acceptance in step 2 is complete.
+[Reference-PC timing](./phase-5-packaged-home-scale-research.md#stock-appimage-timing-on-the-reference-pc)
 Per-stage CPU accounting on this Ryzen host places most of the first-scan
 work in Electron Main. The sampled Main stacks distinguish archive and PNG
 validation, reader/witness work and the SQLite driver. Native keyboard
@@ -145,7 +147,7 @@ environment and remaining limits, and update the current stage and next run.
         preserved two readable ducks with gray bodies. The visual gate
         remains open.
         [Full-frame InvokeAI control](./phase-4-regional-reference-placement-research.md#apply-the-same-reference-to-the-full-frame-in-invokeai)
-- [ ] **2. Close remaining UI and data checks.** Finish the keyboard, focus,
+- [x] **2. Close remaining UI and data checks.** Finish the keyboard, focus,
       contrast and Home performance checks on the candidate.
   - [x] On the freshly built stock AppImage, trusted KDE Wayland keys
         dismissed the embedding removal with Escape and Cancel, returned
@@ -452,6 +454,17 @@ environment and remaining limits, and update the current stage and next run.
         focus on the Inspector toggle. A focus oracle failed on the
         earlier build and passed after the 2 px inset outline was added.
         [Home layout and Inspector focus](./phase-5-packaged-home-scale-research.md#native-home-layout-and-inspector-keyboard-focus)
+  - [x] Both stock AppImage repetitions met 13 seconds from visible Home
+        to all 256 cards on first index and 4 seconds on indexed restart
+        on the reference Ryzen 5 7600X. The independent readback verified
+        the archives, SQLite catalog and four normal app exits.
+        [Reference-PC timing](./phase-5-packaged-home-scale-research.md#stock-appimage-timing-on-the-reference-pc)
+  - [x] The full application-test manifest covered 474 files. A repaired
+        Regional Results Save oracle passed with controlled ZIP timestamps
+        and still refused premature acceptance. Nine unaffected partition
+        receipts, one complete rerun and two opt-in partitions account for
+        8,556 passes and one inapplicable platform skip.
+        [Local stage regression](./phase-5-packaged-home-scale-research.md#application-regression-for-the-local-stage)
 - [ ] **3. Finish interrupted application-update recovery.** Saving and
       launching a signed recovery copy and applying the next signed update from
       that path already passed locally. Manual archive procedures for
@@ -710,6 +723,9 @@ entries record the state at their checkpoint.
    passed under `022`. The fixtures now set their intended permissions
    explicitly. The repeated matrix under `077` finished with 644 passes,
    zero failures and the existing unsupported-host skip.
+   At the local UI/data checkpoint, all 474 current `app:test` files were
+   covered with 8,556 passes after fixture opt-ins, one inapplicable host
+   case and zero failures. [Current coverage and partition reuse](./phase-5-packaged-home-scale-research.md#application-regression-for-the-local-stage)
 2. **Bounded packaged trained generation passed.** One actual 256×256 TXT job
    for each family reaches public Generate, explicit Add, Save and reopen with
    exact resource identities, frozen provenance and retained result bytes. The

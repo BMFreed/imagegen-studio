@@ -2,7 +2,7 @@ import { isGenerationQueuePage } from '../../shared/projects/generation-queue-ma
 
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { test } from 'node:test'
 
@@ -13,7 +13,7 @@ import { openAppDatabase } from '../db/database.js'
 import { GenerationAcceptanceJournalRepository } from './generation-acceptance-journal.js'
 import { GenerationQueueRepository } from './generation-queue.js'
 import { GenerationStagingRepository } from './generation-staging.js'
-import { readIgsPackage } from './igs-package.js'
+import { readIgsPackage, readIgsPackageSnapshot } from './igs-package.js'
 import { ProjectAutosaveCoordinator } from './project-autosave.js'
 import { ProjectCandidateImageExporter } from './project-candidate-image-export.js'
 import { ProjectGenerationAcceptance } from './project-generation-acceptance.js'
@@ -369,10 +369,13 @@ async function acceptanceFixture() {
   return { ...f, journal, options, owner, region, roots }
 }
 
-test('mixed ordinary/public regional Add preserves authoring, grouped Undo/Redo and explicit Save with only base provenance', async () => {
+test('mixed ordinary/public regional Add preserves authoring, grouped Undo/Redo and explicit Save with only base provenance', async (t) => {
+  const initialTime = Date.parse('2026-01-02T03:04:05.000Z')
+  t.mock.timers.enable({ apis: ['Date'], now: initialTime })
   const f = await acceptanceFixture()
   try {
     const before = await readFile(f.projectPath)
+    const beforeInode = (await stat(f.projectPath, { bigint: true })).ino
     const first = await publishPublic(f)
     const item = await f.queue.enqueueIllustriousGeneration({
       prepared: f.prepared,
@@ -394,12 +397,34 @@ test('mixed ordinary/public regional Add preserves authoring, grouped Undo/Redo 
       provisionalOutputPath: output,
       queueItemId: item.id,
     })
-    await f.owner.save()
     assert.ok(
       (await readFile(f.projectPath)).equals(before),
+      'Candidate publication leaves the saved package untouched',
+    )
+    assert.equal((await stat(f.projectPath, { bigint: true })).ino, beforeInode)
+    const available = [first.candidateId, second.candidateId]
+    // Explicit Save may re-encode ZIP entry timestamps. Compare the verified payload.
+    t.mock.timers.setTime(initialTime + 4000)
+    await f.owner.save()
+    const beforeAdd = await readFile(f.projectPath)
+    const beforeAddInode = (await stat(f.projectPath, { bigint: true })).ino
+    const original = await readIgsPackageSnapshot(before)
+    const resaved = await readIgsPackageSnapshot(beforeAdd)
+    assert.deepEqual(
+      resaved.project,
+      original.project,
       'Save before Add does not accept candidates',
     )
-    const available = [first.candidateId, second.candidateId]
+    assert.deepEqual(resaved.manifest, original.manifest)
+    for (const { path: memberPath } of original.manifest.members) {
+      assert.deepEqual(await resaved.readMember(memberPath), await original.readMember(memberPath))
+    }
+    assert.deepEqual(
+      (await f.staging.listVerifiedCandidates(first.localProjectKey))
+        .map(({ candidateId }) => candidateId)
+        .sort(),
+      [...available].sort(),
+    )
     const acceptance = new ProjectGenerationAcceptance(f.options)
     const added = await acceptance.accept(
       first.localProjectKey,
@@ -408,7 +433,8 @@ test('mixed ordinary/public regional Add preserves authoring, grouped Undo/Redo 
       available,
     )
     assert.equal(added.kind, 'accepted')
-    assert.ok((await readFile(f.projectPath)).equals(before), 'Add never implicitly Saves')
+    assert.ok((await readFile(f.projectPath)).equals(beforeAdd), 'Add never implicitly Saves')
+    assert.equal((await stat(f.projectPath, { bigint: true })).ino, beforeAddInode)
     const layers = f.owner.document.layers.map((layer) => requireRasterLayer(layer))
     assert.deepEqual(
       layers.map(({ visible }) => visible),
