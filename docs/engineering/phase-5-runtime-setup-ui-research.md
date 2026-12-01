@@ -452,3 +452,45 @@ Launcher `c267bdb439519216b277a7a8c6ad408b9d79efce` callers
 and `state.ts` invoke the existing Install and Cancel commands on
 `src/main/install-manager.ts`. The Studio change is local to the
 renderer live region.
+
+### Signed Setup transfer across renderer reload
+
+The `cancel-reload` lane used the signed Setup AppImage from `005031f9`
+on private KDE Wayland. After explicit Install the local publisher held
+the transfer open at one MiB. The fixture reloaded the actual packaged
+renderer. Its document time origin changed and its previous
+JavaScript marker disappeared. The Main PID, kernel start tick and
+cgroup stayed the same.
+
+The reloaded document showed the same active operation ID, stage,
+revision and byte counts, with an enabled Cancel action. The original
+HTTP request was still open and remained the only request. Explicit
+Cancel emitted one terminal snapshot with that operation ID. The
+connection then closed incomplete. A subsequent normal close and
+cold launch had no active operation and reported `not-installed`.
+The download cache held only the incomplete marker. Runtime slots,
+an install journal and a LaMa publication were absent.
+
+Fresh InvokeAI `64ff2c600f04d220e470fdaeec570bd402af42a7` reads covered
+`invokeai/app/services/model_install/model_install_default.py`,
+`invokeai/app/api/routers/model_manager.py` and
+`invokeai/app/services/download/download_default.py`. Its frontend
+`invokeai/frontend/webv2/src/features/models/data/{api,installsStore}.ts`
+and `ui/install-queue/InstallQueueBar.tsx` use owner lookup, events and
+explicit cancel. The Studio lane exercises the existing Main snapshot
+and signed runtime transfer through the real packaged renderer and
+preload. It covers a renderer reload during one active download on the
+same Main process.
+
+The independent audit verified the AppImage, 42 stock ASAR members,
+both private Ed25519 envelopes and the transferred one MiB prefix. It
+checked the signed ZIP length and digest declaration, two normal app
+exits and all 30 migration hashes in the closed SQLite database. This
+lane ended before extraction or runtime activation and used local
+qualification trust.
+
+Under the artifact root, `runs/packaged-runtime-setup/20261201-setup-reload-r1`
+holds the native reports, independent audit, closed SQLite copy and
+incomplete marker. The temporary AppImage and isolated app data were
+released after audit. The shared transport and worker fixtures retain
+their other dependencies.

@@ -5,7 +5,9 @@ import { Session } from 'node:inspector'
 import os from 'node:os'
 import path from 'node:path'
 
-export function profileFirstWorkspaceScan(scanWorkspace) {
+import { newHomeSqlCounts, withHomeSqlCounts } from './packaged-home-sql-counts.mjs'
+
+export function profileFirstWorkspaceScan(scanWorkspace, sqlCountsEnabled = false) {
   let started = false
   return async function (...args) {
     if (started) return scanWorkspace.apply(this, args)
@@ -38,9 +40,12 @@ export function profileFirstWorkspaceScan(scanWorkspace) {
       await post('Profiler.setSamplingInterval', { interval: 1000 })
       await post('Profiler.start')
       const startedAt = performance.now()
+      const sqlCounts = sqlCountsEnabled ? newHomeSqlCounts() : undefined
       let rows
       try {
-        rows = await scanWorkspace.apply(this, args)
+        rows = sqlCounts
+          ? await withHomeSqlCounts(sqlCounts, () => scanWorkspace.apply(this, args))
+          : await scanWorkspace.apply(this, args)
         return rows
       } finally {
         const elapsedMs = performance.now() - startedAt
@@ -55,6 +60,7 @@ export function profileFirstWorkspaceScan(scanWorkspace) {
             elapsedMs,
             rows: rows?.length ?? null,
             profile,
+            ...(sqlCounts && { sqlCounts }),
           }),
           { flag: 'wx', mode: 0o600 },
         )

@@ -47,6 +47,9 @@ const runtimeSetupCancelKeyboard = ['cancel-keyboard', 'cancel-repair-keyboard']
   runtimeSetupControl,
 )
 const runtimeSetupKeyboard = runtimeSetupReviewKeyboard || runtimeSetupCancelKeyboard
+const runtimeSetupReload = runtimeSetupControl === 'cancel-reload'
+const runtimeSetupCancelRestart = runtimeSetupCancelKeyboard || runtimeSetupReload
+const runtimeSetupObserved = runtimeSetupKeyboard || runtimeSetupReload
 const protocolRepair = runtimeSetupControl === 'protocol-repair'
 const protocolRepairTrainedFlag = process.env.IMAGEGEN_LINUX_PACKAGE_PROTOCOL_REPAIR_TRAINED
 const protocolRepairTrained = protocolRepairTrainedFlag === '1'
@@ -178,7 +181,7 @@ const softwareRenderer =
   workspaceAddKeyboard ||
   workspaceTrashRestore ||
   runtimeInstallationWarmRecheck === '1' ||
-  runtimeSetupKeyboard ||
+  runtimeSetupObserved ||
   queueHistoryKeyboard ||
   componentRemoveKeyboard ||
   updatesKeyboard ||
@@ -222,6 +225,7 @@ assert.ok(
     portableChooser ||
     projectExport ||
     nativeWaylandKeyboard ||
+    runtimeSetupReload ||
     workspaceChooser ||
     workspaceTrashRestore ||
     runtimeInstallationRecovery ||
@@ -246,7 +250,7 @@ assert.equal(process.env.IMAGEGEN_WAYLAND_KEYBOARD_HELPER !== undefined, nativeW
 const nativeMemoryGiB = boundedTrained ? 12 : 4
 const nativeDeadlineSeconds = trainedFixture
   ? 420
-  : runtimeSetupControl && !runtimeSetupKeyboard
+  : runtimeSetupControl && !runtimeSetupObserved
     ? 360
     : noobaiInstall
       ? noobaiComponentInstall
@@ -267,7 +271,7 @@ const boundedExecute = (command, args, options) =>
       projectExport ||
       continuityFixture ||
       noobaiCandidateX11 ||
-      runtimeSetupKeyboard
+      runtimeSetupObserved
       ? {
           ...options,
           env: {
@@ -444,6 +448,7 @@ assert.ok(
       'review-keyboard',
       'review-repair-keyboard',
       'cancel',
+      'cancel-reload',
       'cancel-keyboard',
       'cancel-repair-keyboard',
       'corrupt',
@@ -1317,7 +1322,7 @@ if (runtimeSetupControl) {
     sourcePaths.push(path.join(repo, `scripts/fixtures/${fixture}.mjs`))
   }
 }
-if (runtimeSetupKeyboard) {
+if (runtimeSetupObserved) {
   sourcePaths.push(
     ...[
       'scripts/prepare-packaged-runtime-setup.mjs',
@@ -2710,11 +2715,11 @@ try {
             try {
               result = await setupControl.run(state)
             } catch (error) {
-              if (runtimeSetupKeyboard) await closeNormally(state)
+              if (runtimeSetupObserved) await closeNormally(state)
               throw error
             }
             await closeNormally(state)
-            if (runtimeSetupCancelKeyboard) {
+            if (runtimeSetupCancelRestart) {
               const reopened = await launch(`${runtimeSetupControl}-restarted`)
               let restarted
               try {
@@ -2735,7 +2740,7 @@ try {
             .map((line) => JSON.parse(line.slice('IGS_SETUP_QUALIFICATION_FAILURE '.length)))
           if (fullLifecycle) assert.deepEqual(leafDiagnostics, [])
           if (runtimeSetupReviewKeyboard) assert.deepEqual(leafDiagnostics, [])
-          if (runtimeSetupCancelKeyboard) {
+          if (runtimeSetupCancelRestart) {
             assert.deepEqual(leafDiagnostics, [
               {
                 code: 'DOWNLOAD_CANCELED',
@@ -2942,7 +2947,7 @@ try {
   if (
     homeRecoveryDecision !== null ||
     noobaiCandidateMatrix ||
-    runtimeSetupKeyboard ||
+    runtimeSetupObserved ||
     queueHistoryKeyboard ||
     componentReinstall
   )
@@ -2985,19 +2990,21 @@ try {
                         ? 'Qualification AppImage cancels an active signed Repair transfer by native keyboard and reopens with the preserved needs-repair status.'
                         : 'Qualification AppImage cancels an active signed Setup transfer by native keyboard and reopens without an installed runtime.'
                       : `Qualification AppImage reviews signed ${runtimeSetupControl === 'review-repair-keyboard' ? 'Repair' : 'Setup'} metadata and dismisses by native keyboard in private software-rendered KDE Wayland.`
-                    : runtimeSetupControl
-                      ? 'Actual fused qualification AppImage through reviewed Setup with existing runtime owners and isolated loopback transfer.'
-                      : trainedGeneration
-                        ? 'Actual fused AppImage executes one trained installed-worker generation through public Generate, Add, Save and reopen.'
-                        : historicalUpgrade
-                          ? 'Actual fused AppImage upgrades an owned historical DB, renders a nonempty Project preview with the installed CPU worker and reopens the saved Project.'
-                          : packagedProjectImageExport
-                            ? 'Actual stock AppImage exports full-resolution Project PNGs with the installed CPU worker and the real KDE SaveFile portal.'
-                            : packagedRuntimeContinuity
-                              ? 'Successive stock AppImages Save the same Project through an unchanged installed CPU worker.'
-                              : engine
-                                ? 'Actual fused Linux AppImage with exact installed runtime, real Main status qualification and Project create/restart/persistence.'
-                                : 'Actual fused Linux AppImage outside checkout, real packaged Main/preload/SQLite/migrations/own Project create/restart/persistence. No source worker or service mocks.',
+                    : runtimeSetupReload
+                      ? 'Qualification AppImage reloads the renderer during a signed Setup transfer, cancels the same operation, and reopens without an installed runtime.'
+                      : runtimeSetupControl
+                        ? 'Actual fused qualification AppImage through reviewed Setup with existing runtime owners and isolated loopback transfer.'
+                        : trainedGeneration
+                          ? 'Actual fused AppImage executes one trained installed-worker generation through public Generate, Add, Save and reopen.'
+                          : historicalUpgrade
+                            ? 'Actual fused AppImage upgrades an owned historical DB, renders a nonempty Project preview with the installed CPU worker and reopens the saved Project.'
+                            : packagedProjectImageExport
+                              ? 'Actual stock AppImage exports full-resolution Project PNGs with the installed CPU worker and the real KDE SaveFile portal.'
+                              : packagedRuntimeContinuity
+                                ? 'Successive stock AppImages Save the same Project through an unchanged installed CPU worker.'
+                                : engine
+                                  ? 'Actual fused Linux AppImage with exact installed runtime, real Main status qualification and Project create/restart/persistence.'
+                                  : 'Actual fused Linux AppImage outside checkout, real packaged Main/preload/SQLite/migrations/own Project create/restart/persistence. No source worker or service mocks.',
     mode: appImageFuse
       ? 'Direct FUSE AppImage; native Wayland on private virtual KWin; Chromium CDP loopback.'
       : kdeChooser

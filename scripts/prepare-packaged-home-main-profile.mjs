@@ -10,7 +10,8 @@ import { build as bundle } from 'esbuild'
 const repo = path.dirname(import.meta.dirname)
 const require = createRequire(import.meta.url)
 const [run, ...rest] = process.argv.slice(2)
-assert.ok(run && rest.length === 0)
+assert.ok(run && (rest.length === 0 || (rest.length === 1 && rest[0] === '--sql-counts')))
+const sqlCounts = rest[0] === '--sql-counts'
 assert.equal(
   path.dirname(run),
   path.join(os.homedir(), '.codex/artifacts/imagegen-studio/runs/packaged-home-scale'),
@@ -24,7 +25,9 @@ await mkdir(work, { mode: 0o700 })
 
 const main = path.join(repo, 'src/main/index.ts')
 const index = path.join(repo, 'src/main/projects/project-index.ts')
+const database = path.join(repo, 'src/main/db/database.ts')
 const observer = path.join(repo, 'scripts/fixtures/packaged-home-main-profiler.mjs')
+const counter = path.join(repo, 'scripts/fixtures/packaged-home-sql-counts.mjs')
 const name = 'home-main-profile-qualification.cjs'
 const variant = path.join(work, name)
 await bundle({
@@ -41,6 +44,28 @@ await bundle({
     {
       name: 'qualify-home-main-scan',
       setup(builder) {
+        if (sqlCounts) {
+          builder.onLoad(
+            { filter: /[\\/]src[\\/]main[\\/]db[\\/]database\.ts$/ },
+            async ({ path: file }) => {
+              assert.equal(file, database)
+              const source = await readFile(file, 'utf8')
+              const constructor = 'new Database(filePath, { fileMustExist: true })'
+              const entry = 'function prepareAppDatabase(dataRoot: string, migrationsDir: string) {'
+              assert.equal(source.split(constructor).length, 2)
+              assert.equal(source.split(entry).length, 2)
+              return {
+                contents: `import { assertHomeSqlProfile, countHomeSql } from ${JSON.stringify(counter)}\n${source
+                  .replace(entry, `${entry}\n  assertHomeSqlProfile(dataRoot)`)
+                  .replace(
+                    constructor,
+                    'new Database(filePath, { fileMustExist: true, verbose: countHomeSql })',
+                  )}`,
+                loader: 'ts',
+              }
+            },
+          )
+        }
         builder.onLoad(
           { filter: /[\\/]src[\\/]main[\\/]projects[\\/]project-index\.ts$/ },
           async ({ path: file }) => {
@@ -48,7 +73,7 @@ await bundle({
             const source = await readFile(file, 'utf8')
             assert.equal(source.split('  async scanWorkspace(').length, 2)
             return {
-              contents: `import { profileFirstWorkspaceScan } from ${JSON.stringify(observer)}\n${source}\nProjectIndexRepository.prototype.scanWorkspace = profileFirstWorkspaceScan(ProjectIndexRepository.prototype.scanWorkspace)\n`,
+              contents: `import { profileFirstWorkspaceScan } from ${JSON.stringify(observer)}\n${source}\nProjectIndexRepository.prototype.scanWorkspace = profileFirstWorkspaceScan(ProjectIndexRepository.prototype.scanWorkspace, ${sqlCounts})\n`,
               loader: 'ts',
             }
           },
@@ -127,7 +152,10 @@ await writeFile(
       stockDist,
       extraMain,
       sourceMap: await pin(`${variant}.map`),
-      sources: await Promise.all([index, observer, import.meta.filename].map(pin)),
+      sources: await Promise.all(
+        [index, observer, counter, import.meta.filename, ...(sqlCounts ? [database] : [])].map(pin),
+      ),
+      ...(sqlCounts && { sqlCounts: true }),
     },
     null,
     2,

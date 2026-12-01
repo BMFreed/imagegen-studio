@@ -2261,3 +2261,69 @@ and closed database are under `20261130-r6/retained-native` in that
 suite. The focused Project, runtime and packaging suite passed all
 244 cases. The temporary package and profile data were removed after
 retaining the evidence.
+
+### SQLite statement counts inside the Home scan
+
+Studio `005031f9` ran the 256-Project distinct-layer fixture again in
+the existing Main-profile lane with `--sql-counts`. The private
+qualification bundle validates the owned profile path before opening
+SQLite and attaches the driver's `verbose` observer to the actual
+connection. An async context admits commands only from the first
+`scanWorkspace` call and its awaited work. The observer saves finite
+verb and leading-table labels from short prefixes of unqualified
+statements. Expanded SQL, bound values and paths never enter the
+tally. Other forms have a separate bucket.
+
+Fresh InvokeAI `64ff2c600f04d220e470fdaeec570bd402af42a7`
+uses driver tracing through
+`invokeai/app/services/shared/database/startup.py` →
+`services/shared/database/database.py::Database.open_sqlite`.
+Its Projects list reads managed summaries through
+`api/routers/projects.py::list_projects`,
+`services/project_records/project_records_default.py::list` and
+`services/shared/database/queries/projects.py::summaries` under
+`invokeai/app`. Studio uses the analogous connection boundary
+to observe both direct registry statements and Kysely statements.
+
+| Statements during the scan | Fresh index | Indexed restart |
+| --- | ---: | ---: |
+| SELECT from `sqlite_master` | 1,024 | 1,024 |
+| SELECT from identity binding and retired key tables | 1,280 | 1,280 |
+| Other SELECT | 1,289 | 1,285 |
+| BEGIN and COMMIT | 1,024 | 1,024 |
+| INSERT or DELETE | 513 | 512 |
+| Total | 5,130 | 5,125 |
+
+The matching command counts are consistent with the archived profile's
+similar SQLite samples on the fresh and indexed scans. The registry's
+ordinary existing-location path checks both identity table names
+before ensuring a key and again when refreshing its snapshot. This
+accounts for four schema queries per Project. The index still upserts
+each Project row and issues a DELETE against the accepted-result
+index even in this empty-results fixture. The consecutive runs gave
+identical counts after tightening quoted-identifier recognition and
+guarding the connection before startup SQL. All actual Home statements
+in these runs were classified.
+
+These are attempted commands. A DELETE in an empty index can change
+zero rows. The fixture gives no timings per command or measurements of
+file writes. The observer runs only in the qualification bundle. The
+in-memory driver control checks quoted identifiers, bound values,
+unrelated and late work and the exact statement totals. The earlier
+observer mislabeled two statements in that control. Its exact bundled
+source failed the assertion, and the final observer passed it.
+
+The independent audit of `runs/packaged-home-scale/20261201-r2` read
+the AppImage and ASAR, checked the 42 stock members and the instrumented
+entry point, and matched all 256 archives to the closed SQLite index.
+It checked all 2,304 ZIP members, 30 migration hashes, both normal
+exits and the SQL totals. The focused run passed all 229 tests across
+eight files. The app build, changed-script lint and formatting checks
+passed.
+
+Under the artifact root, `runs/packaged-home-scale/20261201-sql-counts-final`
+holds the SQL summary, audit and cleanup receipt. Both runs retain their
+raw scan profiles, source maps, SQLite files and one representative `.igs`
+each. The summary reproduced byte for byte from the retained files.
+The temporary AppImages, full fixture sets and scratch paths were
+released after audit.

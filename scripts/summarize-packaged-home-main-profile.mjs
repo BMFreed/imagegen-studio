@@ -192,12 +192,25 @@ for (const stage of stages) {
   )
   assert.equal(scan.rows, 256)
   assert.ok(Number.isFinite(scan.elapsedMs) && scan.elapsedMs > 0)
+  if (proof.sqlCounts === true) {
+    const { total, statements } = scan.sqlCounts
+    const counts = Object.values(statements)
+    assert.ok(counts.length > 0)
+    assert.ok(counts.every((count) => Number.isSafeInteger(count) && count > 0))
+    assert.equal(
+      total,
+      counts.reduce((sum, count) => sum + count, 0),
+    )
+  } else {
+    assert.equal(scan.sqlCounts, undefined)
+  }
   observations.push({
     stage,
     identity,
     scope,
     rows: scan.rows,
     scanElapsedMs: scan.elapsedMs,
+    ...(scan.sqlCounts && { sqlCounts: scan.sqlCounts }),
     profile: { file, sha256: digest(profileBytes) },
     exitReceipt: { file: exitFile, sha256: digest(exitBytes) },
     ...summarizeProfile(scan.profile),
@@ -218,6 +231,10 @@ console.log(
         'Each V8 sample is counted once at its nearest recognized frame. Active share excludes idle and includes GC and unattributed samples.',
       limits:
         'V8 samples cover Main isolate stacks. They do not measure CPU-seconds, async worker CPU, elapsed I/O, or pure SQLite write cost.',
+      ...(proof.sqlCounts && {
+        sqlMethod:
+          'Counts are attempted SQLite statements in the first scan context, by verb and leading table. They are not row changes, timings or disk writes.',
+      }),
       observations,
     },
     null,

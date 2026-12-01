@@ -222,6 +222,10 @@ environment and remaining limits, and update the current stage and next run.
         announcement before any separate AT-SPI probe. Trusted Enter
         canceled the held transfer and cold launch stayed not installed.
         [Setup with unforced Orca](./phase-5-runtime-setup-ui-research.md#setup-announcements-with-unforced-orca)
+  - [x] Reloaded the packaged renderer during a held signed Setup download.
+        The same Main process and operation kept the only GET open.
+        Explicit Cancel settled once and cold launch made no repeat request.
+        [Signed Setup reload](./phase-5-runtime-setup-ui-research.md#signed-setup-transfer-across-renderer-reload)
   - [x] On the stock AppImage, keyboard Discard removed only the selected
         Project's recovery draft and opened its saved revision. After cold
         restart, the selected Project opened directly and the neighboring
@@ -427,6 +431,11 @@ environment and remaining limits, and update the current stage and next run.
         while archive witness and SQLite counts stayed similar.
         The sampling excludes libuv worker CPU.
         [Main scan profile](./phase-5-packaged-home-scale-research.md#sampling-the-first-main-workspace-scan)
+  - [x] Counted real SQLite statement attempts during both native Home
+        scans. Index reuse leaves most of the registry queries and
+        index write attempts in place. The scan includes 1,024 checks
+        of SQLite table names in either case.
+        [Home SQL counts](./phase-5-packaged-home-scale-research.md#sqlite-statement-counts-inside-the-home-scan)
 - [ ] **3. Finish interrupted application-update recovery.** Saving and
       launching a signed recovery copy and applying the next signed update from
       that path already passed locally. Manual archive procedures for

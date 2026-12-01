@@ -263,6 +263,12 @@ responses cannot replace a newer operation. Main restart uses existing durable
 journal/status recovery, not transient progress. Publisher/discovery, distribution,
 upgrade/update and final visual/MVP acceptance remain separate.
 
+[Signed Setup transfer across renderer reload](../engineering/phase-5-runtime-setup-ui-research.md#signed-setup-transfer-across-renderer-reload)
+passed in the local AppImage. One held download and the Main operation
+survived the document reload with the same ID, revision and byte counts.
+Explicit Cancel settled the operation once. A normal close and cold
+launch made no further request.
+
 [Metadata-first consumer](../engineering/phase-5-runtime-metadata-provider-research.md)
 adds an optional Main backend over already obtained authenticated metadata and
 separately trusted keys/source policy. Preview verifies metadata, inspects exact
