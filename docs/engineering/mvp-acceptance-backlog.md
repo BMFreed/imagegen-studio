@@ -155,6 +155,12 @@ environment and remaining limits, and update the current stage and next run.
         both bodies while strong orange remained. The local-negative visual
         criterion remains open.
         [Anima visual controls](./phase-5-local-visual-acceptance-research.md#anima-local-negative-prerequisite)
+  - [x] Swapped the Anima negative-only mask in the current Invoke denoiser.
+        Both assignments darkened both vase bodies by similar amounts.
+        The original ordinary PNG replayed exactly and the banks reached
+        their assigned queries. The independent blind read found no local
+        brightness swap. The local-negative visual criterion remains open.
+        [Spatial brightness control](./phase-5-local-visual-acceptance-research.md#swap-the-negative-only-mask-for-a-brightness-control)
   - [x] Compared two gray cat icons with whole-frame red and blue references
         in installed InvokeAI. Neither reference case gave a visibly red
         fill, and the ordinary control had eye and backdrop artifacts.
@@ -166,6 +172,13 @@ environment and remaining limits, and update the current stage and next run.
         preservation of 219,796 protected pixels in InvokeAI and failed
         recognizable insertion on that recipe.
         [Smart Inpaint tests and panel](./phase-5-local-visual-acceptance-research.md#smart-inpaint)
+  - [x] Replayed the ordinary Anima panel candidate through the stock
+        AppImage's Generate button and installed CUDA worker. The world PNG
+        reproduced the panel image exactly and preserved all 179,368
+        protected pixels. Explicit Add and Save published the original
+        candidate bytes. A separate cold reopen loaded the same revision
+        and active Raster, then closed normally.
+        [Stock AppImage replay](./phase-5-local-visual-acceptance-research.md#stock-appimage-replay-of-the-anima-tabletop-candidate)
 - [x] **2. Close remaining UI and data checks.** Finish the keyboard, focus,
       contrast and Home performance checks on the candidate.
   - [x] On the freshly built stock AppImage, trusted KDE Wayland keys
