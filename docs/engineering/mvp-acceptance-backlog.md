@@ -37,8 +37,9 @@ cancellation passed during both signed Setup and signed Repair downloads.
 The Setup dialog and held transfer expose their controls through AT-SPI
 with the renderer accessibility flag.
 The local installed NoobAI EPS case passed across two AppImage source
-revisions in step 3. Retained update ownership and the historic PNG
-comparison remain open.
+revisions. Step 3 accepted the retained-path refusal, fresh-path recovery
+and exclusive offline archival contract. The historic PNG comparison
+remains open.
 
 The [verification baseline and bounded packaged generation checks](#ordered-acceptance-work)
 are complete for their recorded builds and fixtures. Check off a step when
@@ -53,6 +54,7 @@ environment and remaining limits, and update the current stage and next run.
       from swapped references while preserving the scene. For Smart Inpaint,
       verify useful insertion and preservation of protected pixels. Use
       no-region controls and record human verdicts.
+      [Latest visual controls and pending decision](./phase-5-local-visual-acceptance-research.md)
       [Anima visual results](./phase-4-anima-smart-regional-public-research.md#connected-smart-edit-with-the-same-regional-masks)
       · [Illustrious visual results](./phase-4-regional-reference-placement-research.md)
   - [x] Named both subjects in the Anima tabletop global positive. Both
@@ -147,6 +149,23 @@ environment and remaining limits, and update the current stage and next run.
         preserved two readable ducks with gray bodies. The visual gate
         remains open.
         [Full-frame InvokeAI control](./phase-4-regional-reference-placement-research.md#apply-the-same-reference-to-the-full-frame-in-invokeai)
+  - [x] Ran two new Anima vase pairs in the current Invoke denoiser. Higher
+        CFG gave an ambiguous two-body color shift. Naming the same orange
+        hue on both sides gave a readable baseline, and the negative darkened
+        both bodies while strong orange remained. The local-negative visual
+        criterion remains open.
+        [Anima visual controls](./phase-5-local-visual-acceptance-research.md#anima-local-negative-prerequisite)
+  - [x] Compared two gray cat icons with whole-frame red and blue references
+        in installed InvokeAI. Neither reference case gave a visibly red
+        fill, and the ordinary control had eye and backdrop artifacts.
+        The swapped-reference visual criterion remains open.
+        [Illustrious reference control](./phase-5-local-visual-acceptance-research.md#illustrious-regional-reference-prerequisite)
+  - [ ] Review the ordinary Anima Smart Inpaint panel with a human. The
+        matched retained Studio and Invoke results preserved all 179,368
+        protected pixels. A new official Illustrious collar edit confirmed
+        preservation of 219,796 protected pixels in InvokeAI and failed
+        recognizable insertion on that recipe.
+        [Smart Inpaint tests and panel](./phase-5-local-visual-acceptance-research.md#smart-inpaint)
 - [x] **2. Close remaining UI and data checks.** Finish the keyboard, focus,
       contrast and Home performance checks on the candidate.
   - [x] On the freshly built stock AppImage, trusted KDE Wayland keys
@@ -630,6 +649,10 @@ environment and remaining limits, and update the current stage and next run.
         [EPS recovery on the rebuilt AppImage](./phase-5-pinned-stock-candidate-research.md#noobai-eps-interruption-on-the-rebuilt-stock-appimage)
 
 ### Public release
+
+[Release acceptance runbook](./phase-5-release-acceptance-runbook.md) records
+the available CPU checks, the host rows to qualify and the release receipts to
+collect when the production delivery inputs and test hosts are available.
 
 - [ ] **5. Configure production delivery.** Publish signed runtime metadata
       and artifacts, provide the trusted public Ed25519 key and configure the
