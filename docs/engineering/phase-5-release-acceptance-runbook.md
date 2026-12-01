@@ -104,26 +104,45 @@ the existing verifier and preserves the bytes. [Source loader](../../src/main/ru
      --glibc "$target_glibc" --output-dir "$new_wheelhouse_report_dir"
    ```
 
-   Preserve the plan's hash with the wheelhouse verification report. The output
-   declares `installQualified: false`.
-   The signed inner release, Python/tool artifacts and auxiliary LaMa identity
-   must accompany the exact wheel selection. [Wheelhouse producer](../../scripts/produce-runtime-wheelhouse.py) · [Runtime inputs](../specs/07-python-runtime-management.md#release-artifacts)
-3. Use the transport producer with absolute, canonical input paths. Set the
-   quoted variables below from the approved release inputs. The inner release
-   and trusted keys are supplied separately. The output directory must be new.
+   Preserve the plan and verification report from the same run. The report
+   declares `installQualified: false`. Use the selected worker checkout and
+   preserve its revision and the worker wheel hash with the report.
+   [Wheelhouse producer](../../scripts/produce-runtime-wheelhouse.py) · [Runtime inputs](../specs/07-python-runtime-management.md#release-artifacts)
+3. In the runtime publisher's environment, stage the approved managed Python
+   distribution as `python/`, the selected `uv` binary as `uv/uv`, the pinned
+   inference config as `config/`, and exactly the verified wheels as `wheels/`.
+   Copy the wheelhouse producer's `requirements.txt` to the root. Preserve
+   executable bits and Python's internal relative links. The input directory
+   should contain only the release payload and must remain stable through
+   signing. Keep the private key in the publisher's restricted directory,
+   outside the payload, with no hard links. Keep the verified LaMa identity in
+   the acceptance receipt. LaMa has its own acquisition owner.
+
+   Use an explicit `runtime_settings` JSON object with `releaseId`,
+   `pythonBuildId`, `uvVersion`, `cudaVersion`, `minimumNvidiaDriver`,
+   `gpuArchitectures` and `requiredFreeBytes`. These settings describe the
+   selected build and intended host boundaries. The glibc floor comes from the
+   wheelhouse plan. Native host acceptance in step 6 establishes the support
+   claims. Pass absolute, canonical paths and a new output directory.
 
    ```sh
    pnpm exec tsx scripts/produce-runtime-transport.mjs \
-     --payload-dir "$runtime_payload_dir" --runtime-envelope "$runtime_envelope" \
+     --payload-dir "$runtime_payload_dir" --release-settings "$runtime_settings" \
+     --wheelhouse-report "$new_wheelhouse_report_dir/wheelhouse-verification.json" \
      --trusted-keys "$runtime_public_keys" --publisher-key "$runtime_signing_key" \
      --publisher-key-id "$runtime_key_id" --app-version "$app_version" \
      --output-dir "$new_transport_dir"
    ```
 
-   Retain `runtime-transport.json`, `runtime-release.json` and the digest and
-   size of `runtime-payload.zip`. Use the real target config in the signed
-   manifest and verify the version, archive binding and selected origin policy
-   through Main's consumer. [Transport owner](../../scripts/produce-runtime-transport.mjs) · [Transport contract](./phase-4-runtime-release-transport-research.md)
+   The command signs the inventory and the transport with the explicit
+   runtime authority. It checks the local plan, report and checkout lock
+   identities and verifies the exact staged bytes with the runtime verifier.
+   For an already signed deployment, use `--runtime-envelope` with that
+   exact inner envelope in place of the two preparation flags. Retain the
+   plan/report hashes, `runtime-transport.json`, `runtime-release.json` and
+   the digest and size of `runtime-payload.zip`. Verify version, archive and
+   selected origin through Main's consumer after publishing.
+   [Transport owner](../../scripts/produce-runtime-transport.mjs) · [Transport contract](./phase-4-runtime-release-transport-research.md)
 4. On the app publisher, use the existing `sign-application-release.mjs`
    command with the actual manifest, the unchanged notes, the final AppImage,
    the Ed25519 identity and new output paths. For schema 2 point
@@ -132,9 +151,19 @@ the existing verifier and preserves the bytes. [Source loader](../../src/main/ru
    `<channel>-linux.yml` with the exact signing inputs. Use a separate staging
    directory so the builder's unsigned channel file cannot be uploaded by
    mistake. Require exit zero and `feedWritten: true` before using the pair.
-   Independently compare both signed runtime roles to the final AppImage's
-   packaged bytes. Publish and verify the immutable artifact before publishing
-   the channel file that references it.
+   From the exact signed feed, verify the AppImage's actual SquashFS and
+   embedded version using the approved trust directory and the release
+   manifest template from signing. The readback uses `unsquashfs` to read the
+   two signed runtime roles without launching the AppImage.
+
+   ```sh
+   pnpm exec tsx scripts/verify-application-release-appimage.mjs \
+     --artifact "$appimage" --feed "$new_signed_channel_file" \
+     --trust-directory "$approved_trust_dir" --manifest "$app_manifest_template"
+   ```
+
+   Retain that receipt. Publish and verify the immutable artifact before
+   publishing the channel file that references it.
    [Publisher command](../features/application-updates.md#signed-publisher-declaration-of-runtime-files)
 5. In an isolated profile, verify the hosted bytes and authorities through
    Setup Review and Updates Check. Observe that Setup Review performs no
@@ -178,9 +207,11 @@ process ownership, retention and guarded cleanup.
 | Model and Project portability | Exercise NoobAI EPS and V and exact CivitAI model/resource versions across clean install and upgrade. Reopen or relink a moved `.igs`, preserve source labels, accepted Raster and legacy queue/provenance, and verify frozen Retry and incompatible-worker refusal. Record terms and each exact resource, including optional VAE/LoRA/TI where the exercised contract admits it. | [NoobAI release matrix](../specs/01-implementation-roadmap.md#noobai-полная-поддержка-в-рамках-mvp) · [Pinned candidate](./phase-5-pinned-stock-candidate-research.md) |
 | Packaged UI, accessibility and performance | Replay supported Project, Models and export paths, queue close and recovery. Confirm keyboard, focus and screen reader behavior during Setup and Updates. Record workload and measured Home timing. On the local Ryzen 5 7600X, the agreed Home limits for 256 cards are 13 s first index and 4 s indexed restart from visible Home. | [Local UI and data acceptance](./mvp-acceptance-backlog.md#local-candidate) · [Reference PC timing](./phase-5-packaged-home-scale-research.md#stock-appimage-timing-on-the-reference-pc) |
 
-For host replay of stock smoke, use the existing entry with a canonical new
-`smoke_run` under the artifact root and a canonical, built `appimage`. Use the
-other explicitly declared profile inputs for installed-generation scenarios.
+For the offline stock smoke control, pass a stock AppImage built without the
+shipping runtime source. Use a canonical new `smoke_run` under the artifact
+root. The default smoke asserts that Setup is unavailable. Use the actual
+shipping AppImage and the native steps in the table for the positive hosted
+Setup and Updates cases.
 
 ```sh
 IMAGEGEN_LINUX_PACKAGE_ARTIFACTS="$smoke_run" \
@@ -288,6 +319,51 @@ Step 6 needs the published bytes and at least the reference row plus the
 selected support-boundary host. Step 7 needs linked receipts from those
 production cases. Builder diagnostics about the default app icon and launcher
 association remain visible in the package log for the release UI review.
+
+### Offline publisher qualification
+
+The `20261201-publisher-r1` run started at `29f1891f`. Fresh source review used
+the clean InvokeAI `64ff2c600f04d220e470fdaeec570bd402af42a7` and Launcher
+`c267bdb439519216b277a7a8c6ad408b9d79efce` revisions.
+
+- The managed release producer adapts the selected release and frozen lock from
+  Launcher's `src/shared/pins.ts` and its callers in
+  `src/renderer/features/InstallFlow/state.ts` and `src/main/install-manager.ts`.
+  InvokeAI's `invokeai/backend/model_hash/model_hash.py` and caller
+  `invokeai/backend/model_manager/model_on_disk.py` supply bounded hashing.
+  `scripts/family_e2e/__main__.py` calls `scripts/family_e2e/bundle.py` for
+  completed archive publication. These sources have no compatible signed
+  expanded managed-Python manifest. The publisher reuses Studio's wheelhouse
+  proof, canonical signing, validated inventory and transport owner.
+- AppImage readback follows the Linux packaging path from Launcher's
+  `electron-builder.config.ts` and `.github/workflows/build-and-sign.yml`.
+  The updater and its caller are `src/main/updater.ts` and
+  `src/main/main-process-manager.ts`. Studio adds readback of its signed
+  roles using the Type 2 runtime's ELF boundary rule, the installed
+  electron-updater feed parser and the application release verifier.
+  [Readback command](../../scripts/verify-application-release-appimage.mjs)
+
+The runtime command reconstructed the signed inventory from a verified
+extraction of the retained qualification transport. It matched 67 wheels and
+4,607 entries, and produced the same 3,218,614,866-byte ZIP digest with fresh
+local signatures for `0.1.0-dev.1`. Flipping one byte in a wheel of the same
+length caused a refusal before output creation. Restoring that byte passed the
+existing signed payload verifier and complete snapshot check. Python and uv
+were inventoried as supplied. Native execution verifies the declared versions.
+`receipts/runtime-proof.json`
+
+The offline AppImage readback accepted the exact locally signed 147,082,608-byte
+AppImage and verified its embedded version, ASAR and executable. A separately
+signed feed that declared a different ASAR for that same AppImage was refused.
+The original feed then returned the same success receipt byte for byte. The
+receipt covers the signed roles and version. Bundled trust and configured
+publisher routing are checked separately in the hosted cases.
+`receipts/app-audit-final.json` · `receipts/app-audit-final-red.json`
+
+Both checks used disposable local keys and ended at artifact verification.
+Typecheck, application build, scoped ESLint and formatting passed. The focused
+suite passed 823 tests with zero failures and zero skips. Production publication
+and host acceptance remain open. `logs/final-regression.tap`
 
 ## CPU preflight on the current checkout
 
