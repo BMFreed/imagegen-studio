@@ -219,7 +219,10 @@ acceptance follows from pixel inequality, exact replay or source review.
 
 ## Reconciled remaining MVP boundaries
 
-Checked current guards and owners, rather than the historical Phase4 introduction:
+This list records guards and owners at this Phase 4 checkpoint. The
+[MVP acceptance checklist](./mvp-acceptance-backlog.md) records the current
+release work and the decision to defer visual qualification of Anima local
+negative and Illustrious regional references outside MVP acceptance.
 
 1. Compatible Regional combinations still need a finite contract/evidence matrix.
    Illustrious EPS/V Smart Regional and both families' global LoRA consumers are

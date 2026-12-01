@@ -671,18 +671,17 @@ result-preset exclusion. Independent mode grants/profiles bind original source,
 reference PNGs and exact offline Standard ViT-H resources. Visual usefulness/
 capacity and release acceptance remain open; PP statuses do not change.
 
-Use the [current code-based remaining list](../engineering/phase-4-regional-reference-inference-research.md#reconciled-remaining-mvp-boundaries),
-not this document's old Phase4 introduction. Public Smart EPS/V, both families'
-Smart global LoRA, Compare/presets and prior Current Canvas regional consumers
-are completed checkpoints. Home/workspace/Trash, hard removal/remaining Models
-contexts, composited exports and runtime/package/update/packaged acceptance
-still have concrete missing owners or release gates.
+The [historical Phase 4 owner and guard review](../engineering/phase-4-regional-reference-inference-research.md#reconciled-remaining-mvp-boundaries)
+records the remaining work at that checkpoint. The
+[MVP acceptance checklist](../engineering/mvp-acceptance-backlog.md)
+records the current decision. Local steps 1–4 are accepted and public
+release steps 5–7 remain open.
 
 The [finite Regional compatibility matrix](../engineering/phase-4-regional-reference-image-research.md#finite-remaining-regional-scope)
-distinguishes explicit promises, unqualified intersections and negative scope.
-Do not turn every temporary resource/method/batch/Smart-reference guard into a
-mandatory new feature. Fixed visual/compatibility/capacity acceptance is still
-required; pixel inequality, Retry and source audit do not close it.
+records supported combinations, unqualified intersections and explicit guards.
+The visual qualification of Anima local negative and Illustrious regional
+references is outside MVP acceptance. The accepted Anima regional placement
+and ordinary Smart Inpaint scenarios are documented in the checklist.
 
 
 ## Границы плана и исходники-ориентиры
@@ -814,7 +813,9 @@ Original-Anima Smart global LoRA — текущая квалификация в�
 сочетаний, visual/capacity/release gaps остаётся в linked notes; старый общий
 Anima Smart enabled-LoRA refusal описывает исторический checkpoint.
 
-Оставшиеся обязательные границы:
+Границы, которые оставались открыты на дату этого checkpoint, перечислены ниже.
+Текущие этапы приёмки и решение по региональным визуальным проверкам зафиксированы
+в [MVP acceptance backlog](../engineering/mvp-acceptance-backlog.md).
 
 1. **Regional Guidance:** Illustrious Current Canvas reference-image EPS
    TXT/IMG/OUT уже подключены с finite public/installed evidence в
@@ -3602,7 +3603,8 @@ Empty Patch не добавлял pixels/assets/accepted results; обычный
   Illustrious/SDXL, no inverse-mask auto-negative.
 - Anima regional text использует тот же [weighting compiler](../features/project/generate-mode/prompt-weighting.md)
   и проверенный путь token weights из фазы 2C; отдельный parser с иной attention
-  semantics не вводится. Spatial gate regional negative text остаётся отдельным.
+  semantics не вводится. Визуальная квалификация local negative вынесена за
+  рамки приёмки MVP.
 - Проверить [NoobAI epsilon/v-prediction](#noobai-полная-поддержка-в-рамках-mvp)
   на authored masks/inpaint, Regional Guidance и Smart Patch/variants с exact
   профилем из 2C. Queue/Retry, accepted provenance, staleness, Raster/Smart Patch
@@ -3615,11 +3617,12 @@ outdated state и provenance после Save/reopen. Multi-select Add созда
 независимые слои/варианты одним undo step; queue completion не изменяет
 документ. Принятие до конца batch отменяет unfinished sibling jobs; recovery
 показывает orphaned Smart Patch candidate без скрытого retargeting. Сохранённая
-regional mask открывается после переноса `.igs`; реальные генерации подтверждают
-влияние positive regional text для обоих семейств и regional reference image
-для Illustrious. Regional negative text для Anima допускается только после
-проверенной spatial semantics на реальной модели; несовместимое regional
-reference image блокируется до enqueue. Raster/Smart Patch comparison и
+regional mask открывается после переноса `.igs`. Реальные генерации подтверждают
+влияние positive regional text для обоих семейств. Локальный negative Anima
+использует маску своего региона. Несовместимые regional inputs отклоняются с
+объяснением до enqueue.
+Визуальная квалификация local negative Anima и regional references Illustrious
+вынесена за рамки приёмки MVP. Raster/Smart Patch comparison и
 result-to-preset используют одну portable projection. `Generate` остаётся
 основным действием, отдельные `Create` и Upscale не возвращаются в MVP.
 
@@ -3664,14 +3667,15 @@ UI всех этих действий проверен в поддерживае
 
 **Зависимости:** функциональные фазы 0–4 и доказанный packaging artifact.
 Release qualification начинается раньше, но итоговый gate закрывается здесь.
-Текущий конечный список работ ведётся в
-[MVP acceptance backlog](../engineering/mvp-acceptance-backlog.md). Ручной
+В [MVP acceptance backlog](../engineering/mvp-acceptance-backlog.md)
+зафиксирована локальная приёмка по пунктам 1–4. Для публичной поставки
+остаются пункты 5–7. Ручной
 Check/Download, [явный Install и relaunch](../engineering/phase-5-application-update-install-research.md)
 через обычное закрытие и [startup recovery status](../engineering/phase-5-application-update-recovery-status-research.md)
 уже подключены. Сохранённый stage блокирует следующую установку до безопасного
 recovery. Восстановление после interrupted update, пригодность к следующему
-обновлению и фактическая работа миграции с установленным engine остаются
-проверками по [контракту обновлений](../features/application-updates.md).
+обновлению и фактическая работа миграции с установленным engine входят в
+квалификацию публичной поставки по [контракту обновлений](../features/application-updates.md).
 Startup inspection выполняется офлайн. Shipping publisher пока не настроен.
 
 - Собрать подписанный/проверяемый дистрибутив и runtime artifacts для

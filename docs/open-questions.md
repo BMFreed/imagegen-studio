@@ -458,7 +458,7 @@ NOT_QUALIFIED; no further prompt/seed/sampler tuning follows inspection. A
 same-prompt ordinary512/1024 diagnostic is the next falsifiable comparison, not
 an already demonstrated cause or permission to widen reference guards.
 
-## Latest reference consumer and actual remaining scope
+## Regional reference checkpoints and current acceptance
 
 [Illustrious regional references](./engineering/phase-4-regional-reference-image-research.md)
 now have finite public Current Canvas EPS TXT/IMG/OUT consumers. The new IMG/OUT
@@ -468,18 +468,17 @@ earlier inference refusal. Smart EPS/V, both families'
 Smart global LoRA and prior Current Canvas combinations are already implemented.
 Do not recreate those integrations from old roadmap wording.
 
-The [reconciled remaining list](./engineering/phase-4-regional-reference-inference-research.md#reconciled-remaining-mvp-boundaries)
-covers compatible Regional combinations, official Illustrious visual utility/
-capacity, actual Home/workspace/Trash operations, safe hard resource removal and
-remaining Models contexts, full exports, release Install/Repair, packaged Linux/
-NVIDIA delivery/manual updates and joint migration/recovery/NoobAI/MVP acceptance.
-Anima references/TI, inverse auto-negative and generic adapters are not new TODO.
-PP-001/005/007/008 remain **«Пока не обещать»**; no product choice is reopened.
+The [historical Phase 4 owner and guard review](./engineering/phase-4-regional-reference-inference-research.md#reconciled-remaining-mvp-boundaries)
+records the scope at that checkpoint. The [current acceptance checklist](./engineering/mvp-acceptance-backlog.md)
+records local acceptance in steps 1–4 and open public release steps 5–7.
+Visual qualification of Anima local negative and Illustrious regional
+references is outside MVP acceptance. Anima references/TI, inverse auto-negative
+and generic adapters remain exclusions. PP-001/005/007/008 remain **«Пока не обещать»**.
 
 The [finite contract matrix](./engineering/phase-4-regional-reference-image-research.md#finite-remaining-regional-scope)
-does not infer every Regional×Smart×resource×method×batch intersection as a new
-mandatory feature. Actual visual usefulness/compatibility/capacity remain an
-explicit acceptance gap; the inspected old TXT calibration remains NOT_QUALIFIED.
+records admitted combinations and their guards. The inspected old TXT
+calibration remains NOT_QUALIFIED. The visual findings are retained for
+follow-up, with the current release checks listed in the checklist.
 
 
 <!-- illustrious-smart-regional-lora-current:start -->
@@ -522,12 +521,11 @@ Independent source/document/retained-byte audit CLEAN. ROOT separately confirmed
 описании исполнимых контрактов появится новый выбор, его следует вынести сюда,
 а не принимать молча в реализации.
 
-## Текущая граница реализации — 10.11.2026
+## Историческая граница реализации — 10.11.2026
 
-Текущая реализация продолжает `72e5493a8ba604d10997edb1f0c9818537146a86`;
-нового блокирующего продуктового выбора не выявлено. Актуальный конечный список
-обязательных gaps
-зафиксирован в [roadmap checkpoint](./specs/01-implementation-roadmap.md#актуальный-checkpoint-на-10112026):
+На дату checkpoint реализация продолжала `72e5493a8ba604d10997edb1f0c9818537146a86`.
+Список открытых тогда проверок и работ зафиксирован в
+[roadmap checkpoint](./specs/01-implementation-roadmap.md#актуальный-checkpoint-на-10112026):
 Illustrious regional reference
 visual/compatibility/capacity acceptance, обещанные совместимые combinations после
 сверки контракта, визуальная/capacity приёмка, Home/workspaces/Project Trash,

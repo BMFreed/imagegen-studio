@@ -1309,9 +1309,11 @@ Invoke-style `auto-negative` — позитивный prompt региона ка
 этот режим. При выбранной Anima добавление regional reference image объясняет
 несовместимость; job с включёнными несовместимыми reference inputs не попадает
 в очередь. Regional Guidance не копируется ни в одну группу accepted-result
-provenance, settings comparison или result-derived preset. Пространственная
-семантика regional negative prompt у Anima требует проверки реальной генерацией
-до заявления о поддержке.
+provenance, settings comparison или result-derived preset. Локальный negative
+Anima использует маску своего региона. Визуальная квалификация локального
+negative Anima и региональных референсов Illustrious вынесена за рамки приёмки
+MVP. Публичные заявления об их визуальном эффекте требуют соответствующей
+проверки реальной генерацией. [Чек-лист приёмки](./engineering/mvp-acceptance-backlog.md#local-candidate)
 
 ControlNet остаётся post-MVP follow-up. Первые сценарии, которые стоит рассмотреть после MVP: tiled upscale, pose control, depth control, Canny/контуры. Остальные виды ControlNet добавляются только при появлении реальной пользовательской необходимости.
 

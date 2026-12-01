@@ -1006,6 +1006,12 @@ MVP:
 - disable unsupported controls with a clear reason and reject a frozen job
   containing unsupported regional inputs before enqueue.
 
+The MVP visual acceptance covers the tested Anima regional positive
+placement. Visual qualification of local Anima negatives and Illustrious
+regional references is deferred outside MVP. The authoring, frozen owner
+semantics, compatibility and refusal rules above apply to available controls.
+[Local visual acceptance](../../../engineering/phase-5-local-visual-acceptance-research.md#local-disposition)
+
 Post-MVP:
 
 - more advanced regional weighting;

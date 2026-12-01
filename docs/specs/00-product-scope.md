@@ -27,7 +27,13 @@ Reference-first подход не означает перенос всей ин�
 
 Для SDXL/Illustrious-like checkpoint'ов `.safetensors` остаётся исходным пользовательским файлом: worker загружает его по InvokeAI-пути через Diffusers single-file loading и кэширует загруженные модели/components в RAM/VRAM. Скрытой постоянной конвертации в diffusers-директорию нет. Каждый поддерживаемый CivitAI Anima `.safetensors` checkpoint устанавливается с закреплёнными Qwen3 text encoder и VAE: preview показывает полный объём загрузки группы, которая публикуется как один набор зависимостей. Наличие этих компонентов само по себе не доказывает структурную совместимость checkpoint для Generate.
 
-Regional text guidance входит в MVP для обоих семейств. Regional reference images доступны только для Illustrious/SDXL; Invoke-style inverse-mask auto-negative не входит ни для одного семейства. Корректная пространственная семантика regional negative text на Anima остаётся обязательным implementation validation gate: до проверки реальной генерацией worker не может молча трактовать его как глобальный negative prompt.
+Regional text guidance входит в MVP для обоих семейств. Regional reference
+images доступны только для Illustrious/SDXL. Invoke-style inverse-mask
+auto-negative исключён для обоих семейств. Локальный negative Anima принадлежит
+своему региону и применяется с его маской. Несовместимые regional inputs
+отклоняются явно до постановки задачи в очередь. Визуальная квалификация
+локального negative Anima и региональных референсов Illustrious вынесена за
+рамки приёмки MVP. [Чек-лист приёмки](../engineering/mvp-acceptance-backlog.md#local-candidate)
 
 MVP должен доказать ценность не как “ещё одной формы Generate”, а как студии, где пользователь может:
 
@@ -81,7 +87,7 @@ Current Project scope uses domain mode `generate` and the primary action `Genera
 Точное перекрашивание объекта только текстовым промптом в обычном
 `img2img` исключено из продуктовых целей и приёмки MVP. Обычный
 `img2img` использует исходное изображение, промпт и выбранную силу
-денойзинга. Влияние регионального управления оцениваем по видимому
+денойзинга. Региональное размещение объектов на Anima оцениваем по видимому
 эффекту в выбранной области на отдельной сцене.
 [Сравнение с InvokeAI](../engineering/phase-4-ordinary-img-mug-weight-research.md#installed-invokeai-comparison).
 

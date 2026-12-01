@@ -1,11 +1,12 @@
-# Local visual acceptance across the remaining generation scenarios
+# Local visual acceptance and regional diagnostics
 
 This checkpoint follows the local MVP [acceptance checklist](./mvp-acceptance-backlog.md#local-candidate)
 from Studio `775f7cae049530f716d384768fb5199765c93e0c`. The accepted Anima
 two-seed placement remains represented by the [human panel result](./phase-4-anima-countertop-separation-research.md#human-review-of-the-two-seed-placement).
-The outstanding criteria are independent Anima local-negative influence,
+This checkpoint evaluated independent Anima local-negative influence,
 swapped regional references on official Illustrious XL v0.1 and visually
-useful Smart Inpaint with exact protected pixels.
+useful Smart Inpaint with exact protected pixels. The final acceptance
+scope is recorded in [Local disposition](#local-disposition).
 
 ## Anima local-negative prerequisite
 
@@ -263,14 +264,30 @@ and the native profiles reclaimed 16,666,624. The package proof, generated
 PNG, accepted `.igs`, SQLite snapshots, screenshots and closure receipts
 remain available.
 
+### Human verdict for the Smart Inpaint panel
+
+On 2026-12-01, before the key was revealed, the user identified one apple
+and one mug in both A and C and the empty tabletop in B. The user judged
+the panel presentable. A is the matched original Invoke denoiser result
+with the common frozen compositor. B is the original source. C is the
+ordinary Anima result from Studio, reproduced by the stock AppImage.
+
+The saved sheet, all three crops, and their source PNGs were verified
+against the frozen key. Rechecking both results against the original
+confirmed zero differences across all 179,368 protected pixels. The
+verdict is for this ordinary Anima Smart Inpaint scene. The panel, key
+and separately recorded `human-verdict.json` are in
+`runs/anima-smart-inpaint-tabletop/20261201-human-panel-r1`.
+
 ## Local disposition
 
-The Anima ordinary Smart Inpaint panel awaits a human verdict with the
-exact rendered candidate verified through the normal AppImage path. The
-two regional quality criteria remain open under their current acceptance
-rules. The reference-engine controls and the local-negative mask swap
-failed their visual criteria. Any change to the local release criteria
-needs a product decision.
+The two-seed Anima placement and ordinary Anima Smart Inpaint human
+verdicts complete the agreed local visual acceptance. The user deferred
+visual qualification of local Anima negatives and Illustrious regional
+references outside MVP. The reference-engine controls and the local-negative
+mask swap retain their failed visual results. Reproducible issues with
+those controls can be handled as separate follow-up work.
+
 The [public release runbook](./phase-5-release-acceptance-runbook.md) records
 the available CPU result, host candidates, replay commands and evidence for
 the separate shipping decision.

@@ -2,7 +2,13 @@
 
 ## MVP acceptance checklist
 
-**We are qualifying the local candidate.** One pinned stock AppImage
+**The local MVP candidate is accepted.** Steps 1–4 are complete. The user
+accepted the ordinary Anima Smart Inpaint panel and deferred the visual
+qualification of local Anima negatives and Illustrious regional references
+outside MVP. Public delivery and acceptance are tracked in steps 5–7.
+[Visual verdict and scope decision](./phase-5-local-visual-acceptance-research.md#human-verdict-for-the-smart-inpaint-panel)
+
+One pinned stock AppImage
 passed installed-worker EPS/V, frozen Retry, historical-worker refusal
 and exact model relink in step 4. The same source passed Setup and
 Repair on ext4 with the qualification publisher. The stock Setup path
@@ -48,13 +54,14 @@ environment and remaining limits, and update the current stage and next run.
 
 ### Local candidate
 
-- [ ] **1. Qualify visual generation utility.** On Anima, verify two-seed
-      regional object placement with swapped assignments and test local negative
-      independently. On official Illustrious XL v0.1, verify visible influence
-      from swapped references while preserving the scene. For Smart Inpaint,
-      verify useful insertion and preservation of protected pixels. Use
-      no-region controls and record human verdicts.
-      [Latest visual controls and pending decision](./phase-5-local-visual-acceptance-research.md)
+- [x] **1. Qualify visual generation utility.** The user accepted Anima
+      regional object placement with swapped assignments on two seeds and
+      the ordinary Smart Inpaint insertion with an empty source control.
+      The stock AppImage reproduced the accepted Inpaint image and
+      preserved all 179,368 protected pixels. Visual qualification of local
+      Anima negatives and Illustrious regional references is outside MVP.
+      The exploratory comparisons below keep their recorded outcomes.
+      [Visual acceptance and scope](./phase-5-local-visual-acceptance-research.md#local-disposition)
       [Anima visual results](./phase-4-anima-smart-regional-public-research.md#connected-smart-edit-with-the-same-regional-masks)
       · [Illustrious visual results](./phase-4-regional-reference-placement-research.md)
   - [x] Named both subjects in the Anima tabletop global positive. Both
@@ -166,12 +173,13 @@ environment and remaining limits, and update the current stage and next run.
         fill, and the ordinary control had eye and backdrop artifacts.
         The swapped-reference visual criterion remains open.
         [Illustrious reference control](./phase-5-local-visual-acceptance-research.md#illustrious-regional-reference-prerequisite)
-  - [ ] Review the ordinary Anima Smart Inpaint panel with a human. The
-        matched retained Studio and Invoke results preserved all 179,368
-        protected pixels. A new official Illustrious collar edit confirmed
-        preservation of 219,796 protected pixels in InvokeAI and failed
-        recognizable insertion on that recipe.
-        [Smart Inpaint tests and panel](./phase-5-local-visual-acceptance-research.md#smart-inpaint)
+  - [x] The user's blind review identified the apple and mug in A and C
+        and the empty tabletop in B. Both ordinary Smart Inpaint results
+        were accepted as presentable. Both preserved all 179,368 protected
+        pixels. The exploratory Illustrious collar edit preserved its
+        219,796 protected pixels in InvokeAI and failed recognizable
+        insertion on that recipe.
+        [Human verdict](./phase-5-local-visual-acceptance-research.md#human-verdict-for-the-smart-inpaint-panel)
   - [x] Replayed the ordinary Anima panel candidate through the stock
         AppImage's Generate button and installed CUDA worker. The world PNG
         reproduced the panel image exactly and preserved all 179,368
@@ -1398,6 +1406,9 @@ and precise unsupported refusals under the existing contracts. General Smart
 and batch support does not imply their regional reference combinations. Anima
 regional references/TI, generic ControlNet/IP-Adapter, inverse-mask auto-negative
 and shared regional masks stay outside this scope.
+Visual qualification of local Anima negatives and Illustrious regional
+references is deferred outside MVP. Compatibility and explicit refusals
+continue to follow the existing feature contract.
 [Smart guards](../../src/shared/projects/smart-patch-regional-guidance.ts),
 [Current Canvas guards](../../src/shared/projects/regional-invoke-generation.ts),
 [finite contract matrix](./phase-4-regional-reference-image-research.md#finite-remaining-regional-scope).
