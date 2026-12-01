@@ -94,6 +94,7 @@ if (componentRemoveKeyboard) {
 const componentRepair = process.env.IMAGEGEN_LINUX_PACKAGE_NOOBAI_COMPONENT_REPAIR
 const componentAction = componentRepair !== undefined ? 'repair' : componentRemove
 const offlineProject = process.env.IMAGEGEN_LINUX_PACKAGE_OFFLINE_PROJECT
+const hostedReviewFile = process.env.IMAGEGEN_LINUX_PACKAGE_HOSTED_REVIEW
 const homeRecoveryDiscardMode = process.env.IMAGEGEN_HOME_RECOVERY_DISCARD
 const homeRecoveryRecoverMode = process.env.IMAGEGEN_HOME_RECOVERY_RECOVER
 const homeRecoveryUnavailableMode = process.env.IMAGEGEN_HOME_RECOVERY_UNAVAILABLE
@@ -206,7 +207,7 @@ if (defaultWalletMode !== undefined) {
 }
 const projectExport = process.env.IMAGEGEN_LINUX_PACKAGE_PROJECT_EXPORT
 const continuityFixture = process.env.IMAGEGEN_LINUX_PACKAGE_RUNTIME_CONTINUITY
-const privateDesktop = portableChooser ?? componentAction ?? offlineProject
+const privateDesktop = portableChooser ?? componentAction ?? offlineProject ?? hostedReviewFile
 const nativeWaylandKeyboard =
   kdeChooser &&
   (offlineProject === 'home-recovery-keyboard' ||
@@ -230,7 +231,8 @@ assert.ok(
     workspaceTrashRestore ||
     runtimeInstallationRecovery ||
     savedResults ||
-    projectLaunch,
+    projectLaunch ||
+    hostedReviewFile !== undefined,
   'The private Wayland launcher requires a supported packaged case.',
 )
 assert.ok(
@@ -243,7 +245,9 @@ assert.ok(
 )
 assert.ok(
   fuseMode === undefined ||
-    (appImageFuse && kdeChooser && (workspaceChooser || savedResults || projectLaunch)),
+    (appImageFuse &&
+      kdeChooser &&
+      (workspaceChooser || savedResults || projectLaunch || hostedReviewFile !== undefined)),
   'Use IMAGEGEN_LINUX_PACKAGE_FUSE=1 with a supported private KDE case.',
 )
 assert.equal(process.env.IMAGEGEN_WAYLAND_KEYBOARD_HELPER !== undefined, nativeWaylandKeyboard)
@@ -276,7 +280,8 @@ const boundedExecute = (command, args, options) =>
           ...options,
           env: {
             ...process.env,
-            XDG_RUNTIME_DIR: process.env.IMAGEGEN_CHOOSER_SYSTEMD_RUNTIME_DIR,
+            XDG_RUNTIME_DIR:
+              process.env.IMAGEGEN_CHOOSER_SYSTEMD_RUNTIME_DIR ?? process.env.XDG_RUNTIME_DIR,
           },
         }
       : options,
@@ -499,6 +504,32 @@ function strictDescendant(parent, child) {
 }
 
 const recoveryRun = path.dirname(root)
+if (hostedReviewFile !== undefined) {
+  assert.ok(strictDescendant(ownedRunRoot, root))
+  assert.equal(hostedReviewFile, path.join(recoveryRun, 'hosted-review.json'))
+  assert.ok(
+    [
+      offlineProject,
+      portableChooser,
+      componentAction,
+      projectExport,
+      continuityFixture,
+      installedEngineReport,
+      historicalFixture,
+      protocolFixture,
+      legacyNoobaiFixture,
+      trainedFixture,
+      runtimeSetupControl,
+      noobaiPreviewMode,
+      noobaiInstall,
+      noobaiMatrix,
+      updateCheckMode,
+      updateFeedPortText,
+      suppliedRecoveryPublication,
+    ].every((mode) => mode === undefined),
+    'Use a separate fresh profile for hosted release review.',
+  )
+}
 if (suppliedRecoveryPublication !== undefined) {
   assert.ok(
     [
@@ -1029,6 +1060,20 @@ if (offlineProjectFixture)
     path.join(repo, 'scripts/fixtures/packaged-noobai-import-chooser.mjs'),
     path.join(repo, 'scripts/fixtures/packaged-project-chooser-x11.py'),
   )
+if (hostedReviewFile !== undefined) {
+  sourcePaths.push(
+    ...[
+      'scripts/fixtures/packaged-hosted-review.mjs',
+      'scripts/fixtures/packaged-runtime-setup-ui.mjs',
+      'src/main/runtime/packaged-runtime-release-source.ts',
+      'src/main/runtime/runtime-setup-ipc.ts',
+      'src/main/models/model-downloader.ts',
+      'src/main/application-updates/electron-update-checker.ts',
+      'src/renderer/components/RuntimeSetupModal.vue',
+      'src/renderer/components/ApplicationUpdatesModal.vue',
+    ].map((file) => path.join(repo, file)),
+  )
+}
 if (workspaceChooser || workspaceTrashRestore)
   sourcePaths.push(
     ...[
@@ -1387,6 +1432,11 @@ if (noobaiMatrix) {
 const sourceBefore = await Promise.all(sourcePaths.map(identity))
 const recoveryPublication = await readRecoveryPublication()
 const packageBefore = recoveryPublication?.original.bytes ?? (await identity(appImage))
+const hostedReviewFixture =
+  hostedReviewFile === undefined ? null : await import('./fixtures/packaged-hosted-review.mjs')
+const hostedReview = hostedReviewFixture
+  ? await hostedReviewFixture.readHostedReview({ filename: hostedReviewFile, packageBefore })
+  : null
 let componentRemovePackage
 if (componentPackageProofRequired) {
   const proof = await readFile(path.join(path.dirname(root), 'package-proof.json'))
@@ -2268,6 +2318,16 @@ async function runNoobaiPreviewQualification() {
 }
 
 async function runOwnedProjectProfile() {
+  if (hostedReview) {
+    const hostedReviewResult = await hostedReviewFixture.runPackagedHostedReview({
+      review: hostedReview,
+      root,
+      appData,
+      launch,
+      closeNormally,
+    })
+    return { hostedReviewResult }
+  }
   if (continuity) {
     const { runPackagedRuntimeContinuity } =
       await import('./fixtures/packaged-runtime-continuity.mjs')
@@ -2667,6 +2727,7 @@ try {
     noobaiComponentRepair,
     noobaiComponentReinstall,
     offlineProjectResult,
+    hostedReviewResult,
     packagedProjectImageExport,
     packagedRuntimeContinuity,
   } = noobaiMatrix
@@ -2879,7 +2940,7 @@ try {
         lifetimes.map(({ name }) => name),
         ['workspace-unregistered', 'trash-restored'],
       )
-    } else if (updatesKeyboard) {
+    } else if (updatesKeyboard || hostedReview) {
       assert.equal(lifetimes.length, 1)
     } else if (homeRecoveryDecision) {
       const nextLifetimes = homeRecoveryUnavailable
@@ -2934,6 +2995,12 @@ try {
   }
   const sourceAfter = await Promise.all(sourcePaths.map(identity))
   assert.deepEqual(sourceAfter, sourceBefore)
+  if (hostedReview) {
+    assert.deepEqual(
+      await hostedReviewFixture.readHostedReview({ filename: hostedReviewFile, packageBefore }),
+      hostedReview,
+    )
+  }
   if (engine) {
     for (const input of engine.inputs) assert.deepEqual(await identity(input.path), input)
   }
@@ -2970,8 +3037,10 @@ try {
               ? 'Actual stock AppImage locates the exact saved Project through the system picker and reopens the same local identity after restart.'
               : queueHistoryKeyboard
                 ? 'Stock AppImage prunes two disjoint terminal queue subsets by keyboard while preserving the accepted Project across cold starts.'
-                : (offlineProjectScope ??
-                  'Actual stock AppImage imports a portable NoobAI Project through a native file chooser and reopens it from its managed workspace.')
+                : hostedReviewResult
+                  ? 'Stock AppImage checks approved release metadata through the packaged UI before consent.'
+                  : (offlineProjectScope ??
+                    'Actual stock AppImage imports a portable NoobAI Project through a native file chooser and reopens it from its managed workspace.')
       : legacyNoobai
         ? 'Actual stock AppImage migrates a DB17 legacy NoobAI profile, reads its queue and reopens the accepted Raster.'
         : incompatibleWorker
@@ -3035,6 +3104,7 @@ try {
     ...(noobaiComponentRepair ? { noobaiComponentRepair } : {}),
     ...(noobaiComponentReinstall ? { noobaiComponentReinstall } : {}),
     ...(offlineProjectResult ? { offlineProject, offlineProjectResult } : {}),
+    ...(hostedReviewResult ? { hostedReview: hostedReviewResult } : {}),
     ...(packagedProjectImageExport ? { packagedProjectImageExport } : {}),
     ...(packagedRuntimeContinuity ? { packagedRuntimeContinuity } : {}),
     stores: { saved, restarted },
@@ -3217,8 +3287,10 @@ console.log(
             ? 'PASS native NoobAI Locate Project and three normal physical closes'
             : queueHistoryKeyboard
               ? 'PASS stock AppImage keyboard pruning of mixed terminal queue history and three normal physical closes'
-              : (offlineProjectMessage ??
-                `PASS native NoobAI Project import (${portableImport}) and two normal physical closes`)
+              : hostedReview
+                ? `PASS stock AppImage ${hostedReview.kind} and normal physical exit`
+                : (offlineProjectMessage ??
+                  `PASS native NoobAI Project import (${portableImport}) and two normal physical closes`)
     : legacyNoobaiProfile
       ? 'PASS legacy NoobAI queue, accepted provenance, DB17 backup and two normal physical closes'
       : incompatibleWorker

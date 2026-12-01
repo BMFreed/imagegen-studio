@@ -20,6 +20,11 @@ schema 2 `runtimeFiles` tuple covers Electron's `app.asar` and executable.
 The installed Python runtime and its worker have separate release and readiness
 receipts. [Application runtime declaration](../features/application-updates.md#signed-publisher-declaration-of-runtime-files)
 
+The checked runtime ZIP is 3,218,614,866 bytes. Plan an HTTPS archive host with
+room for that object. GitHub Releases limits each individual asset to under
+2 GiB. Both runtime metadata URLs must return the signed bytes directly.
+[GitHub asset limit](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases#storage-and-bandwidth-quotas)
+
 ### Packaged configuration
 
 Supply two files from the publisher's approved public inputs. App trust uses
@@ -169,7 +174,44 @@ the existing verifier and preserves the bytes. [Source loader](../../src/main/ru
    Setup Review and Updates Check. Observe that Setup Review performs no
    runtime payload transfer before explicit consent. Check the selected version,
    notes, release ID and trust status before Download. Report the two delivery
-   results separately. [Setup review](./phase-5-runtime-metadata-provider-research.md#expected-result-and-settled-boundary) · [App release trust](./phase-5-application-release-trust-research.md)
+   results separately. [Hosted review runner](#hosted-review-runner) · [Setup review](./phase-5-runtime-metadata-provider-research.md#expected-result-and-settled-boundary) · [App release trust](./phase-5-application-release-trust-research.md)
+
+### Hosted review runner
+
+Use the [packaged smoke runner](../../scripts/smoke-linux-package.mjs) with the
+exact AppImage and a separate fresh profile for each case. Place
+`hosted-review.json` beside the new profile directory under the artifact root.
+Both cases require `schemaVersion: 1`, `kind`, `appVersion` for the running
+AppImage and `appImageSha256` for its exact bytes. Derive the case fields from
+the approved signed release and expected UI.
+
+| Kind | Additional job fields |
+| --- | --- |
+| `setup-review` | `releaseId`, `downloadBytes` from the exact signed ZIP size plus the pinned LaMa size on a clean profile, and `runtimeRequiredFreeBytes` from the signed inner manifest. Sizes are integer bytes. The dialog displays rounded sizes. |
+| `updates-check` | `availableVersion`, the exact expected displayed `releaseNotes` string or `null`, and the boolean `notesTruncated`. Use a predecessor AppImage that trusts the channel and has a newer published version available. |
+
+```sh
+IMAGEGEN_LINUX_PACKAGE_ARTIFACTS="$new_profile_run" \
+  IMAGEGEN_LINUX_PACKAGE_APPIMAGE="$appimage" \
+  IMAGEGEN_LINUX_PACKAGE_HOSTED_REVIEW="$(dirname "$new_profile_run")/hosted-review.json" \
+  pnpm run app:smoke:package
+```
+
+The default launcher uses X11 and extract-and-run. For direct FUSE, use the
+private KDE Wayland wrapper below with `IMAGEGEN_LINUX_PACKAGE_FUSE=1` and
+`package-proof.json` beside the job. The proof records `schemaVersion: 1`,
+the `package` object with canonical `path`, `sizeBytes` and `sha256`, and
+the independently checked `asarSha256`.
+
+The result records the visible Setup or Updates facts, empty local transfer
+state, the case interval and normal physical exit. Pair the receipt with the
+exact served metadata digests and access logs from the approved publisher or
+artifact host. For Setup, retain both successful envelope requests and zero
+archive requests. For Updates, retain the successful channel request and
+zero AppImage requests during Check. These observations come from the wire
+logs independently of the local cache checks. The later Download receipt
+must identify the actual saved artifact by hash. Run the explicit Setup
+confirmation or Download and Install in the separate cases below.
 
 ## 6. Host rows to qualify
 
@@ -364,6 +406,38 @@ Both checks used disposable local keys and ended at artifact verification.
 Typecheck, application build, scoped ESLint and formatting passed. The focused
 suite passed 823 tests with zero failures and zero skips. Production publication
 and host acceptance remain open. `logs/final-regression.tap`
+
+### Packaged hosted-review controls
+
+The `20261201-hosted-review-r1` run started at `71a43f4c`. Both controls ran the
+stock packaged renderer and Main from an ext4 AppImage through direct FUSE in
+private KDE Wayland.
+
+- Setup used a packaged `.invalid` runtime origin and a fresh profile. The
+  expected positive review was refused with the configured-source failure
+  banner. The fixture found empty runtime cache and slots with no active
+  operation. The application closed normally and its FUSE mount cleared.
+  `receipts/setup-refusal.json` · `receipts/setup-physical-exit.json`
+- Updates used the retained signed `0.1.0` channel fixture and HTTPS on
+  loopback. A disposable CA was trusted in the isolated test home. The UI
+  showed the exact version, verified publisher and release notes with
+  Download enabled. The server recorded one 6,555-byte channel response and
+  zero AppImage requests. The local transfer cache stayed empty. The
+  AppImage closed normally and its FUSE mount cleared.
+  `receipts/updates-review.json` · `receipts/updates-wire-final.json`
+
+InvokeAI `64ff2c600f04d220e470fdaeec570bd402af42a7` delegates desktop setup in
+`docs/src/content/docs/start-here/installation.mdx`. Its
+`useInstallActions.ts` callers `AddModelsView.tsx` and `ModelsNotice.tsx`
+use the model installer API. The download owner separates job construction
+from submission in `invokeai/app/services/download/download_default.py`.
+Launcher `c267bdb439519216b277a7a8c6ad408b9d79efce` uses explicit download
+consent in `src/main/updater.ts`, called by `src/main/main-process-manager.ts`.
+The new fixture reuses Studio's existing packaged launch, FUSE, exit and
+Setup UI owners for both release channels. Confirmation of hosted runtime
+discovery and the production channel waits for approved publisher inputs.
+Typecheck, application build, scoped ESLint and formatting passed. The focused
+suite passed 315 tests with zero failures and zero skips. `logs/focused.tap`
 
 ## CPU preflight on the current checkout
 
