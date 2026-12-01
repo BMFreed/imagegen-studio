@@ -808,6 +808,131 @@ async function observeProgressiveNavigation(home, root, files, workspace) {
   return receipt
 }
 
+async function observeHomeLayout({ page, nativeInput, root, name, file }) {
+  const home = page.getByRole('region', { exact: true, name: 'Home' })
+  const sidebar = home.getByRole('complementary', { exact: true, name: 'Workspace navigation' })
+  const browser = home.locator('.project-browser')
+  const inspector = home.getByRole('complementary', { exact: true, name: 'Project inspector' })
+  const preview = inspector.getByRole('img', { exact: true, name: 'Project preview canvas' })
+  const search = home.getByRole('textbox', { exact: true, name: 'Search projects' })
+  const sideways = home.locator('.home-shell-split > .n-split__resize-trigger-wrapper')
+  const inward = home.locator('.home-content-split > .n-split__resize-trigger-wrapper')
+  const collapse = inspector.getByRole('button', { exact: true, name: 'Collapse inspector' })
+  const expand = inspector.getByRole('button', { exact: true, name: 'Expand inspector' })
+  const view = (mode) => home.getByRole('button', { exact: true, name: `${mode} view` })
+  const row = (mode) =>
+    home
+      .getByRole('list', { exact: true, name: `Project ${mode.toLowerCase()}` })
+      .getByRole('button', { exact: true, name: `Select ${file.title}` })
+
+  async function panels() {
+    const boxes = await Promise.all([sidebar, browser, inspector].map((pane) => pane.boundingBox()))
+    assert.ok(boxes.every(Boolean), 'All three Home panels must be laid out.')
+    const [navigation, projects, details] = boxes.map(({ width }) => width)
+    return { navigation, projects, details }
+  }
+
+  async function drag(handle, distance) {
+    const rect = await handle.boundingBox()
+    assert.ok(rect && rect.width > 0 && rect.height > 0, 'Expected a usable Home divider.')
+    const x = rect.x + rect.width / 2
+    const y = rect.y + Math.min(rect.height / 2, 100)
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    try {
+      await page.mouse.move(x + distance, y, { steps: 8 })
+    } finally {
+      await page.mouse.up()
+    }
+    await framePair(page)
+  }
+
+  async function assertSelected(mode, source) {
+    await expect(view(mode)).toHaveAttribute('aria-pressed', 'true')
+    await expect(row(mode)).toHaveAttribute('aria-pressed', 'true')
+    await expect(preview).toHaveAttribute('data-preview-state', 'ready')
+    await expect(preview).toHaveAttribute('data-preview-url', source)
+  }
+
+  async function assertVisibleFocus(action) {
+    await expect(action).toBeFocused()
+    await expect(action).toHaveCSS('outline-style', 'solid')
+    await expect(action).toHaveCSS('outline-width', '2px')
+  }
+
+  const source = await preview.getAttribute('data-preview-url')
+  assert.ok(source?.startsWith(`igs-preview://merged/${file.id}/`))
+  const observations = []
+  for (const [width, height] of [
+    [900, 620],
+    [1440, 900],
+  ]) {
+    if (width !== 900) await nativeInput.resize(width, height)
+    const viewport = await page.evaluate(() => [innerWidth, innerHeight, devicePixelRatio])
+    assert.deepEqual(viewport, [width, height, 1])
+    assert.equal(await home.evaluate((element) => element.scrollWidth <= element.clientWidth), true)
+    await expect(search).toHaveValue(file.title)
+    await expect(search).toBeInViewport({ ratio: 1 })
+    await assertSelected('Grid', source)
+    await view('List').click()
+    await assertSelected('List', source)
+    await view('Grid').click()
+    await assertSelected('Grid', source)
+
+    const before = await panels()
+    await drag(sideways, before.navigation > 280 ? -36 : 36)
+    const sidebarAfter = await panels()
+    assert.ok(Math.abs(sidebarAfter.navigation - before.navigation) > 12)
+    await drag(inward, sidebarAfter.details > 330 ? 36 : -36)
+    const expanded = await panels()
+    assert.ok(Math.abs(expanded.details - sidebarAfter.details) > 12)
+    assert.ok(expanded.navigation >= 209 && expanded.navigation <= 361)
+    assert.ok(expanded.details >= 259 && expanded.details <= 441)
+    assert.ok(expanded.projects >= 279)
+    await assertSelected('Grid', source)
+
+    await view('List').click()
+    for (let tabs = 0; tabs < 16; tabs++) {
+      await nativeInput.press('Tab', 'reach-inspector-collapse')
+      if (await collapse.evaluate((button) => button === document.activeElement)) break
+    }
+    await assertVisibleFocus(collapse)
+    await nativeInput.press('Return', 'collapse-inspector')
+    await assertVisibleFocus(expand)
+    await expect(row('List')).toHaveAttribute('aria-pressed', 'true')
+    await expect(preview).toHaveCount(0)
+    await framePair(page)
+    const collapsed = await panels()
+    assert.ok(Math.abs(collapsed.details - 44) < 2)
+    assert.ok(collapsed.projects > expanded.projects + expanded.details - 47)
+    await expect(inward).toHaveCount(0)
+    const collapsedScreenshot = `${name}-${width}x${height}-inspector-collapsed.png`
+    await page.screenshot({ path: path.join(root, collapsedScreenshot) })
+
+    await nativeInput.press('Return', 'expand-inspector')
+    await assertVisibleFocus(collapse)
+    await assertSelected('List', source)
+    await framePair(page)
+    const restored = await panels()
+    assert.ok(Math.abs(restored.details - expanded.details) < 3)
+    const expandedScreenshot = `${name}-${width}x${height}-inspector-expanded.png`
+    await page.screenshot({ path: path.join(root, expandedScreenshot) })
+    await view('Grid').click()
+    await assertSelected('Grid', source)
+    observations.push({
+      viewport,
+      before,
+      sidebarAfter,
+      expanded,
+      collapsed,
+      restored,
+      collapsedScreenshot,
+      expandedScreenshot,
+    })
+  }
+  return { selectedProject: { id: file.id, title: file.title, source }, observations }
+}
+
 async function measureHome(
   state,
   root,
@@ -819,6 +944,7 @@ async function measureHome(
   thumbnailCheck,
   progressiveSearch,
   progressiveWorkspace,
+  layoutViewports,
 ) {
   const { page } = state
   const visibleAt = state.homeVisibleAt ?? performance.now()
@@ -1028,14 +1154,18 @@ async function measureHome(
   }
 
   const homeTab = page.getByRole('tab', { exact: true, name: 'Home' })
+  const viewportLayout = layoutViewports
+    ? await observeHomeLayout({ page, nativeInput, root, name: state.name, file: files.at(-1) })
+    : undefined
   await expect(homeTab).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByRole('tab')).toHaveCount(1)
-  await page.screenshot({ path: path.join(root, `${state.name}-home.png`) })
+  if (!viewportLayout) await page.screenshot({ path: path.join(root, `${state.name}-home.png`) })
 
   return {
     ...(cardThumbnails && { cardThumbnails }),
     ...(progressiveSearchResult && { progressiveSearch: progressiveSearchResult }),
     ...(progressiveNavigationResult && { progressiveNavigation: progressiveNavigationResult }),
+    ...(viewportLayout && { viewportLayout }),
     checks: {
       cardCount: count,
       cardNamesMatch: true,
@@ -1197,6 +1327,25 @@ export async function runPackagedHomeScale({
   const progressiveSearch = process.env.IMAGEGEN_HOME_SCALE_PROGRESSIVE_SEARCH
   const progressiveNavigation = process.env.IMAGEGEN_HOME_SCALE_PROGRESSIVE_NAVIGATION
   const cpuPhases = process.env.IMAGEGEN_HOME_SCALE_CPU_PHASES
+  const layoutViewports = process.env.IMAGEGEN_HOME_SCALE_LAYOUT_VIEWPORTS
+  assert.ok(
+    layoutViewports === undefined ||
+      (layoutViewports === '1' &&
+        countArgument === '32' &&
+        process.env.IMAGEGEN_HOME_SCALE_SOFTWARE === '1' &&
+        [
+          profile,
+          thumbnailTiming,
+          earlyPreview,
+          earlyOpen,
+          progressiveSearch,
+          progressiveNavigation,
+          cpuPhases,
+          process.env.IMAGEGEN_HOME_SCALE_REFRESH_CONTROL,
+          process.env.IMAGEGEN_HOME_MAIN_PROFILE_DIRECTORY,
+        ].every((mode) => mode === undefined)),
+    'Use the Home layout check only with the ordinary 32-Project software-rendered AppImage fixture.',
+  )
   assert.ok(
     cpuPhases === undefined ||
       (cpuPhases === '1' &&
@@ -1434,6 +1583,7 @@ export async function runPackagedHomeScale({
               : undefined,
             progressiveSearch === '1' && name === 'first-index',
             progressiveNavigation === '1' && name === 'first-index' ? workspaces[0] : undefined,
+            layoutViewports === '1',
           )
       if (linked && !openDuringDiscovery) {
         measured.navigation = await measureWorkspaceNavigation(state, root, workspaces, files)
@@ -1516,6 +1666,10 @@ export async function runPackagedHomeScale({
         'Exact rendered card names followed by two renderer frames, before native resize',
       interactions:
         'Before Playwright action to expected UI and two renderer frames in the same driver clock',
+      ...(layoutViewports && {
+        viewportLayout:
+          'Native window sizes, pointer dividers, and trusted KWin Tab and Enter across Grid/List and selected Inspector collapse/expand after the measured interactions.',
+      }),
       ...(thumbnailTiming && {
         layeredThumbnails:
           'First observed decoded viewport image with exact URL digest, and later wheel-to-decoded viewport image plus two frames. The tail screenshot and its pixel check are outside the timing interval.',

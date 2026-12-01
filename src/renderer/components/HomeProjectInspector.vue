@@ -282,6 +282,11 @@ function timestamp(value: string | null | undefined) {
   padding: 6px;
 }
 
+.inspector-toggle :deep(.n-button:focus-visible) {
+  outline: 2px solid var(--app-text);
+  outline-offset: -2px;
+}
+
 .inspector-scroll {
   display: flex;
   flex-direction: column;

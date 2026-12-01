@@ -1092,6 +1092,57 @@ test('Home rescan diagnoses corrupt and missing files without inventing Project 
   }
 })
 
+test('Home checks both identity tables at each live boundary and refuses a partial schema mid-scan', async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'igs-index-identity-schema-'))
+  const database = openAppDatabase(directory, migrations)
+  try {
+    const index = new ProjectIndexRepository(database.db)
+    const workspace = await index.ensureDefaultWorkspace(directory)
+    const originals = new Map<string, Buffer>()
+    for (const name of ['First', 'Second']) {
+      const filePath = path.join(workspace.directoryPath, `${name}.igs`)
+      await ProjectSession.create(filePath, name, {
+        placeholdersDir,
+        scratchDir: path.join(directory, 'scratch'),
+      })
+      originals.set(filePath, await readFile(filePath))
+    }
+    let checks = 0
+    const prepare = Database.prototype.prepare
+    t.mock.method(Database.prototype, 'prepare', function (this: Database.Database, query: string) {
+      if (this.name === database.filePath && query.includes(' FROM sqlite_master ')) {
+        checks++
+      }
+      return prepare.call(this, query)
+    })
+    const published: string[] = []
+    await assert.rejects(
+      index.scanWorkspace(workspace.id, async (project) => {
+        published.push(project.localProjectKey)
+        // After the first verified archive, make only the second live boundary see damage.
+        await database.db.schema.dropTable('project_identity_retired_key').execute()
+      }),
+      {
+        code: 'PROJECT_PATH_UNAVAILABLE',
+        message: 'The authoritative Project identity tables are incomplete.',
+      },
+    )
+    assert.equal(published.length, 1)
+    const rows = await index.listProjects(workspace.id)
+    assert.deepEqual(
+      rows.map((row) => [row.localProjectKey, row.fileHealth]),
+      [[published[0], 'ready']],
+    )
+    for (const [filePath, bytes] of originals) {
+      assert.deepEqual(await readFile(filePath), bytes)
+    }
+    assert.equal(checks, 3)
+  } finally {
+    await database.close()
+    await rm(directory, { force: true, recursive: true })
+  }
+})
+
 test('a project cannot be indexed under a workspace containing a different file path', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'igs-index-scope-'))
   const database = openAppDatabase(directory, migrations)

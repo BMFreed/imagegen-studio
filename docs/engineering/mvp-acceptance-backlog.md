@@ -23,7 +23,11 @@ The wall-star criterion also failed in InvokeAI with an empty negative
 at both tested denoising strengths.
 Explicit Refresh and indexed restart passed local
 256-project checks. Early selection, preview and Open also passed with
-one workspace. Broader complete-discovery performance remains open in step 2.
+one workspace. Step 2 still needs an agreed complete-discovery time
+target on a named reference host. One busy-host attempt reached 160
+indexed rows at the 60-second interaction deadline. The quieter retry
+completed all 256 cards in 13.58 seconds from Home on first launch and
+5.54 seconds on indexed restart.
 Per-stage CPU accounting on this Ryzen host places most of the first-scan
 work in Electron Main. The sampled Main stacks distinguish archive and PNG
 validation, reader/witness work and the SQLite driver. Native keyboard
@@ -436,6 +440,18 @@ environment and remaining limits, and update the current stage and next run.
         index write attempts in place. The scan includes 1,024 checks
         of SQLite table names in either case.
         [Home SQL counts](./phase-5-packaged-home-scale-research.md#sqlite-statement-counts-inside-the-home-scan)
+  - [x] Consolidated each pair of identity table lookups into one live
+        schema read. Home still refuses a partial schema between files.
+        Both layered 256-Project AppImage lifetimes recorded 512 schema
+        queries and preserved the archive and index identities. The
+        earlier run recorded 1,024 schema queries per lifetime.
+        [Live identity schema reads](./phase-5-packaged-home-scale-research.md#read-both-identity-table-names-in-one-sqlite-statement)
+  - [x] On the stock AppImage at 900×620 and 1440×900, both pane
+        dividers move, Grid/List keeps the selected Project, and
+        keyboard collapse/expand keeps the same preview and visible
+        focus on the Inspector toggle. A focus oracle failed on the
+        earlier build and passed after the 2 px inset outline was added.
+        [Home layout and Inspector focus](./phase-5-packaged-home-scale-research.md#native-home-layout-and-inspector-keyboard-focus)
 - [ ] **3. Finish interrupted application-update recovery.** Saving and
       launching a signed recovery copy and applying the next signed update from
       that path already passed locally. Manual archive procedures for

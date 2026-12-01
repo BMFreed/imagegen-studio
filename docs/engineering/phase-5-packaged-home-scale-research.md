@@ -2327,3 +2327,114 @@ raw scan profiles, source maps, SQLite files and one representative `.igs`
 each. The summary reproduced byte for byte from the retained files.
 The temporary AppImages, full fixture sets and scratch paths were
 released after audit.
+
+### Read both identity table names in one SQLite statement
+
+InvokeAI `64ff2c600f04d220e470fdaeec570bd402af42a7` reads the live table
+names once at the current decision boundary. The fresh source check
+covered `invokeai/app/services/shared/database/copy.py::copy_rows` and
+the `copy` command in `invokeai/app/util/database_copy.py`, as well as
+`startup.py::open_copy_target` in the same database package. The board
+roles migration in
+`invokeai/app/services/shared/sqlite_migrator/migrations/migration_2026_10_10_board_roles.py`
+also uses one set of names to test the presence of two specific tables.
+The Projects list in `invokeai/app/api/routers/projects.py`,
+`services/project_records/project_records_default.py` and
+`services/shared/database/queries/projects.py` under `invokeai/app`
+reads managed summaries. It has no counterpart to validating a local
+`.igs` path, publishing its identity and resuming an async directory scan.
+
+Studio now selects the two exact names from `sqlite_master` in one
+statement each time the registry checks the schema. It validates the
+names before a key transaction and again before publishing the registry
+snapshot. A partial schema or a migration 0028 record with missing
+tables still fails closed. A database from before 0028 without either
+table still derives the historical path key. Each check reads the live
+schema independently.
+
+The real Home scan control removes the retired-key table immediately
+after the first archive is indexed. The next archive produces
+`PROJECT_PATH_UNAVAILABLE`. The first index row stays ready and both
+`.igs` files retain their exact bytes. The old implementation passed
+these safety assertions and failed the count with six checks instead
+of three. The new implementation passed the same test. In an isolated
+source copy, omitting the migration 0028 marker guard failed the cold
+bootstrap test when both tables were missing. Restoring the guard
+passed the identical test.
+
+The first packaged 256-Project attempt (`20261201-r3`) used a scope
+name outside the profiler guard. It closed normally before recording a
+scan. The corrected `20261201-r4` run reached the scan. Its 60-second
+complete-list assertion observed 60 cards, then timed out while other
+desktop work was competing for CPU. SQLite contained 160 ready rows at
+normal close. The independent partial readback verified those rows
+against the projects, the AppImage and both Main bundles, all 256 `.igs`
+archives, all 30 migration hashes, integrity and the absence of a WAL
+after close. A complete scan profile and indexed restart at this scale
+remain open for the change. The two failures and their bounded process
+exits are recorded with their separate run receipts.
+
+A separate run (`20261201-r6`) finished first indexing and indexed
+restart on the 32-Project fixture. Each scan checked `sqlite_master`
+64 times, two checks per Project, and attempted 582 and 581 SQL
+commands respectively. The one difference was the first scan's
+metadata insert. The independent readback verified all 32 archives,
+their exact ready rows and archive witnesses, 30 migrations and both
+normal closes.
+
+When host load dropped, `20261201-r10` reused the exact instrumented
+AppImage and repeated the full 256-Project test with the same scope
+limits. Both lifetimes completed and closed normally. Each scan made
+512 `sqlite_master` queries, down from 1,024 in the prior 256-Project
+measurement. Total attempts were 4,618 fresh and 4,613 indexed. The
+count for every other SQL label matched the corresponding earlier
+scan. The time from Home to all cards was 13.58 s fresh and 5.54 s
+indexed on the test Ryzen 5 7600X. An independent audit matched all
+256 `.igs` archives and their archive witnesses to the closed SQLite
+index, verified 30 migrations and checked the two physical exits.
+The audit matched content member hashes to the earlier fixture.
+Whole ZIP hashes differed between runs.
+The count comparison establishes the SQL reduction. A repeatable
+wall-time improvement and the product response-time target remain
+open.
+
+### Native Home layout and Inspector keyboard focus
+
+`IMAGEGEN_HOME_SCALE_LAYOUT_VIEWPORTS=1` extends the existing small
+stock AppImage smoke. It uses the real private KDE window at 900×620
+and 1440×900. On both a fresh profile and an indexed restart, Grid/List
+kept the selected Project and exact saved preview address. Moving each
+divider by pointer changed its pane width by 36 px. Trusted Tab and
+Enter reached and toggled the Inspector. The collapsed pane measured
+44 px and dropped the preview and divider. Expanding restored the
+previous pane width and selected preview.
+
+The first successful geometry run (`20261201-r7`) also showed the
+focus affordance. At the narrow size the native keyboard focus state
+had only the default gray button fill. On the same stock AppImage
+the new focus oracle reached the button by Tab and failed on its
+computed `outline-style: none` (`20261201-r8`). The Home Inspector
+toggle now uses the same 2 px inset outline with `--app-text` as the
+Home project selection. The rule is scoped to the Inspector's button.
+
+The rebuilt stock AppImage (`20261201-r9`) passed the same assertions
+at the same two sizes on fresh and indexed launch, with two normal
+exits. It matched every stock asset pinned by the packager, including
+the previous candidate's Main and preload bytes. The screenshots
+confirm the outline in both Inspector states. At the sampled left
+edge, the earlier focused fill measured 1.31–1.38:1 against the
+adjacent pane. The outline measured 12.56–13.72:1 against the pane
+and 9.85–10.62:1 against the button fill across eight captures. These
+are aligned pixel samples of this toggle. At 900×620 the panel has
+vertical scrolling and the tooltip can cover part of the title
+while it is visible.
+
+The focused registry, database, Home, relocation and Trash run passed
+216 tests. The final bootstrap rerun, typecheck, app build, scoped
+lint and format checks passed. The owner `20261201-schema-batch` under
+`runs/packaged-home-scale` contains the SQL comparison, independent
+readbacks, focus pixel samples and package proofs. The case receipts
+preserve the scan profiles, actual screenshots, SQLite copies,
+normal exits and the representative archive for each exercised lane.
+Disposable AppImages, full fixture sets and scratch paths were
+released after readback and physical exit.

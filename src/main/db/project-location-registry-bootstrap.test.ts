@@ -10,7 +10,10 @@ import {
   localProjectRecoveryKey,
   rawPathDerivedProjectRecoveryKey,
 } from '../projects/project-identity.js'
-import { refreshProjectLocationRegistry } from '../projects/project-location-registry.js'
+import {
+  ensureProjectLocationIdentity,
+  refreshProjectLocationRegistry,
+} from '../projects/project-location-registry.js'
 import { openAppDatabase } from './database.js'
 
 const migrations = path.resolve('src/main/db/migrations')
@@ -137,6 +140,10 @@ test('historical migration checkout through0027 bootstraps without an identity t
     assert.equal(localProjectRecoveryKey(file), rawPathDerivedProjectRecoveryKey(file))
     refreshProjectLocationRegistry(owner.db)
     assert.equal(localProjectRecoveryKey(file), rawPathDerivedProjectRecoveryKey(file))
+    assert.equal(
+      await ensureProjectLocationIdentity(owner.db, file, randomUUID()),
+      rawPathDerivedProjectRecoveryKey(file),
+    )
   } finally {
     await owner?.close()
     await rm(root, { force: true, recursive: true })
@@ -221,6 +228,30 @@ test('an installed0028 identity table cannot silently disappear into legacy hash
   }
 })
 
+test('cold bootstrap refuses the absence of both identity tables after migration 0028', async () => {
+  const root = await temporaryRoot()
+  const owner = openAppDatabase(root, migrations)
+  let reopened: ReturnType<typeof openAppDatabase> | undefined
+  try {
+    await owner.db.schema.dropTable('project_identity_binding').execute()
+    await owner.db.schema.dropTable('project_identity_retired_key').execute()
+    await owner.close()
+    assert.throws(
+      () => {
+        reopened = openAppDatabase(root, migrations)
+      },
+      {
+        code: 'PROJECT_PATH_UNAVAILABLE',
+        message: 'The authoritative Project identity tables are incomplete.',
+      },
+    )
+  } finally {
+    await reopened?.close()
+    await owner.close()
+    await rm(root, { force: true, recursive: true })
+  }
+})
+
 test('retired key reservations survive cold reopen and secondary close alongside fresh active ownership', async () => {
   const root = await temporaryRoot()
   const file = path.join(root, 'deleted.igs')
@@ -240,8 +271,6 @@ test('retired key reservations survive cold reopen and secondary close alongside
     second = openAppDatabase(root, migrations)
     await owner.close()
     assert.throws(() => localProjectRecoveryKey(file), { code: 'PROJECT_PATH_UNAVAILABLE' })
-    const { ensureProjectLocationIdentity } =
-      await import('../projects/project-location-registry.js')
     const replacement = await ensureProjectLocationIdentity(second.db, file, randomUUID())
     assert.notEqual(replacement, retired)
     assert.equal(localProjectRecoveryKey(file), replacement)

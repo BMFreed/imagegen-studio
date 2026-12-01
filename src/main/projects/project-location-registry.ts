@@ -265,15 +265,13 @@ function requireOwner(db: Kysely<DB>): Owner {
   }
   return owner
 }
-function tableExists(sqlite: Database.Database, name: string): boolean {
-  return (
-    sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !==
-    undefined
-  )
-}
 function hasIdentityTables(sqlite: Database.Database): boolean {
-  const bindings = tableExists(sqlite, 'project_identity_binding')
-  const retired = tableExists(sqlite, 'project_identity_retired_key')
+  const names = sqlite
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (?, ?)")
+    .pluck()
+    .all('project_identity_binding', 'project_identity_retired_key')
+  const bindings = names.includes('project_identity_binding')
+  const retired = names.includes('project_identity_retired_key')
   if (bindings && retired) {
     return true
   }
