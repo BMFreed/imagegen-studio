@@ -199,6 +199,51 @@ systemd-run --user --wait --pipe --collect --working-directory="$PWD" \
   src/main/application-updates/application-update-staging-integration.test.ts
 ```
 
+### Fixture-enabled runtime preflight
+
+All 66 fixture-disabled titles above appear as explicit passes in the
+retained Stage 2 runtime opt-in run at
+`runs/candidate-regression/20261201-stage2-repair/opt-in-attempts/99150cb1ae`.
+That run recorded 295 passes and zero skips. The shell and service exited
+zero, and the recorded cgroup had cleared. The two suites overlap, so use
+the 66 matching titles to account for the missing cases in the baseline.
+Report the two suites' totals separately.
+
+A read-only reconciliation matched all 66 titles and 846 retained source
+pins against `e158b92b`. The single changed project-result test was outside
+the opt-in partition. The exact pass titles and receipt digests are in
+`runs/release-preflight/20261201-opt-in-reconciliation-r1`.
+[Stage 2 execution](./phase-5-packaged-home-scale-research.md#application-regression-for-the-local-stage)
+
+For a fresh fixture-enabled preflight, use a short owned `TMPDIR` under the
+artifact root. Set `config_snapshot` to an owned copy of the exact 17 files
+listed in `PINNED_RUNTIME_CONFIG_FILES`. The retained `fixture-pins.json`
+names the reusable configuration source. Set `lama_asset` to the canonical
+regular file matching the pinned LaMa digest and size. Provide the paths as
+explicit fixture inputs. The tests use their own disposable profile and
+publish a private copy of LaMa. Record normal physical exit before disposing
+of test scratch. [Config pins](../../src/main/runtime/runtime-release.ts) · [LaMa pins](../../src/main/runtime/lama-manifest.ts)
+
+```sh
+systemd-run --user --wait --pipe --collect --working-directory="$PWD" \
+  --setenv=PATH="$PATH" --setenv=TMPDIR="$owned_tmp" \
+  --setenv=IGS_RUNTIME_RELEASE_CONFIG_FIXTURE="$config_snapshot" \
+  --setenv=IGS_ENGINE_LAMA_FIXTURE="$lama_asset" \
+  --setenv=IGS_RUNTIME_HOST_ACTUAL=1 \
+  --property=MemoryMax=4G --property=MemorySwapMax=0 --property=RuntimeMaxSec=600s \
+  pnpm exec tsx --test --test-concurrency=2 --test-reporter=tap \
+  src/main/runtime/offline-runtime-assembly.test.ts \
+  src/main/runtime/runtime-installation-manager.test.ts \
+  src/main/runtime/runtime-release.test.ts \
+  src/main/runtime/runtime-release-extraction.test.ts \
+  src/main/runtime/runtime-release-transport.test.ts
+```
+
+This evidence includes actual host inspection, signed inventory verification
+and real pinned LaMa publication, reuse and Repair. Assembly, download and
+worker execution use controlled test ports. The reference-machine recipe
+requires a host that passes the signed fixture admission checks.
+
 The shipping Setup and Update paths require their configured origins and public
 trust. The clean-host and admission boundary rows require access to suitable
 hosts and the selected shipping artifacts. Final release acceptance depends on

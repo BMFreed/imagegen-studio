@@ -154,6 +154,18 @@ controller, server and listener had exited. The cgroup reached the
 retention reclaimed 10,579,968 allocated bytes. The run is
 `runs/invoke-regional-reference-two-icons/20261201-r1`.
 
+A follow-up source comparison verified the pinned installed 6.14.3 and current
+`64ff2c60` files. Six method bodies match exactly as parsed ASTs. They cover
+`IPAdapterInvocation.invoke`, `DenoiseLatentsInvocation` noise preparation,
+mask preprocessing and both IP adapter preparation methods, and
+`InvokeAIDiffuserComponent.do_unet_step`. The installed native result and
+this source comparison are separate evidence. The two retained cards are
+square and opaque, with the subject centered. The review found no basis for
+a crop-loss retry and no change in these methods that would justify rerunning
+the same native graph. Increasing weight or using another adapter method
+would change Studio's fixed reference contract. The exact source receipt is
+in `runs/invoke-regional-reference-two-icons/20261201-source-parity-r1`.
+
 ## Smart Inpaint
 
 The ordinary Anima tabletop candidate is available from the saved private
