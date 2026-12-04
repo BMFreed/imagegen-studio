@@ -30,6 +30,7 @@ import {
 } from './engine-installation-review.js'
 import {
   type CapturedMetadataEngineInstallation,
+  ENGINE_RUNTIME_TRANSPORT_ARTIFACT_ID,
   type EngineMetadataInstallationBackend,
   reviewEngineMetadataInstallation,
 } from './engine-metadata-installation.js'
@@ -601,6 +602,9 @@ export class RuntimeManager {
           trustedKeys: Object.freeze({ ...supplied.trustedKeys }),
         })
         release = await verifyRuntimeRelease(selection)
+        if (release.manifest.schemaVersion === 2) {
+          return this.installationUnavailable()
+        }
         pointerSha256 = await new RuntimeInstallationController(this.roots).readPointerSha256()
         engine = engineBackend
           ? await reviewEngineInstallation(selection, engineBackend)
@@ -1504,7 +1508,7 @@ export class RuntimeManager {
           telemetryOwner = scope
           let runtimeTransferOpen = true
           const total = captured.metadata.plan.artifacts.find(
-            (artifact) => artifact.kind === 'runtime',
+            (artifact) => artifact.id === ENGINE_RUNTIME_TRANSPORT_ARTIFACT_ID,
           )!.sizeBytes
           try {
             const prepared = await captured.metadata.prepareRelease(
@@ -1587,6 +1591,7 @@ export class RuntimeManager {
             telemetryOwner = scope
             try {
               return await (this.installationBackend!.assemble ?? assembleOfflineRuntime)({
+                allowNetwork: captured.metadata?.manifest.schemaVersion === 2,
                 onStage: (stage) => {
                   if (telemetryOwner === scope) {
                     this.recordInstallationStage(

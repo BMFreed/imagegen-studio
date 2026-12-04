@@ -98,7 +98,7 @@ test('real CLI refuses unsafe or invalid private-key input without printing its 
 })
 
 test(
-  'the publisher CLI signs the exact prepared inventory and refuses changed wheel bytes',
+  'the publisher CLI signs exact offline and PyPI inventories and refuses changed inputs',
   {
     skip: !configFixture,
   },
@@ -230,13 +230,12 @@ test(
     assert.equal(verified.runtimeManifest.files.length, 21)
     assert.equal(verified.runtimeManifest.host.glibcMinimum, '2.34')
     assert.equal(verified.runtimeManifest.releaseId, 'publisher-fixture')
-    assert.deepEqual(verified.runtimeManifest.wheels, [
-      Object.fromEntries(
-        Object.entries({ ...wheel, path: `wheels/${wheelName}` }).filter(
-          ([name]) => name !== 'filename',
-        ),
+    const workerFields = Object.fromEntries(
+      Object.entries({ ...wheel, path: `wheels/${wheelName}` }).filter(
+        ([name]) => name !== 'filename',
       ),
-    ])
+    )
+    assert.deepEqual(verified.runtimeManifest.wheels, [workerFields])
     const changed = Buffer.from(wheelBytes)
     changed[0] ^= 1
     await fs.writeFile(path.join(payload, 'wheels', wheelName), changed)
@@ -260,5 +259,95 @@ test(
       return true
     })
     await assert.rejects(fs.lstat(refused), { code: 'ENOENT' })
+
+    const external = {
+      filename: 'annotated_doc-0.0.5-py3-none-any.whl',
+      distribution: 'annotated-doc',
+      version: '0.0.5',
+      sha256: '117bac03a25ede5df5440e855b32d556049ca169ead221505badf432fed4b101',
+      sizeBytes: 5302,
+    }
+    const externalPath = `wheels/${external.filename}`
+    const lockedUrl = `https://files.pythonhosted.org/packages/3e/30/e900b21425a860e195f32e37657aa1f7c7f2b1bfb26f03ca209b90933c06/${external.filename}`
+    async function writeOnlineInputs(url) {
+      const totalWheelBytes = wheel.sizeBytes + external.sizeBytes
+      const updatedPlan = Buffer.from(
+        JSON.stringify({
+          ...plan,
+          totalWheelBytes,
+          externalWheelBytes: external.sizeBytes,
+          requirements: `annotated-doc==0.0.5 --hash=sha256:${external.sha256}\n${requirements}`,
+          wheels: [...plan.wheels, { ...external, path: externalPath, url }],
+        }),
+      )
+      await Promise.all([
+        fs.writeFile(path.join(root, 'wheelhouse-plan.json'), updatedPlan),
+        fs.writeFile(
+          path.join(root, 'wheelhouse-verification.json'),
+          JSON.stringify({
+            ...verification,
+            totalWheelBytes,
+            planSha256: sha256(updatedPlan),
+            wheelCount: 2,
+            wheels: [wheel, external],
+            dependencyCheck: { ...verification.dependencyCheck, packageCount: 2 },
+          }),
+        ),
+        fs.writeFile(
+          path.join(payload, 'requirements.txt'),
+          `annotated-doc @ ${url} --hash=sha256:${external.sha256}\n${requirements}`,
+        ),
+      ])
+    }
+    await fs.writeFile(path.join(payload, 'wheels', wheelName), wheelBytes)
+    await fs.writeFile(
+      path.join(root, 'settings.json'),
+      JSON.stringify({ ...settings, wheelDelivery: 'pypi' }),
+    )
+    await writeOnlineInputs(lockedUrl)
+    const onlineOutput = path.join(root, 'online')
+    await run(onlineOutput)
+    const online = await verifyRuntimeTransport({
+      directory: onlineOutput,
+      appVersion: '0.2.0',
+      trustedKeys,
+    })
+    assert.equal(online.runtimeManifest.schemaVersion, 2)
+    assert.deepEqual(online.runtimeManifest.wheels, [
+      workerFields,
+      {
+        path: externalPath,
+        distribution: external.distribution,
+        version: external.version,
+        sha256: external.sha256,
+        sizeBytes: external.sizeBytes,
+        url: lockedUrl,
+      },
+    ])
+    assert.deepEqual(
+      online.runtimeManifest.files.filter(({ path }) => path.startsWith('wheels/')),
+      verified.runtimeManifest.files.filter(({ path }) => path.startsWith('wheels/')),
+    )
+
+    await fs.writeFile(path.join(payload, externalPath), 'must never enter the bootstrap')
+    await assert.rejects(run(refused), (error) => {
+      assert.equal(error.code, 1)
+      assert.match(JSON.parse(error.stderr).message, /Unexpected runtime payload entry/)
+      return true
+    })
+    await assert.rejects(fs.lstat(refused), { code: 'ENOENT' })
+    await fs.unlink(path.join(payload, externalPath))
+
+    // Both evidence digests agree with each other, yet the source disagrees with uv.lock.
+    await writeOnlineInputs(lockedUrl.replace('/3e/30/', '/3e/31/'))
+    await assert.rejects(run(refused), (error) => {
+      assert.equal(error.code, 1)
+      assert.match(JSON.parse(error.stderr).message, /differs from its locked PyPI artifact/)
+      return true
+    })
+    await assert.rejects(fs.lstat(refused), { code: 'ENOENT' })
+    await writeOnlineInputs(lockedUrl)
+    const restored = JSON.parse((await run(refused)).stdout)
+    assert.deepEqual(restored.manifest, online.manifest)
   },
 )

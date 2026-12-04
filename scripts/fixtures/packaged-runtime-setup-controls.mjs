@@ -31,7 +31,7 @@ import {
   waitForRuntimeSetupProgress,
 } from './packaged-runtime-setup-ui.mjs'
 
-const archiveBytes = 3_218_614_866
+const legacyArchiveBytes = 3_218_614_866
 const lamaBytes = 205_669_692
 const runtimeFloor = 20 * 1024 ** 3
 const cancelPrefixBytes = 1024 ** 2
@@ -201,12 +201,16 @@ async function absentSlots(runtime, seededPointer = null) {
   }
 }
 
-function expectedReview(transport) {
+function expectedReview(transport, manifest) {
   assert.equal(transport.appVersion, appVersion)
   assert.equal(typeof transport.releaseId, 'string')
+  const wheelBytes = manifest.wheels.reduce(
+    (total, wheel) => total + (wheel.url ? wheel.sizeBytes : 0),
+    0,
+  )
   return {
     releaseId: transport.releaseId,
-    downloadBytes: archiveBytes + lamaBytes,
+    downloadBytes: transport.artifact.sizeBytes + wheelBytes + lamaBytes,
     runtimeRequiredFreeBytes: runtimeFloor,
     runtimeCached: false,
     outpaintInfillReused: false,
@@ -307,13 +311,25 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
     signedManifest(inputs.transportEnvelope),
     signedManifest(inputs.runtimeEnvelope),
   ])
-  assert.equal(inputs.archive.sizeBytes, archiveBytes)
+  const archiveBytes = inputs.archive.sizeBytes
+  if (manifest.schemaVersion === 2) {
+    assert.ok(
+      mode === 'review-keyboard' || mode === 'success' || mode === 'rollback',
+      'A signed bootstrap requires the review or lifecycle case.',
+    )
+    assert.ok(archiveBytes > 0 && archiveBytes < 2 * 1024 ** 3)
+  } else {
+    assert.equal(manifest.schemaVersion, 1)
+    assert.equal(archiveBytes, legacyArchiveBytes)
+  }
   assert.equal(inputs.lama.sizeBytes, lamaBytes)
   assert.equal(transport.artifact.sizeBytes, archiveBytes)
   assert.equal(transport.artifact.sha256, inputs.archive.sha256)
   assert.equal(transport.runtimeEnvelopeSha256, inputs.runtimeEnvelope.sha256)
   assert.equal(transport.entryCount, manifest.files.length)
   assert.equal(manifest.requiredFreeBytes, runtimeFloor)
+  assert.equal(transport.appVersion, appVersion)
+  assert.equal(manifest.appVersion, appVersion)
 
   let seededPointer = null
   if (mode === 'review-repair-keyboard' || cancelRepairKeyboard) {
@@ -528,7 +544,7 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
         assert.equal(initialStatus.kind, 'not-installed')
       }
       await absentSlots(runtime, seededPointer)
-      const review = expectedReview(transport)
+      const review = expectedReview(transport, manifest)
       const noConsentWrites = async () => {
         assert.deepEqual(requests, [])
         assert.equal((await getRuntimeSetupProgress(page)).operation, null)

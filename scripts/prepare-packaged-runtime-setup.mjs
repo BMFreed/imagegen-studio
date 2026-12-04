@@ -13,14 +13,16 @@ import { build as bundle } from 'esbuild'
 const require = createRequire(import.meta.url)
 const repo = path.dirname(import.meta.dirname)
 const artifactRoot = path.join(os.homedir(), '.codex/artifacts/imagegen-studio')
-const [run, ...rest] = process.argv.slice(2)
-assert.ok(run && rest.length === 0)
+const args = process.argv.slice(2)
+assert.ok(
+  args.length === 1 || args.length === 3,
+  'Expected the run directory and optionally the signed bootstrap directory and public keyring.',
+)
+const [run, bootstrap, bootstrapKeys] = args
 assert.equal(await realpath(run), run)
 assert.equal(path.dirname(run), path.join(artifactRoot, 'runs/packaged-runtime-setup'))
 assert.equal((await lstat(run)).uid, process.getuid())
 
-const payloads = path.join(run, 'package-work')
-await mkdir(payloads, { mode: 0o700 })
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex')
 async function pin(file, expected) {
   const stat = await lstat(file)
@@ -31,6 +33,15 @@ async function pin(file, expected) {
   const observed = hash.digest('hex')
   if (expected !== undefined) assert.equal(observed, expected, file)
   return { path: file, sha256: observed, sizeBytes: stat.size }
+}
+
+async function assertOwnedInput(filename, directory) {
+  const relative = path.relative(artifactRoot, filename)
+  assert.ok(relative && relative !== '..' && !relative.startsWith(`..${path.sep}`))
+  assert.equal(await realpath(filename), filename)
+  const info = await lstat(filename)
+  assert.ok(directory ? info.isDirectory() : info.isFile())
+  assert.equal(info.uid, process.getuid())
 }
 
 const shared = path.join(artifactRoot, 'shared')
@@ -60,11 +71,26 @@ const sources = {
     '344c77bbcb158f17dd143070d1e789f38a66c04202311ae3a258ef66667a9ea9',
   ],
 }
+if (bootstrap) {
+  // The explicitly selected bootstrap remains a qualification input outside the AppImage.
+  await assertOwnedInput(bootstrap, true)
+  for (const [field, filename] of [
+    ['runtimeEnvelope', path.join(bootstrap, 'runtime-release.json')],
+    ['transportEnvelope', path.join(bootstrap, 'runtime-transport.json')],
+    ['trustedKeys', bootstrapKeys],
+    ['archive', path.join(bootstrap, 'runtime-payload.zip')],
+  ]) {
+    await assertOwnedInput(filename, false)
+    sources[field] = [filename]
+  }
+}
 const inputs = Object.fromEntries(
   await Promise.all(
     Object.entries(sources).map(async ([name, args]) => [name, await pin(...args)]),
   ),
 )
+const payloads = path.join(run, 'package-work')
+await mkdir(payloads, { mode: 0o700 })
 const writeJson = (name, value) =>
   writeFile(path.join(run, name), JSON.stringify(value, null, 2) + '\n', {
     flag: 'wx',

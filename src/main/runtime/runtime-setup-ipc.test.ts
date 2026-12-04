@@ -246,6 +246,41 @@ test('uncached legacy reviews and unsupported source provenance never issue inst
   failure(await f.invoke('install', [firstToken]), 'RUNTIME_INVALID_REVIEW')
 })
 
+test('public review refuses a wheel cache claim even when the internal plan accounts for it', async () => {
+  const f = fixture()
+  f.controls.preview = async () => {
+    const review = engineReview()
+    const { filename, id, installedSizeBytes, sha256, sizeBytes } = review.plan.artifacts[0]
+    const archive = { filename, id, installedSizeBytes, sha256, sizeBytes }
+    const wheel = {
+      filename: 'annotated_doc-0.0.5-py3-none-any.whl',
+      id: 'python-runtime-wheel-annotated-doc',
+      installedSizeBytes: null,
+      sha256: 'b'.repeat(64),
+      sizeBytes: 5302,
+    }
+    return success({
+      ...review,
+      plan: createEngineInstallPlan({
+        runtimeArtifacts: [archive, wheel],
+        verifiedCachedRuntimeArtifacts: [
+          { filename, id, sha256, sizeBytes },
+          {
+            filename: wheel.filename,
+            id: wheel.id,
+            sha256: wheel.sha256,
+            sizeBytes: wheel.sizeBytes,
+          },
+        ],
+      }),
+      source: 'verified-metadata',
+    })
+  }
+  failure(await f.invoke('previewInstallation', ['install']), 'RUNTIME_INSTALL_PREPARATION_INVALID')
+  failure(await f.invoke('install', [firstToken]), 'RUNTIME_INVALID_REVIEW')
+  assert.deepEqual(f.calls, [{ action: 'preview', input: 'install' }])
+})
+
 test('trusted main frame and exact arguments protect an issued review from foreign requests', async () => {
   const f = fixture()
   value(await f.invoke('previewInstallation', ['install']))

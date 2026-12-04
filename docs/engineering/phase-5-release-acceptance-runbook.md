@@ -35,8 +35,9 @@ wheels resolve to exact `files.pythonhosted.org` URLs. The cold wheel transfer
 is 3,154,463,513 bytes. In the retained ZIP, deleting those members would leave
 63,386,457 compressed member bytes, including our worker wheel. Keeping the
 original compression and counting even the original ZIP overhead gives an
-upper estimate of 64,151,353 bytes. This is measured from the old ZIP's central
-directory. A bootstrap has yet to be built and signed.
+upper estimate of 64,151,353 bytes, measured from the old ZIP's central
+directory. The subsequent qualification publisher produced a signed
+64,140,578-byte bootstrap with 4,541 archived entries.
 
 Fresh source review used InvokeAI `64ff2c600f04d220e470fdaeec570bd402af42a7`
 and Invoke Launcher `c267bdb439519216b277a7a8c6ad408b9d79efce`. InvokeAI's
@@ -81,17 +82,56 @@ publishing N+1 between Check and Download can make N unavailable at that alias.
 Qualify the chosen channel and its artifact routing through the actual AppImage.
 [Runtime metadata URLs](../../src/main/runtime/packaged-runtime-release-source.ts) · [Signed feed producer](../../scripts/sign-application-release.mjs)
 
-The production consumer still expects the complete ZIP. To use network
-installation, the signed release must cover the bootstrap and exact external
-wheel URLs, sizes and hashes. Setup Review must include cold external wheel
-bytes before consent. The fixed worker wheel, managed Python and inference
-configuration must still verify locally. Keep `uv` isolated in the newly
-claimed slot and require hashes for every package, refuse source builds, and
-use the existing cancellation, worker probes and activation barrier. A failed
-or canceled download must preserve the previous active slot. The existing
-300-second assembly command limit would require over 84 Mb/s for the external
-bytes alone. Qualify a separate network-stage deadline and the cache footprint
-through Setup/Repair on a slower connection. [Assembly and inspection](../../src/main/runtime/offline-runtime-assembly.ts) · [Metadata-first engine](../../src/main/runtime/engine-metadata-installation.ts)
+Use the inner manifest schema 2 to ship the bootstrap and exact external wheel
+URLs, sizes and hashes. Main admits only direct `files.pythonhosted.org` wheel
+references on this profile. Existing schema 1 releases still assemble offline.
+The transport and its signing format are shared. The publisher binds every
+online URL, byte length and hash to its exact PyPI entry in the checkout lock.
+Setup Review includes external wheel bytes before consent. Only the bootstrap
+and LaMa can be reused on a fresh Repair slot. Progress tracks the bootstrap
+transfer, then shows the dependency installation stage without a percentage.
+[Publisher](../../scripts/runtime-publisher-manifest.mjs) · [Metadata-first engine](../../src/main/runtime/engine-metadata-installation.ts)
+
+`uv` runs online only for an explicitly confirmed schema 2 sync. It gets
+the verified requirements on stdin and checks hashes with indexes and source
+builds disabled. It owns TLS, redirects and its private slot cache. The
+signed lengths count expected payload bytes for review and admission. `uv`
+enforces content hashes and timeouts. The 300-second local assembly command
+limit would require over 84 Mb/s for the external bytes alone. Online sync
+uses a one-hour deadline, a 60-second HTTP timeout and two retries. Qualify
+the deadline and cache footprint on a slower link before claiming a support
+floor. Main uses the existing cancellation and physical exit fence,
+installed-content inspection and CPU/CUDA checks before activation.
+[Assembly and inspection](../../src/main/runtime/offline-runtime-assembly.ts)
+
+Run `20261204-bootstrap-r1` exercised the signed schema 2 consumer on the
+reference ext4 host. RuntimeManager reviewed 3,424,273,783 bytes on a fresh
+profile and made no artifact requests before consent. The actual installer
+downloaded all 66 pinned wheels from PyPI, verified the local worker and
+completed CPU and NVIDIA probes and activation in 252.56 seconds. A Repair
+review counted 3,154,463,513 bytes after reusing the ZIP and LaMa. Cancel
+during a live `uv` wheel transfer returned canceled after the owned process
+exited, with a byte-identical active pointer and the original runtime Ready.
+The bootstrap and LaMa downloads used a controlled transport. The host
+used an RTX 4080 and NVIDIA driver `615.71.09`. The receipts cover Main and
+actual worker self-tests. Packaged UI, public origin trust, trained generation
+and host-matrix acceptance are separate rows.
+
+The qualification AppImage in `runs/packaged-runtime-setup/20261204-online-v2-r1`
+showed the same Setup total in a fresh profile under private software-rendered
+KDE Wayland. The keyboard case opened and dismissed the review with no payload
+requests or runtime slots. Electron exited normally. This case used
+extract-and-run. The full packaged `success` case remains pending, as do the
+shipping channel, publisher identity and other host rows.
+
+Keep `manager-proof.json`, the assembly logs and the two public runtime
+envelopes under `runs/release-preflight/20261204-bootstrap-r1`. The private
+candidate can be packaged with `prepare-packaged-runtime-setup.mjs <run>
+<signed-transport-directory> <public-keyring>` using a transport signed for
+the fixture's `qualification-0.1.0` selection. Its `success` case exercises
+Setup, restart and Repair. Use the existing runtime Setup qualification
+runner and keep candidate trust out of the shipping configuration.
+[Native fixture](../../scripts/prepare-packaged-runtime-setup.mjs) · [Native Setup controls](./phase-5-packaged-runtime-setup-research.md)
 
 ### Packaged configuration
 
@@ -182,10 +222,16 @@ the existing verifier and preserves the bytes. [Source loader](../../src/main/ru
    preserve its revision and the worker wheel hash with the report.
    [Wheelhouse producer](../../scripts/produce-runtime-wheelhouse.py) · [Runtime inputs](../specs/07-python-runtime-management.md#release-artifacts)
 3. In the runtime publisher's environment, stage the approved managed Python
-   distribution as `python/`, the selected `uv` binary as `uv/uv`, the pinned
-   inference config as `config/`, and exactly the verified wheels as `wheels/`.
-   Copy the wheelhouse producer's `requirements.txt` to the root. Preserve
-   executable bits and Python's internal relative links. The input directory
+   distribution as `python/`, the selected `uv` binary as `uv/uv`, and the pinned
+   inference config as `config/`. For a schema 2 bootstrap, set `wheelDelivery`
+   to `"pypi"` in `runtime_settings` and stage only the verified worker wheel
+   in `wheels/`. Write `requirements.txt` in the plan's distribution order
+   with one `distribution @ wheel-url --hash=sha256:hash` line per external
+   wheel and `imagegen-worker==version --hash=sha256:hash` for the worker.
+   End each line with a newline. The publisher verifies the exact bytes.
+   For an offline schema 1 archive, omit `wheelDelivery`, stage the full
+   wheelhouse and copy the wheelhouse producer's `requirements.txt` to the
+   root. Preserve executable bits and Python's internal relative links. The input directory
    should contain only the release payload and must remain stable through
    signing. Keep the private key in the publisher's restricted directory,
    outside the payload, with no hard links. Keep the verified LaMa identity in
@@ -255,7 +301,7 @@ the approved signed release and expected UI.
 
 | Kind | Additional job fields |
 | --- | --- |
-| `setup-review` | `releaseId`, `downloadBytes` from the exact signed ZIP size plus the pinned LaMa size on a clean profile, and `runtimeRequiredFreeBytes` from the signed inner manifest. Sizes are integer bytes. The dialog displays rounded sizes. |
+| `setup-review` | `releaseId`, `downloadBytes` from the exact signed ZIP size, external wheel sizes for schema 2 and the pinned LaMa size on a clean profile, and `runtimeRequiredFreeBytes` from the signed inner manifest. Sizes are integer bytes. The dialog displays rounded sizes. |
 | `updates-check` | `availableVersion`, the exact expected displayed `releaseNotes` string or `null`, and the boolean `notesTruncated`. Use a predecessor AppImage that trusts the channel and has a newer published version available. |
 
 ```sh

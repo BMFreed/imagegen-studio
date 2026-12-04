@@ -70,6 +70,24 @@ const configFixture = process.env.IGS_RUNTIME_RELEASE_CONFIG_FIXTURE
 const fullPayload = { skip: !configFixture }
 const lamaFixture = process.env.IGS_ENGINE_LAMA_FIXTURE
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+const externalWheels = [
+  {
+    distribution: 'annotated-doc',
+    path: 'wheels/annotated_doc-0.0.5-py3-none-any.whl',
+    sha256: '117bac03a25ede5df5440e855b32d556049ca169ead221505badf432fed4b101',
+    sizeBytes: 5302,
+    url: 'https://files.pythonhosted.org/packages/3e/30/e900b21425a860e195f32e37657aa1f7c7f2b1bfb26f03ca209b90933c06/annotated_doc-0.0.5-py3-none-any.whl',
+    version: '0.0.5',
+  },
+  {
+    distribution: 'certifi',
+    path: 'wheels/certifi-2026.7.22-py3-none-any.whl',
+    sha256: '62f22742b58a1a33014a2b6b706588a8d7e2a88ae7bd1a6ebe8c992928483775',
+    sizeBytes: 136_983,
+    url: 'https://files.pythonhosted.org/packages/0b/a7/71ac2cff56fec219ed242bb11b8efb69fcc4bec75db06fb7bfe35de520e6/certifi-2026.7.22-py3-none-any.whl',
+    version: '2026.7.22',
+  },
+]
 const cpuReady: WorkerReady = {
   capabilities: [
     'image-derivatives',
@@ -140,7 +158,7 @@ async function absent(file: string): Promise<void> {
 function descriptor(name: string, bytes: Buffer, executable = false): RuntimeReleaseFile {
   return { executable, kind: 'file', path: name, sha256: digest(bytes), sizeBytes: bytes.length }
 }
-async function fixture(workDirectory?: string) {
+async function fixture(workDirectory?: string, online = false) {
   assert.ok(configFixture, 'The full Main integration requires the exact pinned17 config snapshot.')
   const work =
     workDirectory ?? (await fs.mkdtemp(path.join(os.tmpdir(), 'igs-runtime-manager-install-')))
@@ -161,6 +179,7 @@ async function fixture(workDirectory?: string) {
   let manifest: RuntimeReleaseManifest = {
     appVersion: '1.0.0',
     configPath: 'config',
+    ...(online ? { dependencyPolicy: 'invoke-inference-v1' as const } : {}),
     files: [],
     host: {
       arch: 'x64',
@@ -180,7 +199,7 @@ async function fixture(workDirectory?: string) {
     releaseId: 'manager-release-fixture',
     requiredFreeBytes: 16 * 1024 ** 2,
     requirementsPath: 'requirements.txt',
-    schemaVersion: 1,
+    schemaVersion: online ? 2 : 1,
     uv: { executable: 'uv/uv', version: '0.11.11' },
     wheels: [
       {
@@ -190,6 +209,7 @@ async function fixture(workDirectory?: string) {
         sizeBytes: wheel.sizeBytes,
         version: '0.1.0',
       },
+      ...(online ? externalWheels : []),
     ],
     worker: {
       cpuVersion: '0.1.0',
@@ -384,8 +404,8 @@ async function fixture(workDirectory?: string) {
     work,
   }
 }
-async function withFixture(use: (f: Fixture) => Promise<void>) {
-  const f = await fixture()
+async function withFixture(use: (f: Fixture) => Promise<void>, online = false) {
+  const f = await fixture(undefined, online)
   try {
     await use(f)
   } finally {
@@ -1799,6 +1819,7 @@ async function metadataEngineFixture(f: Fixture) {
   const assemble = f.backend.assemble
   assert.ok(assemble)
   f.backend.assemble = async (request) => {
+    assert.equal(request.allowNetwork, f.manifest.schemaVersion === 2)
     assert.notEqual(
       request.release.directory,
       f.directory,
@@ -1918,6 +1939,61 @@ test(
         ipc.dispose()
       }
     })
+  },
+)
+
+test(
+  'signed online Setup reviews exact wheel bytes, and Repair keeps its pointer on failed assembly',
+  fullPayload,
+  async () => {
+    await withFixture(async (f) => {
+      const local = await f.manager.previewInstallation('install')
+      failure(local, 'RUNTIME_INSTALL_UNAVAILABLE')
+      assert.deepEqual(f.events, [])
+      const metadata = await metadataEngineFixture(f)
+      const archiveBytes = metadata.transport.manifest.artifact.sizeBytes
+      const ipc = metadataSetupRegistrar(f)
+      try {
+        const cold = await ipc.preview('install')
+        assert.equal(cold.downloadBytes, archiveBytes + LAMA_OUTPAINT_ARTIFACT.sizeBytes + 142_285)
+        assert.equal(cold.runtimeSourceCached, false)
+        assert.equal(JSON.stringify(cold).includes('pythonhosted.org'), false)
+        failure(
+          await ipc.call(ipcChannels.runtime.install, '33333333-3333-4333-8333-333333333333'),
+          'RUNTIME_INVALID_REVIEW',
+        )
+        assert.deepEqual(f.events, ['aux-preview'])
+        assert.equal(metadata.downloads.length, 0)
+        await absent(f.roots.pointerFile)
+        value(await ipc.call(ipcChannels.runtime.install, cold.token))
+        assert.equal(metadata.downloads.length, 1)
+        assert.equal(metadata.downloads[0].expectedBytes, archiveBytes)
+        assert.equal(metadata.preparedDirectories.length, 1)
+        const previousPointer = await fs.readFile(f.roots.pointerFile)
+
+        const repair = await ipc.preview('repair')
+        assert.equal(repair.runtimeSourceCached, false)
+        assert.equal(repair.outpaintInfillReused, true)
+        assert.equal(repair.downloadBytes, 142_285)
+        f.backend.assemble = async ({ allowNetwork, release }) => {
+          assert.equal(allowNetwork, true)
+          assert.deepEqual(
+            release.manifest.wheels.filter((wheel) => wheel.url),
+            externalWheels,
+          )
+          throw new OfflineRuntimeAssemblyError(
+            'RUNTIME_ASSEMBLY_COMMAND_FAILED',
+            'Controlled online dependency installation failure.',
+          )
+        }
+        failure(await ipc.call(ipcChannels.runtime.repair, repair.token), 'RUNTIME_INSTALL_FAILED')
+        assert.equal((await fs.readFile(f.roots.pointerFile)).equals(previousPointer), true)
+        assert.equal(metadata.downloads.length, 1)
+        failure(await ipc.call(ipcChannels.runtime.repair, repair.token), 'RUNTIME_INVALID_REVIEW')
+      } finally {
+        ipc.dispose()
+      }
+    }, true)
   },
 )
 

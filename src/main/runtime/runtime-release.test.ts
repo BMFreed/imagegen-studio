@@ -25,6 +25,7 @@ import {
   runtimeReleaseRequirements,
   type RuntimeReleaseSelection,
   verifyRuntimeRelease,
+  verifyRuntimeReleaseManifest,
 } from './runtime-release.js'
 
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
@@ -145,6 +146,90 @@ function selection(manifest = manifestFixture(), keys = keyring()): RuntimeRelea
     trustedKeys: keys.trustedKeys,
   }
 }
+
+const upstreamFilename = 'packaging-25.0-py3-none-any.whl'
+const upstreamUrl = `https://files.pythonhosted.org/packages/aa/bb/${'c'.repeat(60)}/${upstreamFilename}`
+
+function onlineManifest(offline = manifestFixture()): RuntimeReleaseManifest {
+  const wheel = {
+    distribution: 'packaging',
+    path: `wheels/${upstreamFilename}`,
+    sha256: 'd'.repeat(64),
+    sizeBytes: 1200,
+    url: upstreamUrl,
+    version: '25.0',
+  }
+  const manifest: RuntimeReleaseManifest = {
+    ...offline,
+    dependencyPolicy: 'invoke-inference-v1',
+    schemaVersion: 2,
+    wheels: [...offline.wheels, wheel],
+  }
+  return {
+    ...manifest,
+    files: manifest.files.map((entry) =>
+      entry.path === 'requirements.txt'
+        ? descriptor(entry.path, Buffer.from(runtimeReleaseRequirements(manifest)))
+        : entry,
+    ),
+  }
+}
+
+test('only signed exact PyPI wheel references can supplement a schema 2 bootstrap', async (t) => {
+  const keys = keyring()
+  const verify = (manifest: RuntimeReleaseManifest) =>
+    verifyRuntimeReleaseManifest(envelope(manifest, keys), keys.trustedKeys, manifest.appVersion)
+  const baseline = onlineManifest()
+  const verified = verify(baseline)
+  assert.equal(verified.schemaVersion, 2)
+  assert.equal(verified.wheels[1]?.url, upstreamUrl)
+  assert.equal(verified.files.filter((file) => file.path.startsWith('wheels/')).length, 1)
+  assert.equal(
+    runtimeReleaseRequirements(verified),
+    `imagegen-worker==0.1.0 --hash=sha256:${baseline.wheels[0]?.sha256}\npackaging @ ${upstreamUrl} --hash=sha256:${'d'.repeat(64)}\n`,
+  )
+  for (const [label, url] of [
+    ['alternate origin', upstreamUrl.replace('files.pythonhosted.org', 'packages.example.invalid')],
+    ['credentials', upstreamUrl.replace('https://', 'https://user@')],
+    ['fragment', `${upstreamUrl}#hash`],
+    ['query', `${upstreamUrl}?secret=value`],
+    ['different filename', upstreamUrl.replace('25.0', '26.0')],
+    ['path traversal', upstreamUrl.replace('/packages/aa', '/packages/../aa')],
+    ['directive', `${upstreamUrl}\n--index-url https://example.invalid`],
+  ]) {
+    await t.test(label, () => {
+      const current = onlineManifest()
+      Reflect.set(current.wheels[1], 'url', url)
+      assert.throws(() => verify(current), invalid)
+    })
+  }
+  const changes: [string, (manifest: RuntimeReleaseManifest) => void][] = [
+    ['old schema', (m) => Reflect.set(m, 'schemaVersion', 1)],
+    ['no dependency policy', (m) => Reflect.deleteProperty(m, 'dependencyPolicy')],
+    ['remote worker', (m) => Reflect.set(m.wheels[0], 'url', upstreamUrl)],
+    ['missing upstream URL', (m) => Reflect.deleteProperty(m.wheels[1], 'url')],
+    ['no upstream wheels', (m) => Reflect.set(m, 'wheels', [m.wheels[0]])],
+    [
+      'unaccounted upstream bytes',
+      (m) => Reflect.set(m.wheels[1], 'sizeBytes', m.requiredFreeBytes),
+    ],
+    [
+      'upstream wheel also inside ZIP',
+      (m) =>
+        Reflect.set(m, 'files', [
+          ...m.files,
+          descriptor(`wheels/${upstreamFilename}`, Buffer.from('duplicate wheel source')),
+        ]),
+    ],
+  ]
+  for (const [label, change] of changes) {
+    await t.test(label, () => {
+      const current = onlineManifest()
+      change(current)
+      assert.throws(() => verify(current), invalid)
+    })
+  }
+})
 
 test('canonical signing bytes sort every object and refuse non-JSON, sparse and lossy values', () => {
   assert.equal(
@@ -623,6 +708,40 @@ test(
         }),
       )
     }
+  },
+)
+
+test(
+  'a schema 2 bootstrap binds the requirements bytes to the signed URLs',
+  actualConfig,
+  async () => {
+    await withPayload(async (f) => {
+      const manifest = onlineManifest(f.manifest)
+      const requirementsPath = path.join(f.directory, manifest.requirementsPath)
+      const requirements = runtimeReleaseRequirements(manifest)
+      await writeFile(requirementsPath, requirements)
+      const choose = (value: RuntimeReleaseManifest) => ({
+        ...f.selection,
+        envelope: envelope(value, f.keys),
+      })
+      const verified = await verifyRuntimeRelease(choose(manifest))
+      await verified.verifyCompletePayloadSnapshot()
+
+      // The signed file digest matches these bytes, but a different wheel URL must still refuse.
+      const changed = Buffer.from(requirements.replace('/packages/aa/', '/packages/ab/'))
+      await writeFile(requirementsPath, changed)
+      const changedManifest = {
+        ...manifest,
+        files: manifest.files.map((entry) =>
+          entry.path === manifest.requirementsPath ? descriptor(entry.path, changed) : entry,
+        ),
+      }
+      await assert.rejects(verifyRuntimeRelease(choose(changedManifest)), invalid)
+
+      await writeFile(requirementsPath, requirements)
+      const restored = await verifyRuntimeRelease(choose(manifest))
+      await restored.verifyCompletePayloadSnapshot()
+    })
   },
 )
 

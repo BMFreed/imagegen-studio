@@ -451,12 +451,23 @@ operating system × architecture × device/runtime profile
 
 В первом release проверяется Linux/NVIDIA profile. Возможные будущие AMD, CPU или Metal profiles не являются альтернативными inference engines и не считаются поддержанными без отдельного platform/device port и проверок. `uv.lock` остаётся source of truth для разрешённых версий, а release manifest однозначно связывает app/worker version с Python build, runtime profile и artifact hashes.
 
-Допустимы два способа доставки с одинаковыми гарантиями:
+Допустимые способы доставки:
 
-1. готовый relocatable runtime bundle с Python и установленными packages;
-2. app-managed Python artifact плюс подписанный wheelhouse, из которого environment собирается локально offline.
+1. Готовый relocatable runtime bundle с Python и установленными packages.
+2. App-managed Python и подписанный wheelhouse для локальной offline-сборки.
+3. Подписанный bootstrap с тем же Python, `uv`, конфигурацией и wheel Studio.
+   Остальные wheels закреплены по прямым PyPI URL, размерам и SHA-256 в
+   манифесте runtime schema 2.
 
-Второй вариант не выполняет dependency resolution на машине пользователя. Он устанавливает уже выбранные CI wheels строго из release manifest/lock.
+Оба способа сборки устанавливают выбранные издателем wheels из release
+manifest и lockfile. Для schema 2 Main показывает общий объём bootstrap,
+внешних колёс и LaMa с учётом уже проверенных локальных файлов. После
+подтверждения `uv` получает внешние wheels с проверкой SHA-256 в новом слоте.
+Этап установки зависимостей показывает состояние без процента. Окружение
+проверяется до активации. Если установка прерывается до активации, указатель
+по-прежнему ведёт на предыдущий рабочий слот. Кэш внешних колёс принадлежит создаваемому слоту,
+поэтому при Repair объём внешних скачиваний входит в новый расчёт.
+[Сетевая установка](../engineering/phase-5-release-acceptance-runbook.md#upstream-wheel-delivery-feasibility)
 
 [Build-time wheelhouse plan](../engineering/phase-4-runtime-wheelhouse-plan-research.md)
 adapts Invoke's complete lock-closure traversal to base plus `inference`, explicit

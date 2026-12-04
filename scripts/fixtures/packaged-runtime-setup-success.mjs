@@ -97,7 +97,7 @@ function assertTransfer(request, route, input) {
   })
 }
 
-async function observeSetup(page, mode, rollback = false, downloadRuntime = mode === 'install') {
+async function observeSetup(page, mode, rollback = false, downloadBootstrap = mode === 'install') {
   await page.evaluate(() => {
     const stages = []
     const stop = globalThis.api.runtime.onInstallationProgressChanged(({ operation }) => {
@@ -138,7 +138,7 @@ async function observeSetup(page, mode, rollback = false, downloadRuntime = mode
   const stages = await page.evaluate(() => globalThis.readPackagedSetupSuccessStages())
   const required = [
     'preparing-runtime',
-    ...(downloadRuntime ? ['downloading-runtime'] : []),
+    ...(downloadBootstrap ? ['downloading-runtime'] : []),
     'extracting-runtime',
     'installing-outpaint',
     'copying-runtime',
@@ -152,7 +152,7 @@ async function observeSetup(page, mode, rollback = false, downloadRuntime = mode
     index = stages.indexOf(stage, index + 1)
     assert.notEqual(index, -1, `Expected ${stage} in ${stages.join(', ')}`)
   }
-  assert.equal(stages.includes('downloading-runtime'), downloadRuntime)
+  assert.equal(stages.includes('downloading-runtime'), downloadBootstrap)
   return { terminal, stages }
 }
 
@@ -249,9 +249,18 @@ export async function runPackagedRuntimeSetupSuccess({
       assert.deepEqual(await readdir(folder), [])
     }
   }
+  // Launcher c267bdb439519216b277a7a8c6ad408b9d79efce src/main/index.ts -> install-manager.ts
+  // -> src/shared/pins.ts pins the selected release. InvokeAI 64ff2c600f04d220e470fdaeec570bd402af42a7
+  // download_default.py and model_install_default.py sum declared parts before download.
+  // Studio's cache receipt covers the archive. A fresh slot still needs the signed external wheels.
+  const wheelDownloadBytes = manifest.wheels
+    .filter(({ url }) => url !== undefined)
+    .reduce((sum, { sizeBytes }) => sum + sizeBytes, 0)
+  assert.ok(Number.isSafeInteger(wheelDownloadBytes))
+  assert.equal(wheelDownloadBytes > 0, manifest.schemaVersion === 2)
   const installReview = {
     releaseId: transport.releaseId,
-    downloadBytes: inputs.archive.sizeBytes + inputs.lama.sizeBytes,
+    downloadBytes: inputs.archive.sizeBytes + inputs.lama.sizeBytes + wheelDownloadBytes,
     runtimeRequiredFreeBytes: manifest.requiredFreeBytes,
     runtimeCached: false,
     outpaintInfillReused: false,
@@ -319,8 +328,8 @@ export async function runPackagedRuntimeSetupSuccess({
   let freeAfterRepair
   const repairReview = {
     ...installReview,
-    downloadBytes: inputs.lama.sizeBytes,
-    runtimeCached: true,
+    downloadBytes: inputs.lama.sizeBytes + wheelDownloadBytes,
+    runtimeCached: wheelDownloadBytes === 0,
   }
   try {
     repairing = await launch('setup-repair')

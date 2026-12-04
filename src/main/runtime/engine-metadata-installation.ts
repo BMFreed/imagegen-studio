@@ -1,9 +1,9 @@
 /**
- * Invoke4875 model_install_default.py:_remote_files_from_source and download_default.py:
- * multifile_download/submit_multifile_download separate metadata from acquisition. Its
- * invocation_context.py/infill.py callers consume cached local resources. Signed engine review is
- * absent upstream; compose Studio's existing verifier/cache/extractor/auxiliary owners.
- * RuntimeManager remains the only review-token and installation authority.
+ * InvokeAI 64ff2c600f04d220e470fdaeec570bd402af42a7: model_install_default.py's _multifile_download
+ * caller and download_default.py's multifile_download/submit_multifile_download describe exact
+ * constituent bytes before acquisition. Launcher c267bdb439519216b277a7a8c6ad408b9d79efce:
+ * src/main/index.ts -> src/main/install-manager.ts -> src/shared/pins.ts selects the release before
+ * online uv sync. Signed engine review is Studio-owned and RuntimeManager consumes the consent.
  */
 import { createHash } from 'node:crypto'
 import path from 'node:path'
@@ -34,6 +34,9 @@ import {
   verifyRuntimeRelease,
 } from './runtime-release.js'
 import { cacheRuntimeTransport, inspectRuntimeTransportCache } from './runtime-transport-cache.js'
+
+export const ENGINE_RUNTIME_TRANSPORT_ARTIFACT_ID = 'python-runtime-transport'
+export const ENGINE_RUNTIME_WHEEL_ARTIFACT_PREFIX = 'python-runtime-wheel-'
 
 /** Explicit trusted Main selection; no keys, paths or source policy arrive from renderer. */
 export interface EngineMetadataReleaseSelection {
@@ -111,13 +114,24 @@ export async function reviewEngineMetadataInstallation(
   const auxiliary = await reviewEngineAuxiliary(capturedAuxiliary)
   const runtime = {
     filename: metadata.manifest.artifact.filename,
-    id: 'python-runtime-transport',
+    id: ENGINE_RUNTIME_TRANSPORT_ARTIFACT_ID,
     installedSizeBytes: null,
     sha256: metadata.manifest.artifact.sha256,
     sizeBytes: metadata.manifest.artifact.sizeBytes,
   }
+  // The slot-local uv cache doesn't exist at review time. Only the bootstrap can be reused.
+  const externalWheels = metadata.runtimeManifest.wheels.filter((wheel) => wheel.url !== undefined)
   const plan = createEngineInstallPlan({
-    runtimeArtifacts: [runtime],
+    runtimeArtifacts: [
+      runtime,
+      ...externalWheels.map((wheel) => ({
+        filename: path.posix.basename(wheel.path),
+        id: `${ENGINE_RUNTIME_WHEEL_ARTIFACT_PREFIX}${wheel.distribution}`,
+        installedSizeBytes: null,
+        sha256: wheel.sha256,
+        sizeBytes: wheel.sizeBytes,
+      })),
+    ],
     verifiedCachedRuntimeArtifacts: cached
       ? [
           {

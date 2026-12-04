@@ -56,6 +56,8 @@ export interface RuntimeReleaseWheel {
   readonly path: string
   readonly sha256: string
   readonly sizeBytes: number
+  /** Exact PyPI wheel URL for an external member of a schema 2 release. */
+  readonly url?: string
   readonly version: string
 }
 
@@ -83,7 +85,7 @@ export interface RuntimeReleaseManifest {
   readonly releaseId: string
   readonly requiredFreeBytes: number
   readonly requirementsPath: 'requirements.txt'
-  readonly schemaVersion: 1
+  readonly schemaVersion: 1 | 2
   readonly uv: Readonly<{ executable: 'uv/uv'; version: string }>
   readonly wheels: readonly RuntimeReleaseWheel[]
   readonly worker: Readonly<{
@@ -175,18 +177,23 @@ export function canonicalRuntimeReleaseJson(value: unknown): Buffer {
   return bytes
 }
 
-/** Exact offline hashed membership; no URLs, editable installs, indexes, markers or source builds. */
+/** Fixed wheels only, using the local wheelhouse or a signed direct wheel URL. */
 export function runtimeReleaseRequirements(
-  manifest: Pick<RuntimeReleaseManifest, 'wheels'>,
+  manifest: Partial<Pick<RuntimeReleaseManifest, 'schemaVersion'>> &
+    Pick<RuntimeReleaseManifest, 'wheels'>,
 ): string {
   return [...manifest.wheels]
     .sort((a, b) =>
       compare(normalizeDistribution(a.distribution), normalizeDistribution(b.distribution)),
     )
-    .map(
-      (wheel) =>
-        `${normalizeDistribution(wheel.distribution)}==${wheel.version} --hash=sha256:${wheel.sha256}\n`,
-    )
+    .map((wheel) => {
+      const distribution = normalizeDistribution(wheel.distribution)
+      const requirement =
+        manifest.schemaVersion === 2 && wheel.url
+          ? `${distribution} @ ${wheel.url}`
+          : `${distribution}==${wheel.version}`
+      return `${requirement} --hash=sha256:${wheel.sha256}\n`
+    })
     .join('')
 }
 
@@ -313,6 +320,7 @@ export async function verifyRuntimeRelease(
 
 function validateManifest(value: unknown, appVersion: string): RuntimeReleaseManifest {
   const manifest = object(value)
+  const online = manifest['schemaVersion'] === 2
   exact(manifest, [
     'schemaVersion',
     'releaseId',
@@ -331,13 +339,13 @@ function validateManifest(value: unknown, appVersion: string): RuntimeReleaseMan
     ...(Object.hasOwn(manifest, 'dependencyPolicy') ? ['dependencyPolicy'] : []),
   ])
   if (
-    Object.hasOwn(manifest, 'dependencyPolicy') &&
+    (online || Object.hasOwn(manifest, 'dependencyPolicy')) &&
     manifest['dependencyPolicy'] !== 'invoke-inference-v1'
   ) {
     invalid('The signed runtime dependency policy is unsupported.')
   }
   if (
-    manifest['schemaVersion'] !== 1 ||
+    (manifest['schemaVersion'] !== 1 && !online) ||
     manifest['profile'] !== 'linux-nvidia' ||
     !identifier(manifest['releaseId']) ||
     !identifier(manifest['appVersion']) ||
@@ -481,9 +489,9 @@ function validateManifest(value: unknown, appVersion: string): RuntimeReleaseMan
   }
   const distributions = new Set<string>()
   const wheelPaths = new Set<string>()
+  let externalBytes = 0
   for (const raw of manifest['wheels']) {
     const wheel = object(raw)
-    exact(wheel, ['path', 'distribution', 'version', 'sha256', 'sizeBytes'])
     const name = wheel['path']
     if (
       typeof name !== 'string' ||
@@ -497,10 +505,38 @@ function validateManifest(value: unknown, appVersion: string): RuntimeReleaseMan
       invalid('The release requires exact wheel artifacts, never source distributions.')
     }
     const distribution = normalizeDistribution(wheel['distribution'])
+    const external = online && distribution !== 'imagegen-worker'
+    exact(wheel, [
+      'path',
+      'distribution',
+      'version',
+      'sha256',
+      'sizeBytes',
+      ...(external ? ['url'] : []),
+    ])
     const entry = files.get(name)
-    if (
-      distributions.has(distribution) ||
-      wheelPaths.has(name) ||
+    if (distributions.has(distribution) || wheelPaths.has(name)) {
+      invalid('Release wheel membership is incomplete, duplicated or inconsistent.')
+    }
+    if (external) {
+      const filename = path.posix.basename(name)
+      if (
+        entry ||
+        distribution !== wheel['distribution'] ||
+        distribution.length > 107 ||
+        !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(distribution) ||
+        !/^[A-Z0-9][\w.-]{0,254}$/i.test(filename) ||
+        !pypiWheelUrl(wheel['url'], filename)
+      ) {
+        invalid(
+          'External runtime wheels require exact PyPI URLs and must be absent from the archive.',
+        )
+      }
+      externalBytes += wheel['sizeBytes']
+      if (externalBytes + totalBytes > MAX_TOTAL_BYTES) {
+        invalid('The runtime payload exceeds its total byte limit.')
+      }
+    } else if (
       entry?.kind !== 'file' ||
       entry.executable ||
       entry.sha256 !== wheel['sha256'] ||
@@ -525,6 +561,9 @@ function validateManifest(value: unknown, appVersion: string): RuntimeReleaseMan
   if (!workerWheel || workerWheel.version !== '0.1.0') {
     invalid('The exact worker wheel is missing.')
   }
+  if (online && externalBytes === 0) {
+    invalid('An online runtime release requires upstream wheels.')
+  }
   for (const name of ['python/bin/python3.12', 'uv/uv', 'requirements.txt']) {
     const entry = files.get(name)
     if (
@@ -536,7 +575,7 @@ function validateManifest(value: unknown, appVersion: string): RuntimeReleaseMan
     }
   }
   if ((files.get('requirements.txt') as RuntimeReleaseFile).sizeBytes > MAX_MANIFEST_BYTES) {
-    invalid('The exact offline requirements exceed their byte limit.')
+    invalid('The exact runtime requirements exceed their byte limit.')
   }
   const config = [...files.keys()].filter((name) => name.startsWith('config/'))
   if (
@@ -550,11 +589,26 @@ function validateManifest(value: unknown, appVersion: string): RuntimeReleaseMan
   }
   if (
     !positiveSize(manifest['requiredFreeBytes'], Number.MAX_SAFE_INTEGER) ||
-    manifest['requiredFreeBytes'] < totalBytes
+    manifest['requiredFreeBytes'] < totalBytes + externalBytes
   ) {
     invalid('The release free-space requirement is invalid or below its payload footprint.')
   }
   return deepFreeze(structuredClone(manifest)) as unknown as RuntimeReleaseManifest
+}
+
+/**
+ * Launcher c267bdb439519216b277a7a8c6ad408b9d79efce src/main/index.ts → install-manager.ts →
+ * src/shared/pins.ts fetches frozen release inputs. Studio signs the precise PyPI references.
+ */
+function pypiWheelUrl(value: unknown, filename: string): boolean {
+  if (typeof value !== 'string') {
+    return false
+  }
+  const direct =
+    /^https:\/\/files\.pythonhosted\.org\/packages\/[a-f0-9]{2}\/[a-f0-9]{2}\/[a-f0-9]{60}\//.exec(
+      value,
+    )
+  return direct !== null && value === `${direct[0]}${filename}`
 }
 
 async function inspectPayload(
@@ -626,9 +680,7 @@ async function inspectPayload(
         expected.path === 'requirements.txt' &&
         actual.text !== runtimeReleaseRequirements(manifest)
       ) {
-        invalid(
-          'Offline requirements must exactly match the signed wheel hashes without directives or URLs.',
-        )
+        invalid('Runtime requirements must exactly match the signed wheel references and hashes.')
       }
       snapshots.push({ identity: statIdentity(info), path: name, sha256: actual.sha256 })
     } else if (expected?.kind === 'symlink') {

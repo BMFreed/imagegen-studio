@@ -1,8 +1,10 @@
 /**
- * Source check: launcher c267bdb439519216b277a7a8c6ad408b9d79efce, src/main/install-manager.ts and
- * its src/main/index.ts callers, plus src/lib/command-runner.ts / src/lib/pty-utils.ts.
- * Bootstrap/commands are adapted to immutable final slots, exact signed local wheels and confirmed
- * scope exit. InvokeAI 4875d96531ca6712b288f6e660fcbb34143408c1:
+ * Source check: InvokeAI 64ff2c600f04d220e470fdaeec570bd402af42a7,
+ * docs/src/content/docs/start-here/installation.mdx delegates to Launcher. Launcher
+ * c267bdb439519216b277a7a8c6ad408b9d79efce, src/main/install-manager.ts and its src/main/index.ts
+ * callers, use bundled uv on a pinned dependency graph; see src/main/util.ts for bundled binaries
+ * and process termination. Studio adapts this to immutable slots, exact signed local files and
+ * wheel URL/hash pins, and confirmed scope exit. InvokeAI same revision:
  * invokeai/app/services/model_install/install_staging_ledger.py and caller model_install_default.py
  * supply durable markers/ownership semantics. This owner never activates a pointer, repairs an
  * existing slot or collects files. Dependency policy source: InvokeAI same revision, pyproject.toml
@@ -18,7 +20,11 @@ import path from 'node:path'
 import * as yauzl from 'yauzl'
 
 import type { RuntimeRoots } from './index.js'
-import type { RuntimeReleaseManifest, VerifiedRuntimeRelease } from './runtime-release.js'
+import type {
+  RuntimeReleaseManifest,
+  RuntimeReleaseWheel,
+  VerifiedRuntimeRelease,
+} from './runtime-release.js'
 
 import { canonicalRuntimeReleaseJson, runtimeReleaseRequirements } from './runtime-release.js'
 
@@ -29,6 +35,8 @@ const MAX_STDOUT_BYTES = 2 * 1024 * 1024
 const MAX_WORKER_FILE_BYTES = 16 * 1024 * 1024
 const MAX_WORKER_PAYLOAD_BYTES = 64 * 1024 * 1024
 const COMMAND_TIMEOUT_MS = 300_000
+// At 10 Mb/s the current cold 3.15 GB wheel set alone needs about 42 minutes.
+const ONLINE_SYNC_TIMEOUT_MS = 60 * 60 * 1000
 const TERMINATE_GRACE_MS = 5000
 const CONFIRM_EXIT_MS = 10_000
 interface OwnedCommandScope {
@@ -49,6 +57,8 @@ export interface OfflineRuntimeCommand {
   logIdentity?: Readonly<{ dev: string; ino: string }>
   logPath: string
   signal?: AbortSignal
+  stdin?: string
+  timeoutMs?: number
 }
 
 export interface OfflineRuntimeCommandResult {
@@ -85,6 +95,7 @@ export class OfflineRuntimeAssemblyError extends Error {
       | 'RUNTIME_ASSEMBLY_EXISTS'
       | 'RUNTIME_ASSEMBLY_EXIT_UNCONFIRMED'
       | 'RUNTIME_ASSEMBLY_FAILED'
+      | 'RUNTIME_ASSEMBLY_NETWORK_NOT_AUTHORIZED'
       | 'RUNTIME_ASSEMBLY_PACKAGE_MISMATCH'
       | 'RUNTIME_ASSEMBLY_PAYLOAD_CHANGED'
       | 'RUNTIME_ASSEMBLY_STORAGE_INVALID',
@@ -114,6 +125,7 @@ export async function retryUnconfirmedOfflineRuntimeCommandExits(): Promise<bool
 
 /** Fresh final paths retain incomplete markers on every failure for the Main lifecycle owner. */
 export async function assembleOfflineRuntime(input: {
+  allowNetwork?: boolean
   commandRunner?: OfflineRuntimeCommandRunner
   onStage?: (stage: OfflineRuntimeAssemblyStage) => Promise<void> | void
   release: VerifiedRuntimeRelease
@@ -123,6 +135,7 @@ export async function assembleOfflineRuntime(input: {
 }): Promise<AssembledOfflineRuntime> {
   const owned: string[] = []
   const { release, roots, runtimeId, signal } = input
+  const online = release.manifest.schemaVersion === 2
   const runner = input.commandRunner ?? runOfflineRuntimeCommand
   let exitConfirmed = true
   try {
@@ -138,6 +151,12 @@ export async function assembleOfflineRuntime(input: {
       )
     }
     assertNotCanceled(signal)
+    if (online && input.allowNetwork !== true) {
+      throw new OfflineRuntimeAssemblyError(
+        'RUNTIME_ASSEMBLY_NETWORK_NOT_AUTHORIZED',
+        'Review and confirm the signed runtime download before installing its dependencies.',
+      )
+    }
     await validateRoots(roots)
     await release.verifyCompletePayloadSnapshot()
     const environmentRoot = path.join(roots.environmentsDir, runtimeId)
@@ -214,15 +233,29 @@ export async function assembleOfflineRuntime(input: {
     const logPath = path.join(roots.workerLogsDir, `runtime-assembly-${runtimeId}.log`)
     const log = await fs.open(logPath, 'wx', 0o600)
     await log.close()
-    const execute = async (executable: string, args: readonly string[]) => {
+    const execute = async (
+      executable: string,
+      args: readonly string[],
+      networkRequirements?: string,
+    ) => {
       assertNotCanceled(signal)
+      const network = networkRequirements !== undefined
       const result = await runner({
         args,
         cwd: bootstrap,
-        environment: { ...environment },
+        environment: network
+          ? {
+              ...environment,
+              UV_HTTP_RETRIES: '2',
+              UV_HTTP_TIMEOUT: '60',
+              UV_NO_PROGRESS: '1',
+              UV_OFFLINE: '0',
+            }
+          : { ...environment },
         executable,
         logPath,
         signal,
+        ...(network ? { stdin: networkRequirements, timeoutMs: ONLINE_SYNC_TIMEOUT_MS } : {}),
       })
       if (!result.exitConfirmed) {
         exitConfirmed = false
@@ -237,7 +270,7 @@ export async function assembleOfflineRuntime(input: {
       if (result.code !== 0) {
         throw new OfflineRuntimeAssemblyError(
           'RUNTIME_ASSEMBLY_COMMAND_FAILED',
-          'Offline runtime assembly failed. The previous runtime was not changed.',
+          'Runtime assembly failed. The previous runtime was not changed.',
         )
       }
       return result.stdout
@@ -286,22 +319,28 @@ export async function assembleOfflineRuntime(input: {
     if (!isWithin(pythonRoot, await fs.realpath(pythonExecutable))) {
       payloadChanged()
     }
-    await execute(uv, [
-      '--no-config',
-      '--offline',
-      'pip',
-      'sync',
-      '--no-index',
-      '--no-build',
-      '--require-hashes',
-      '--link-mode',
-      'copy',
-      '--find-links',
-      path.join(bootstrap, 'wheels'),
-      '--python',
-      pythonExecutable,
-      requirementsPath,
-    ])
+    await execute(
+      uv,
+      [
+        '--no-config',
+        ...(online ? [] : ['--offline']),
+        'pip',
+        'sync',
+        '--no-index',
+        '--no-build',
+        '--require-hashes',
+        '--link-mode',
+        'copy',
+        '--find-links',
+        path.join(bootstrap, 'wheels'),
+        '--python',
+        pythonExecutable,
+        online ? '-' : requirementsPath,
+      ],
+      // Hand uv the verified requirements directly. The on-disk diagnostic copy
+      // cannot widen the authorized network sources or change a wheel hash.
+      online ? requirements : undefined,
+    )
     if (!release.manifest.dependencyPolicy) {
       await execute(uv, ['--no-config', '--offline', 'pip', 'check', '--python', pythonExecutable])
     }
@@ -383,7 +422,7 @@ export async function assembleOfflineRuntime(input: {
     }
     throw new OfflineRuntimeAssemblyError(
       'RUNTIME_ASSEMBLY_FAILED',
-      'Offline runtime assembly did not complete. The previous runtime was not changed; any incomplete slots were retained.',
+      'Runtime assembly did not complete. The previous runtime was not changed; any incomplete slots were retained.',
       owned,
       exitConfirmed,
     )
@@ -421,6 +460,7 @@ export async function runOfflineRuntimeCommand(
   command: OfflineRuntimeCommand,
 ): Promise<OfflineRuntimeCommandResult> {
   const logIdentity = command.logIdentity ? { ...command.logIdentity } : undefined
+  const stdin = command.stdin
   if (!path.isAbsolute(command.executable) || !path.isAbsolute(command.cwd)) {
     storageInvalid()
   }
@@ -465,7 +505,7 @@ export async function runOfflineRuntimeCommand(
       detached: true,
       env: command.environment,
       shell: false,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: [stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
     })
   } catch (error) {
     await descriptor.close()
@@ -569,7 +609,7 @@ export async function runOfflineRuntimeCommand(
           'A runtime command exceeded its deadline.',
         ),
       ),
-    COMMAND_TIMEOUT_MS,
+    command.timeoutMs ?? COMMAND_TIMEOUT_MS,
   )
   let deferredLogClose = false
   let checkExitTimer: ReturnType<typeof setInterval> | undefined
@@ -600,6 +640,10 @@ export async function runOfflineRuntimeCommand(
         checkExit()
       })
       checkExitTimer = setInterval(checkExit, 100)
+      if (stdin !== undefined && child.stdin) {
+        child.stdin.once('error', stop)
+        child.stdin.end(command.signal?.aborted ? undefined : stdin)
+      }
     })
   } catch (error) {
     if (error instanceof OfflineRuntimeAssemblyError && !error.exitConfirmed) {
@@ -1007,7 +1051,7 @@ function verifyInstalledDistributions(
     payloadChanged()
   }
   const expected = new Map(
-    manifest.wheels.map((wheel) => [normalizedDistribution(wheel.distribution), wheel.version]),
+    manifest.wheels.map((wheel) => [normalizedDistribution(wheel.distribution), wheel]),
   )
   const actual = new Map<string, string>()
   for (const raw of value.packages) {
@@ -1028,25 +1072,52 @@ function verifyInstalledDistributions(
       payloadChanged()
     }
     actual.set(name, entry.version)
-    // Offline wheels need no direct_url metadata at all; reject editable/path/url provenance.
-    if (
-      typeof entry.direct !== 'object' ||
-      entry.direct === null ||
-      Array.isArray(entry.direct) ||
-      Object.keys(entry.direct).length
-    ) {
+    if (!matchesWheelProvenance(entry.direct, expected.get(name))) {
       payloadChanged()
     }
   }
   if (
     actual.size !== expected.size ||
-    [...expected].some(([name, version]) => actual.get(name) !== version)
+    [...expected].some(([name, wheel]) => actual.get(name) !== wheel.version)
   ) {
     throw new OfflineRuntimeAssemblyError(
       'RUNTIME_ASSEMBLY_PACKAGE_MISMATCH',
       'Installed distribution membership differs from the exact verified release.',
     )
   }
+}
+
+/** Uv 0.11.11 writes an empty archive_info even when --require-hashes checks the wheel. */
+function matchesWheelProvenance(value: unknown, wheel: RuntimeReleaseWheel | undefined): boolean {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false
+  }
+  const provenance = value as Record<string, unknown>
+  if (!wheel?.url) {
+    return Object.keys(provenance).length === 0
+  }
+  if (
+    Object.keys(provenance).sort().join(',') !== 'archive_info,url' ||
+    provenance.url !== wheel.url
+  ) {
+    return false
+  }
+  const info = provenance.archive_info
+  if (typeof info !== 'object' || info === null || Array.isArray(info)) {
+    return false
+  }
+  return Object.entries(info).every(([key, hash]) => {
+    if (key === 'hash') {
+      return hash === `sha256=${wheel.sha256}`
+    }
+    return (
+      key === 'hashes' &&
+      typeof hash === 'object' &&
+      hash !== null &&
+      Object.keys(hash).join(',') === 'sha256' &&
+      (hash as Record<string, unknown>).sha256 === wheel.sha256
+    )
+  })
 }
 
 async function workerWheelFiles(

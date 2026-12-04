@@ -33,6 +33,7 @@ import {
   type RuntimeReleaseFile,
   type RuntimeReleaseManifest,
   runtimeReleaseRequirements,
+  type RuntimeReleaseWheel,
   type VerifiedRuntimeRelease,
   verifyRuntimeRelease,
 } from './runtime-release.js'
@@ -41,6 +42,14 @@ const configuration = process.env.IGS_RUNTIME_RELEASE_CONFIG_FIXTURE
 const actualConfig = { skip: !configuration }
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const workerBytes = Buffer.from("__version__ = '0.1.0'\n")
+const upstreamWheel = {
+  distribution: 'annotated-doc',
+  path: 'wheels/annotated_doc-0.0.5-py3-none-any.whl',
+  sha256: '117bac03a25ede5df5440e855b32d556049ca169ead221505badf432fed4b101',
+  sizeBytes: 5302,
+  url: 'https://files.pythonhosted.org/packages/3e/30/e900b21425a860e195f32e37657aa1f7c7f2b1bfb26f03ca209b90933c06/annotated_doc-0.0.5-py3-none-any.whl',
+  version: '0.0.5',
+} as const satisfies RuntimeReleaseWheel
 const failure = (code: string) => (error: unknown) =>
   error instanceof OfflineRuntimeAssemblyError && error.code === code
 
@@ -50,14 +59,12 @@ test('default command execution captures bounded output and confirms its isolate
     const logPath = path.join(root, 'command.log')
     await writeFile(logPath, '', { flag: 'wx', mode: 0o600 })
     const result = await runOfflineRuntimeCommand({
-      args: [
-        '-e',
-        "process.stdout.write('owned metadata'); process.stderr.write('owned diagnostic')",
-      ],
+      args: ['-e', "process.stdin.pipe(process.stdout); process.stderr.write('owned diagnostic')"],
       cwd: root,
       environment: { LANG: 'C.UTF-8', PATH: '/usr/bin:/bin' },
       executable: process.execPath,
       logPath,
+      stdin: 'owned metadata',
     })
     assert.equal(result.code, 0)
     assert.equal(result.exitConfirmed, true)
@@ -173,6 +180,7 @@ async function withAssembly(
     source: string
   }) => Promise<void>,
   dependencyPolicy?: 'invoke-inference-v1',
+  online = false,
 ): Promise<void> {
   assert.ok(configuration, 'Provide the exact read-only 17-file config fixture')
   const root = await mkdtemp(path.join(os.tmpdir(), 'igs-offline-assembly-'))
@@ -233,7 +241,7 @@ async function withAssembly(
       releaseId: 'signed-test-release',
       requiredFreeBytes: 1024 * 1024 * 1024,
       requirementsPath: 'requirements.txt',
-      schemaVersion: 1,
+      schemaVersion: online ? 2 : 1,
       uv: { executable: 'uv/uv', version: '0.11.11' },
       wheels: [
         {
@@ -243,6 +251,7 @@ async function withAssembly(
           sizeBytes: wheel.length,
           version: '0.1.0',
         },
+        ...(online ? [upstreamWheel] : []),
       ],
       worker: {
         cpuVersion: '0.1.0',
@@ -297,7 +306,19 @@ async function withAssembly(
     const site = path.join(environmentRoot, 'lib/python3.12/site-packages')
     const inspection: Record<string, unknown> = {
       basePrefix: pythonRoot,
-      packages: [{ direct: {}, name: 'imagegen-worker', root: site, version: '0.1.0' }],
+      packages: [
+        { direct: {}, name: 'imagegen-worker', root: site, version: '0.1.0' },
+        ...(online
+          ? [
+              {
+                direct: { archive_info: {}, url: upstreamWheel.url },
+                name: upstreamWheel.distribution,
+                root: site,
+                version: upstreamWheel.version,
+              },
+            ]
+          : []),
+      ],
       prefix: environmentRoot,
       pythonVersion: '3.12.13',
       workerFiles: { '__init__.py': { bytes: workerBytes.length, sha256: digest(workerBytes) } },
@@ -452,6 +473,166 @@ test(
         }
       }
     })
+  },
+)
+
+test(
+  'signed online assembly requires consent and gives pinned requirements to only the dependency sync command',
+  actualConfig,
+  async () => {
+    await withAssembly(
+      async (f) => {
+        const inputs = {
+          commandRunner: f.runner,
+          release: f.release,
+          roots: f.roots,
+          runtimeId: 'runtime-a',
+        }
+        await assert.rejects(
+          assembleOfflineRuntime(inputs),
+          failure('RUNTIME_ASSEMBLY_NETWORK_NOT_AUTHORIZED'),
+        )
+        assert.equal(f.commands.length, 0)
+        assert.equal(existsSync(f.environmentRoot), false)
+        assert.equal(existsSync(f.pythonRoot), false)
+
+        const prepared = await assembleOfflineRuntime({ ...inputs, allowNetwork: true })
+        const online = f.commands.filter((command) => command.environment.UV_OFFLINE === '0')
+        assert.equal(online.length, 1)
+        const sync = online[0]
+        const copiedWheels = path.join(f.environmentRoot, 'bootstrap', 'wheels')
+        assert.deepEqual(sync.args, [
+          '--no-config',
+          'pip',
+          'sync',
+          '--no-index',
+          '--no-build',
+          '--require-hashes',
+          '--link-mode',
+          'copy',
+          '--find-links',
+          copiedWheels,
+          '--python',
+          prepared.pythonExecutable,
+          '-',
+        ])
+        const workerHash = digest(
+          await readFile(path.join(copiedWheels, 'imagegen_worker-0.1.0-py3-none-any.whl')),
+        )
+        assert.equal(
+          sync.stdin,
+          `annotated-doc @ ${upstreamWheel.url} --hash=sha256:${upstreamWheel.sha256}\n` +
+            `imagegen-worker==0.1.0 --hash=sha256:${workerHash}\n`,
+        )
+        assert.equal(
+          sync.environment.UV_CACHE_DIR,
+          path.join(f.environmentRoot, 'bootstrap/uv-cache'),
+        )
+        assert.equal(sync.environment.UV_PYTHON_DOWNLOADS, 'never')
+        assert.equal(sync.environment.UV_HTTP_TIMEOUT, '60')
+        assert.equal(sync.environment.UV_HTTP_RETRIES, '2')
+        assert.equal(sync.timeoutMs, 3_600_000)
+        for (const command of f.commands.filter((command) => command !== sync)) {
+          assert.equal(command.environment.UV_OFFLINE, '1')
+          assert.equal(command.timeoutMs, undefined)
+          assert.equal(command.stdin, undefined)
+        }
+        assert.equal(prepared.environment.UV_OFFLINE, '1')
+        assert.equal(existsSync(f.roots.pointerFile), false)
+      },
+      'invoke-inference-v1',
+      true,
+    )
+  },
+)
+
+test(
+  'a failed or aborted online sync and mismatched installed source retain the unactivated slots and prior pointer',
+  actualConfig,
+  async (t) => {
+    for (const [mode, code] of [
+      ['sync refused', 'RUNTIME_ASSEMBLY_COMMAND_FAILED'],
+      ['sync aborted', 'RUNTIME_ASSEMBLY_CANCELED'],
+      ['sync exit pending', 'RUNTIME_ASSEMBLY_EXIT_UNCONFIRMED'],
+      ['wrong installed URL', 'RUNTIME_ASSEMBLY_PAYLOAD_CHANGED'],
+      ['wrong installed hash', 'RUNTIME_ASSEMBLY_PAYLOAD_CHANGED'],
+      ['editable installed source', 'RUNTIME_ASSEMBLY_PAYLOAD_CHANGED'],
+    ] as const) {
+      await t.test(mode, async () =>
+        withAssembly(
+          async (f) => {
+            const previous = Buffer.from('working release\n')
+            await writeFile(f.roots.pointerFile, previous)
+            const controller = new AbortController()
+            await assert.rejects(
+              assembleOfflineRuntime({
+                allowNetwork: true,
+                commandRunner: async (command) => {
+                  const result = await f.runner(command)
+                  if (!command.args.includes('sync')) {
+                    return result
+                  }
+                  if (mode === 'sync refused') {
+                    return { ...result, code: 1 }
+                  }
+                  if (mode === 'sync exit pending') {
+                    return { ...result, exitConfirmed: false }
+                  }
+                  if (mode === 'sync aborted') {
+                    assert.equal(command.signal, controller.signal)
+                    controller.abort()
+                    return result
+                  }
+                  const upstream = (f.inspection.packages as Record<string, unknown>[])[1]
+                  const wrongProvenance = {
+                    'editable installed source': {
+                      dir_info: { editable: true },
+                      url: upstreamWheel.url,
+                    },
+                    'wrong installed hash': {
+                      archive_info: { hashes: { sha256: 'a'.repeat(64) } },
+                      url: upstreamWheel.url,
+                    },
+                    'wrong installed URL': { archive_info: {}, url: `${upstreamWheel.url}?other` },
+                  }
+                  upstream.direct = wrongProvenance[mode]
+                  return result
+                },
+                release: f.release,
+                roots: f.roots,
+                runtimeId: 'runtime-a',
+                signal: controller.signal,
+              }),
+              (error: unknown) => {
+                assert.ok(error instanceof OfflineRuntimeAssemblyError)
+                assert.equal(error.code, code)
+                assert.equal(error.exitConfirmed, mode !== 'sync exit pending')
+                assert.deepEqual(
+                  new Set(error.retainedPaths),
+                  new Set([f.environmentRoot, f.pythonRoot]),
+                )
+                return true
+              },
+            )
+            assert.ok(
+              !f.commands.some((command) =>
+                command.args.includes('imagegen_worker.runtime_dependencies'),
+              ),
+            )
+            for (const root of [f.pythonRoot, f.environmentRoot]) {
+              assert.ok(existsSync(path.join(root, OFFLINE_RUNTIME_INCOMPLETE_MARKER)))
+            }
+            assert.equal(
+              existsSync(path.join(f.environmentRoot, 'runtime-installation.json')),
+              false,
+            )
+            assert.deepEqual(await readFile(f.roots.pointerFile), previous)
+          },
+          'invoke-inference-v1',
+          true,
+        ),
+      )
+    }
   },
 )
 

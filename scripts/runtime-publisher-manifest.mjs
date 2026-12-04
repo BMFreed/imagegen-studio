@@ -1,8 +1,8 @@
 /**
- * InvokeAI 64ff2c600, ModelHash._get_hashlib → ModelOnDisk.hash: bounded per-file hashing. Invoke
- * Launcher c267bdb4, shared/pins.ts → InstallManager.startInstall: pin the selected release before
- * installation. The existing Studio wheelhouse and managed-runtime contracts supply the artifact
- * and compatibility fields.
+ * InvokeAI 64ff2c600f04d220e470fdaeec570bd402af42a7: model_hash.py / model_on_disk.py. Launcher
+ * c267bdb439519216b277a7a8c6ad408b9d79efce: src/shared/pins.ts supplies release files and inspects
+ * generated lock package blocks for src/main/install-manager.ts, called by src/main/index.ts. The
+ * Studio publisher additionally signs the selected artifact identities.
  */
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
@@ -80,6 +80,7 @@ function exact(value, fields) {
 }
 
 function readSettings(appVersion, settings) {
+  const onlineDelivery = Object.hasOwn(object(settings), 'wheelDelivery')
   const values = exact(settings, [
     'releaseId',
     'pythonBuildId',
@@ -88,6 +89,7 @@ function readSettings(appVersion, settings) {
     'minimumNvidiaDriver',
     'gpuArchitectures',
     'requiredFreeBytes',
+    ...(onlineDelivery ? ['wheelDelivery'] : []),
   ])
   need(
     [appVersion, values.releaseId, values.pythonBuildId, values.uvVersion].every(
@@ -104,7 +106,8 @@ function readSettings(appVersion, settings) {
       ) &&
       new Set(values.gpuArchitectures).size === values.gpuArchitectures.length &&
       Number.isSafeInteger(values.requiredFreeBytes) &&
-      values.requiredFreeBytes > 0,
+      values.requiredFreeBytes > 0 &&
+      (!onlineDelivery || values.wheelDelivery === 'pypi'),
     'Publisher release settings are invalid.',
   )
   return { ...values, gpuArchitectures: [...values.gpuArchitectures] }
@@ -114,7 +117,31 @@ function policyList(value, item) {
   return Array.isArray(value) && value.length === 1 && value[0] === item
 }
 
-function wheelhouseSelection({ planBytes, verificationBytes, lockBytes, projectBytes }) {
+/** Index only the generated PyPI wheel records needed to verify the online plan's sources. */
+function lockedPyPIWheels(lockBytes) {
+  const entries = new Set()
+  for (const block of lockBytes
+    .toString('utf8')
+    .split(/^\[\[package\]\]\r?$/m)
+    .slice(1)) {
+    if (!/^source = \{ registry = "https:\/\/pypi\.org\/simple" \}\r?$/m.test(block)) continue
+    const name = block.match(/^name = "([^"]+)"\r?$/m)?.[1]
+    const version = block.match(/^version = "([^"]+)"\r?$/m)?.[1]
+    const wheels = block.match(/^wheels = \[\s*\n([\s\S]*?)^\]/m)?.[1]
+    if (!name || !version || !wheels) continue
+    for (const [, url, sha256, size] of wheels.matchAll(
+      /^\s*\{ url = "(https:\/\/files\.pythonhosted\.org\/packages\/[^"\s]+\.whl)", hash = "sha256:([a-f0-9]{64})", size = (\d+), [^\r\n]*\},\r?$/gm,
+    )) {
+      entries.add(wheelIdentity(name, version, url, sha256, Number(size)))
+    }
+  }
+  return entries
+}
+
+const wheelIdentity = (distribution, version, url, sha256, sizeBytes) =>
+  JSON.stringify([distribution, version, url, sha256, sizeBytes])
+
+function wheelhouseSelection({ planBytes, verificationBytes, lockBytes, projectBytes, online }) {
   const planSha256 = sha256(planBytes)
   const verificationSha256 = sha256(verificationBytes, 2 * MiB)
   const plan = jsonObject(planBytes)
@@ -177,6 +204,7 @@ function wheelhouseSelection({ planBytes, verificationBytes, lockBytes, projectB
   const verifiedRows = new Map(verification.wheels.map((row) => [object(row).filename, row]))
   need(verifiedRows.size === plan.wheels.length, 'Duplicate verified wheel filename.')
   const distributions = new Set()
+  const lockedSources = online ? lockedPyPIWheels(lockBytes) : null
   let total = 0
   let external = 0
   let worker = false
@@ -219,22 +247,42 @@ function wheelhouseSelection({ planBytes, verificationBytes, lockBytes, projectB
         typeof url === 'string' && url.length > 0,
         'An external wheel is missing its locked source.',
       )
+      if (lockedSources) {
+        need(
+          lockedSources.has(wheelIdentity(distribution, version, url, sha256, sizeBytes)),
+          'An external wheel source differs from its locked PyPI artifact.',
+        )
+      }
       external += sizeBytes
     }
     total += sizeBytes
-    return { distribution, version, path: row.path, sha256, sizeBytes }
+    return {
+      distribution,
+      version,
+      path: row.path,
+      sha256,
+      sizeBytes,
+      ...(online && url !== null ? { url } : {}),
+    }
   })
-  const requirements = runtimeReleaseRequirements({ wheels })
   need(
     worker &&
+      (!online || external > 0) &&
       total <= 32 * GiB &&
       total === plan.totalWheelBytes &&
       total === verification.totalWheelBytes &&
       external === plan.externalWheelBytes &&
-      requirements === plan.requirements,
+      runtimeReleaseRequirements({ wheels }) === plan.requirements,
     'The wheelhouse proof does not cover the exact offline requirements.',
   )
-  return { target, wheels, lockSha256, requirements, planSha256, verificationSha256 }
+  return {
+    target,
+    wheels,
+    lockSha256,
+    requirements: runtimeReleaseRequirements({ wheels, schemaVersion: online ? 2 : 1 }),
+    planSha256,
+    verificationSha256,
+  }
 }
 
 const identity = (stat) =>
@@ -278,7 +326,7 @@ async function inventory(payloadDirectory, wheels, requirements, requiredFreeByt
   )
   const fixedFiles = new Map([
     ...CONFIG_FILES.map(([name, sha256]) => [name, { sha256 }]),
-    ...wheels.map((wheel) => [wheel.path, wheel]),
+    ...wheels.filter((wheel) => wheel.url === undefined).map((wheel) => [wheel.path, wheel]),
     ['uv/uv', { executable: true }],
     ['requirements.txt', { sha256: sha256(Buffer.from(requirements), MiB) }],
   ])
@@ -401,14 +449,15 @@ export async function buildRuntimePublisherManifest({
   projectBytes,
 }) {
   const values = readSettings(appVersion, settings)
+  const online = values.wheelDelivery === 'pypi'
   const { target, wheels, lockSha256, requirements, planSha256, verificationSha256 } =
-    wheelhouseSelection({ planBytes, verificationBytes, lockBytes, projectBytes })
+    wheelhouseSelection({ planBytes, verificationBytes, lockBytes, projectBytes, online })
   const files = await inventory(payloadDirectory, wheels, requirements, values.requiredFreeBytes)
   return {
     planSha256,
     verificationSha256,
     manifest: {
-      schemaVersion: 1,
+      schemaVersion: online ? 2 : 1,
       appVersion,
       releaseId: values.releaseId,
       dependencyPolicy: POLICY,

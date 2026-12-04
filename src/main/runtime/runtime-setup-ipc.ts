@@ -25,6 +25,10 @@ import {
   createEngineInstallPlan,
   ENGINE_OUTPAINT_INFILL_ARTIFACT_ID,
 } from './engine-install-plan.js'
+import {
+  ENGINE_RUNTIME_TRANSPORT_ARTIFACT_ID,
+  ENGINE_RUNTIME_WHEEL_ARTIFACT_PREFIX,
+} from './engine-metadata-installation.js'
 import { LAMA_OUTPAINT_ARTIFACT } from './lama-manifest.js'
 
 type Caller = { mainFrame: unknown }
@@ -238,17 +242,29 @@ function projectEngineReview(
       return null
     }
     const artifacts = review.plan.artifacts
-    if (!Array.isArray(artifacts) || artifacts.length !== 2) {
+    if (!Array.isArray(artifacts)) {
       return null
     }
-    const runtime = artifacts.find((artifact) => artifact.kind === 'runtime')
+    const [runtime, ...wheels] = artifacts.filter((artifact) => artifact.kind === 'runtime')
     const infill = artifacts.find((artifact) => artifact.kind === 'outpaint-infill')
     if (
       !runtime ||
-      runtime.id !== 'python-runtime-transport' ||
+      runtime.id !== ENGINE_RUNTIME_TRANSPORT_ARTIFACT_ID ||
+      runtime.filename !== 'runtime-payload.zip' ||
       typeof runtime.sourceCached !== 'boolean' ||
-      (!runtime.sourceCached && review.source !== 'verified-metadata') ||
+      ((!runtime.sourceCached || wheels.length > 0) && review.source !== 'verified-metadata') ||
       runtime.reused ||
+      wheels.some(
+        (wheel) =>
+          !wheel.id.startsWith(ENGINE_RUNTIME_WHEEL_ARTIFACT_PREFIX) ||
+          !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(
+            wheel.id.slice(ENGINE_RUNTIME_WHEEL_ARTIFACT_PREFIX.length),
+          ) ||
+          !wheel.filename.endsWith('.whl') ||
+          wheel.installedSizeBytes !== null ||
+          wheel.sourceCached !== false ||
+          wheel.reused !== false,
+      ) ||
       !infill ||
       infill.id !== ENGINE_OUTPAINT_INFILL_ARTIFACT_ID ||
       infill.filename !== LAMA_OUTPAINT_ARTIFACT.filename ||
@@ -260,15 +276,15 @@ function projectEngineReview(
     }
     // Reuse the existing planner's strict byte/reuse/cache accounting rather than duplicate it.
     const expected = createEngineInstallPlan({
-      runtimeArtifacts: [
-        {
-          filename: runtime.filename,
-          id: runtime.id,
-          installedSizeBytes: runtime.installedSizeBytes,
-          sha256: runtime.sha256,
-          sizeBytes: runtime.sizeBytes,
-        },
-      ],
+      runtimeArtifacts: [runtime, ...wheels].map(
+        ({ filename, id, installedSizeBytes, sha256, sizeBytes }) => ({
+          filename,
+          id,
+          installedSizeBytes,
+          sha256,
+          sizeBytes,
+        }),
+      ),
       verifiedCachedRuntimeArtifacts: runtime.sourceCached
         ? [
             {
@@ -303,7 +319,7 @@ function projectEngineReview(
       releaseId: review.releaseId,
       requiredFreeBytes: null,
       runtimeRequiredFreeBytes: review.runtimeRequiredFreeBytes,
-      runtimeSourceCached: runtime.sourceCached,
+      runtimeSourceCached: runtime.sourceCached && wheels.length === 0,
       scope: 'engine',
       source: review.source ?? 'verified-local-cache',
       token: review.token,
