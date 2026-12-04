@@ -5,10 +5,13 @@ import type { RuntimeSetupReview } from '../../shared/runtime-setup.js'
 import assert from 'node:assert/strict'
 import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto'
 import { constants } from 'node:fs'
+import fsPromises from 'node:fs/promises'
 import * as fs from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
 
 import type {
   ModelDownloadInput,
@@ -48,8 +51,10 @@ import {
 import {
   RUNTIME_INSTALLATION_CLAIM,
   RUNTIME_INSTALLATION_JOURNAL,
+  RUNTIME_INSTALLATION_RECOVERY_CLAIM,
   RuntimeInstallationError,
 } from './runtime-installation.js'
+import { readRuntimeProcessContext } from './runtime-process-gate.js'
 import { produceRuntimeTransport } from './runtime-release-transport.js'
 import {
   canonicalRuntimeReleaseJson,
@@ -1356,6 +1361,112 @@ test(
       await absent(f.roots.pointerFile)
       assert.ok(f.events.includes('cpu-closed-1'))
     })
+  },
+)
+
+test(
+  'shutdown awaits removal of its active recovery guard while keeping an unresolved installation',
+  { skip: process.platform !== 'linux', timeout: 10_000 },
+  async (t) => {
+    const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'igs-runtime-recovery-shutdown-'))
+    const allowRemoval = deferred()
+    const removeEntered = deferred()
+    let status: ReturnType<RuntimeManager['getStatus']> | undefined
+    let shutdown: Promise<boolean> | undefined
+    let restoreUnlink: (() => void) | undefined
+    try {
+      const roots = await createRuntimeRoots(temporary)
+      const manager = new RuntimeManager(roots, { arch: 'x64', platform: 'linux' })
+      const { bootId, namespace } = await readRuntimeProcessContext()
+      const stat = await fs.readFile('/proc/self/stat', 'ascii')
+      const startTicks = stat.slice(stat.lastIndexOf(') ') + 2).split(' ')[19]
+      const otherNamespace = namespace === 'pid:[1]' ? 'pid:[2]' : 'pid:[1]'
+      // Reused Main PID, but the detached process belongs to a namespace we cannot verify.
+      const owner = { bootId, pid: process.pid, startTicks: String(BigInt(startTicks) + 1n) }
+      const attemptId = randomUUID()
+      const runtimeId = `release-${randomUUID()}`
+      const claim = { attemptId, owner, schemaVersion: 1 }
+      const journal = {
+        ...claim,
+        candidatePointer: null,
+        mode: 'install',
+        phase: 'preparing',
+        prepared: null,
+        previousPointer: null,
+      }
+      const sidecar = {
+        ...claim,
+        group: { bootId, namespace: otherNamespace, pid: process.pid + 1, startTicks: '1' },
+        namespace: otherNamespace,
+        previousPointer: null,
+        runtimeId,
+      }
+      const metadata = [
+        [RUNTIME_INSTALLATION_CLAIM, claim],
+        [RUNTIME_INSTALLATION_JOURNAL, journal],
+        [`.igs-runtime-install-processes-${attemptId}.json`, sidecar],
+      ] as const
+      const retained = metadata.map(
+        ([name, value]) =>
+          [path.join(roots.runtimeDir, name), `${JSON.stringify(value)}\n`] as const,
+      )
+      await Promise.all(retained.map(([file, bytes]) => fs.writeFile(file, bytes, { mode: 0o600 })))
+      const guard = path.join(roots.runtimeDir, RUNTIME_INSTALLATION_RECOVERY_CLAIM)
+      const actualUnlink = fsPromises.unlink
+      const mock = t.mock.method(
+        fsPromises,
+        'unlink',
+        async (file: Parameters<typeof actualUnlink>[0]) => {
+          if (
+            typeof file === 'string' &&
+            path.basename(file) === RUNTIME_INSTALLATION_RECOVERY_CLAIM &&
+            (await fs.realpath(path.dirname(file))) === roots.runtimeDir
+          ) {
+            removeEntered.resolve()
+            await allowRemoval.promise
+          }
+          return await actualUnlink(file)
+        },
+      )
+      syncBuiltinESMExports()
+      restoreUnlink = () => {
+        mock.mock.restore()
+        syncBuiltinESMExports()
+      }
+
+      status = manager.getStatus()
+      assert.equal(
+        await Promise.race([
+          removeEntered.promise.then(() => 'removing'),
+          status.then(() => 'returned'),
+        ]),
+        'removing',
+      )
+      const guardBytes = await fs.readFile(guard, 'utf8')
+      assert.equal(JSON.parse(guardBytes).owner.pid, process.pid)
+      manager.preventNewGenerationWork()
+      shutdown = manager.retryUnconfirmedGenerationExit()
+      assert.equal(
+        await Promise.race([shutdown.then(() => 'finished'), setImmediate('waiting')]),
+        'waiting',
+        'Shutdown cannot settle while its real recovery guard removal is blocked.',
+      )
+      assert.equal(await fs.readFile(guard, 'utf8'), guardBytes)
+
+      allowRemoval.resolve()
+      assert.equal(await shutdown, true)
+      assert.equal(value(await status).kind, 'needs-repair')
+      await absent(guard)
+      await absent(roots.pointerFile)
+      for (const [file, bytes] of retained) {
+        assert.equal(await fs.readFile(file, 'utf8'), bytes)
+      }
+    } finally {
+      allowRemoval.resolve()
+      await Promise.allSettled([status, shutdown])
+      restoreUnlink?.()
+      await fs.rm(temporary, { force: true, recursive: true })
+    }
   },
 )
 

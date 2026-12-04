@@ -189,6 +189,17 @@ passed both qualification passes in a distinct slot and reopened Ready.
 Both later AppImage lifetimes closed normally. This is a local recovery
 receipt with a controlled group exit. [Live sync recovery](./phase-5-packaged-runtime-installation-recovery-research.md#cut-during-live-upstream-wheel-sync)
 
+The fixed AppImage also refused visible Repair while the exact old UV group
+was live. It preserved the original attempt across a normal close and
+reopened Ready after the group exited and explicit Setup succeeded. A
+separate signed offline Repair interrupted Main after the actual CUDA worker
+announced Ready and the candidate pointer was published. Startup performed
+the exact rollback and reopened the previous runtime Ready.
+The preceding CPU qualification cut kept the prior pointer and both
+incomplete candidate markers, then reopened the prior runtime Ready.
+[Live-group refusal](./phase-5-packaged-runtime-installation-recovery-research.md#refusal-while-the-recorded-group-is-live) ·
+[Worker cut](./phase-5-packaged-runtime-installation-recovery-research.md#cut-at-the-worker-qualification-boundaries)
+
 ### Trained generation from the online-installed slot
 
 Run `20261204-online-interruption-r1/trained-noobai-eps` continued the exact

@@ -852,6 +852,10 @@ export class RuntimeManager {
 
   /** Confirm exit of a failed generation, qualification or startup child without starting another. */
   async retryUnconfirmedGenerationExit(): Promise<boolean> {
+    if (this.generationShutdownRequested) {
+      // Status and preview can hold the on-disk recovery claim until their sweep settles.
+      await this.installationRecovery
+    }
     if (this.installationOperation) {
       if (!this.generationShutdownRequested) {
         return false

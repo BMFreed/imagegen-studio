@@ -37,6 +37,7 @@ import {
 } from '../../src/main/runtime/runtime-installation.js'
 import { runtimeProcessGroupExited } from '../../src/main/runtime/runtime-process-gate.js'
 import { runtimeReleaseRequirements } from '../../src/main/runtime/runtime-release.js'
+import { installPackagedRuntimeWorkerCut } from './packaged-runtime-worker-cut.js'
 
 const appVersion = 'qualification-0.1.0'
 const runtimeUrl = 'https://runtime-qualification.example.org/runtime.zip'
@@ -68,6 +69,7 @@ interface SetupConfig {
   transportEnvelope: BytePin
   trustedKeys: BytePin
   unsupportedDriverProbe?: boolean
+  workerQualificationCut?: 'cpu' | 'cuda'
 }
 
 interface RepairCandidate {
@@ -104,7 +106,11 @@ export async function createPackagedRuntimeSetupManager(
   } else {
     // The historical venv embeds absolute paths. Its canonical AppData path
     // is mounted over the owned state for this one private fixture.
-    assert.match(path.basename(run), /^protocol-repair(?:-r(?:[2-9]|[1-9]\d+))?$/)
+    if (config.workerQualificationCut) {
+      assert.equal(path.basename(run), `worker-${config.workerQualificationCut}-cut`)
+    } else {
+      assert.match(path.basename(run), /^protocol-repair(?:-r(?:[2-9]|[1-9]\d+))?$/)
+    }
     assert.equal(dataRoot, config.repairDataRoot)
     assertChild(path.join(artifacts, 'runs/packaged-installed-engine'), dataRoot)
     assert.equal(path.basename(dataRoot), 'imagegen-studio')
@@ -211,7 +217,9 @@ export async function createPackagedRuntimeSetupManager(
         throw error
       }
     },
-    ...(recoveryCut && { assembleWithOwnedProcesses: true as const }),
+    ...((recoveryCut || config.workerQualificationCut) && {
+      assembleWithOwnedProcesses: true as const,
+    }),
     ensureAuxiliaryReady: async () => {
       await resources.resolveVerifiedOutpaintInfill()
     },
@@ -256,6 +264,9 @@ export async function createPackagedRuntimeSetupManager(
         throw error
       }
     }
+  }
+  if (config.workerQualificationCut) {
+    installPackagedRuntimeWorkerCut({ phase: config.workerQualificationCut, roots, run, uid })
   }
   return new RuntimeManager(roots, undefined, repairFault?.start, backend, advisory)
 }
@@ -1051,6 +1062,7 @@ function readConfig(bytes: Buffer): SetupConfig {
         'transportEnvelope',
         'trustedKeys',
         'unsupportedDriverProbe',
+        'workerQualificationCut',
       ].includes(key),
     ),
   )
@@ -1096,6 +1108,11 @@ function readConfig(bytes: Buffer): SetupConfig {
         value.unsupportedDriverProbe !== true &&
         value.postActivationCudaFault !== true),
   )
+  assert.ok(
+    value.workerQualificationCut === undefined ||
+      ((value.workerQualificationCut === 'cpu' || value.workerQualificationCut === 'cuda') &&
+        typeof value.repairDataRoot === 'string'),
+  )
   return {
     appVersion,
     interruptBeforeWheelSync: value.interruptBeforeWheelSync,
@@ -1109,6 +1126,7 @@ function readConfig(bytes: Buffer): SetupConfig {
     transportEnvelope: readPin(value.transportEnvelope),
     trustedKeys: readPin(value.trustedKeys),
     unsupportedDriverProbe: value.unsupportedDriverProbe === true,
+    workerQualificationCut: value.workerQualificationCut,
   }
 }
 

@@ -44,6 +44,7 @@ const cancelPrefixBytes = 1024 ** 2
 const appVersion = 'qualification-0.1.0'
 const genericFailure =
   'Image setup could not be completed. Check runtime status before trying again.'
+const recoveryRequiredMessage = 'Recover interrupted runtime setup before continuing.'
 const fileFlags = constants.O_RDONLY | constants.O_NOFOLLOW
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex')
 
@@ -425,6 +426,90 @@ async function assertLiveWheelSyncWitness({ dataRoot, runtime, cut, manifest }) 
   }
 }
 
+// InvokeAI 64ff2c600f04d220e470fdaeec570bd402af42a7 uses Linux start identity to preserve a live
+// claim in install_staging_ledger.py::sweep_stale_claims, called by model_install_default.py::start
+// through api/dependencies.py. The detached uv group here has its own Studio installation record.
+async function observeLiveGroup(cut) {
+  const { group } = cut.processRecordValue
+  const expected = cut.wheelSyncWitness
+  const { pid, startTicks } = group
+  assert.ok(Number.isSafeInteger(pid) && pid > 1 && pid !== cut.owner.pid)
+  const proc = `/proc/${pid}`
+  const [boot, viewerNamespace, namespace, stat, executable, cwd, commandLine] = await Promise.all([
+    readFile('/proc/sys/kernel/random/boot_id', 'ascii'),
+    readlink('/proc/self/ns/pid'),
+    readlink(`${proc}/ns/pid`),
+    readFile(`${proc}/stat`, 'ascii'),
+    readlink(`${proc}/exe`),
+    readlink(`${proc}/cwd`),
+    readFile(`${proc}/cmdline`, 'utf8'),
+  ])
+  const end = stat.lastIndexOf(') ')
+  assert.ok(end > 0 && stat.startsWith(`${pid} (`))
+  const fields = stat
+    .slice(end + 2)
+    .trim()
+    .split(/\s+/)
+  const [state, parent, processGroupId, sessionId] = fields
+  assert.match(state, /^[RSDTtKWPI]$/)
+  assert.equal(boot.trim(), group.bootId)
+  assert.equal(namespace, viewerNamespace)
+  assert.equal(namespace, group.namespace)
+  assert.equal(fields[19], startTicks)
+  assert.equal(Number(processGroupId), pid)
+  assert.equal(Number(sessionId), pid)
+  assert.equal(executable, expected.executable)
+  assert.equal(cwd, expected.cwd)
+  assert.deepEqual(commandLine.split('\0'), [...expected.argv, ''])
+  const checked = await readFile(`${proc}/stat`, 'ascii')
+  assert.ok(checked.startsWith(`${pid} (`) && checked.includes(') '))
+  const current = checked
+    .slice(checked.lastIndexOf(') ') + 2)
+    .trim()
+    .split(/\s+/)
+  assert.match(current[0], /^[RSDTtKWPI]$/)
+  assert.deepEqual([current[2], current[3], current[19]], [processGroupId, sessionId, startTicks])
+  return {
+    bootId: group.bootId,
+    namespace,
+    pid,
+    startTicks,
+    parentPid: Number(parent),
+    processGroupId: Number(processGroupId),
+    sessionId: Number(sessionId),
+    state,
+  }
+}
+
+async function observeRuntimeRecoveryRefusal(page) {
+  await waitForRuntimeSetupEntry(page, 'repair')
+  const ipc = await page.evaluate(async () => ({
+    status: await globalThis.api.runtime.getStatus(),
+    preview: await globalThis.api.runtime.previewInstallation('repair'),
+    progress: await globalThis.api.runtime.getInstallationProgress(),
+  }))
+  assert.deepEqual(ipc, {
+    status: {
+      ok: true,
+      value: {
+        kind: 'needs-repair',
+        profile: 'linux-nvidia',
+        detail:
+          'An interrupted runtime installation requires recovery before image work can start.',
+      },
+    },
+    preview: {
+      ok: false,
+      error: {
+        code: 'RUNTIME_INSTALL_RECOVERY_REQUIRED',
+        message: recoveryRequiredMessage,
+      },
+    },
+    progress: { ok: true, value: { operation: null, revision: 0 } },
+  })
+  return ipc
+}
+
 function expectedReview(transport, manifest) {
   assert.equal(transport.appVersion, appVersion)
   assert.equal(typeof transport.releaseId, 'string')
@@ -493,7 +578,13 @@ async function verifyExpanded(root, manifest) {
 }
 
 /** This transport exists only in the isolated harness. No public endpoint or redirected URL. */
-export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, protocolRepair }) {
+export async function preparePackagedRuntimeSetupControl({
+  root,
+  mode,
+  inputs,
+  protocolRepair,
+  workerCut,
+}) {
   assert.ok(
     [
       'incompatible',
@@ -511,10 +602,13 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
       'success',
       'rollback',
       'protocol-repair',
+      'worker-cpu-cut',
+      'worker-cuda-cut',
     ].includes(mode),
     mode,
   )
   assert.equal(Boolean(protocolRepair), mode === 'protocol-repair')
+  assert.equal(Boolean(workerCut), mode === 'worker-cpu-cut' || mode === 'worker-cuda-cut')
   const cancelRepairKeyboard = mode === 'cancel-repair-keyboard'
   const cancelKeyboard = mode === 'cancel-keyboard' || cancelRepairKeyboard
   const cancelReload = mode === 'cancel-reload'
@@ -530,8 +624,9 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
   assert.ok(root.startsWith(`${runs}/`) && path.resolve(root) === root)
   assert.equal(await realpath(root), root)
   assert.equal((await lstat(root)).uid, process.getuid())
-  const dataRoot = protocolRepair?.appData ?? path.join(root, 'data/imagegen-studio')
-  if (!protocolRepair) await absence(dataRoot)
+  const dataRoot =
+    protocolRepair?.appData ?? workerCut?.appData ?? path.join(root, 'data/imagegen-studio')
+  if (!protocolRepair && !workerCut) await absence(dataRoot)
   const runtime = path.join(dataRoot, 'runtime')
   const downloads = path.join(dataRoot, 'cache/runtime-downloads')
   const cache = path.join(downloads, 'qualification-runtime-transport')
@@ -610,6 +705,8 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
     success: ['/runtime.zip', '/big-lama.pt', '/big-lama.pt'],
     rollback: ['/runtime.zip', '/big-lama.pt', '/big-lama.pt'],
     'protocol-repair': ['/runtime.zip', '/big-lama.pt'],
+    'worker-cpu-cut': ['/runtime.zip', '/big-lama.pt'],
+    'worker-cuda-cut': ['/runtime.zip', '/big-lama.pt'],
   }[mode]
   const sources = new Map([
     ['/runtime.zip', inputs.archive],
@@ -729,7 +826,10 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
           ...(recoverBeforeWheelSync ? { recoverBeforeWheelSync: true } : {}),
           ...(recoverDuringWheelSync ? { recoverDuringWheelSync: true } : {}),
           ...(mode === 'rollback' ? { postActivationCudaFault: true } : {}),
-          ...(protocolRepair ? { repairDataRoot: dataRoot } : {}),
+          ...(protocolRepair || workerCut ? { repairDataRoot: dataRoot } : {}),
+          ...(workerCut
+            ? { workerQualificationCut: mode === 'worker-cpu-cut' ? 'cpu' : 'cuda' }
+            : {}),
         },
         null,
         2,
@@ -767,7 +867,7 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
         ...(cancelReload ? { main: await readMainIdentity(mainPid) } : {}),
       }
     },
-    async runSuccess({ launch, closeNormally }) {
+    async runSuccess({ launch, closeNormally, confirmCut }) {
       const context = {
         root,
         dataRoot,
@@ -785,14 +885,36 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
           await import('./packaged-runtime-protocol-repair.mjs')
         return await runPackagedRuntimeProtocolRepair({ ...context, profile: protocolRepair })
       }
+      if (workerCut) {
+        const { runPackagedRuntimeWorkerCut } =
+          await import('./packaged-runtime-worker-cut-control.mjs')
+        return await runPackagedRuntimeWorkerCut({
+          ...context,
+          profile: workerCut,
+          phase: mode === 'worker-cpu-cut' ? 'cpu' : 'cuda',
+          confirmCut,
+        })
+      }
       assert.ok(mode === 'success' || mode === 'rollback')
       return await runPackagedRuntimeSetupSuccess({
         ...context,
         rollback: mode === 'rollback',
       })
     },
-    async runInterruptedAssembly({ launch, closeNormally, confirmCut }) {
+    async runInterruptedAssembly({
+      launch,
+      closeNormally,
+      confirmCut,
+      confirmLiveCut,
+      settleLiveCut,
+    }) {
       assert.ok(interruptBeforeWheelSync || recoverInterruptedSetup)
+      const liveCut = confirmLiveCut !== undefined || settleLiveCut !== undefined
+      if (liveCut) {
+        assert.ok(recoverDuringWheelSync)
+        assert.equal(typeof confirmLiveCut, 'function')
+        assert.equal(typeof settleLiveCut, 'function')
+      }
       const installed = await launch('setup-v2-interrupted')
       const { page } = installed
       const initialStatus = await getRuntimeSetupStatus(page)
@@ -804,7 +926,7 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
       const initialProgress = await getRuntimeSetupProgress(page)
       assert.deepEqual(initialProgress, { operation: null, revision: 0 })
       await confirmRuntimeSetupReview(page, setup)
-      const cut = await confirmCut(installed)
+      const cut = await (liveCut ? confirmLiveCut : confirmCut)(installed)
       assert.equal(cut.schemaVersion, 1)
       assert.equal(cut.phase, 'preparing')
       assert.equal(cut.releaseId, manifest.releaseId)
@@ -845,6 +967,52 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
       const before = await readInterruptedAssembly(runtime, cut)
       if (recoverDuringWheelSync) {
         await assertLiveWheelSyncWitness({ dataRoot, runtime, cut, manifest })
+      }
+
+      let liveRefusal
+      if (liveCut) {
+        const checkLive = async () => {
+          const group = await observeLiveGroup(cut)
+          assert.deepEqual(requests, transferred)
+          assert.deepEqual(await readInterruptedAssembly(runtime, cut), before)
+          return group
+        }
+        const liveBefore = await checkLive()
+        const refused = await launch('setup-v2-live-refusal')
+        let ipc
+        let liveAfter
+        let visibleError
+        try {
+          // A startup status probe can temporarily hold the sweep claim while
+          // it classifies this live group. Observe its completed refusal first.
+          await observeRuntimeRecoveryRefusal(refused.page)
+          await checkLive()
+          await openRuntimeSetupReview(refused.page, 'repair')
+          visibleError = await waitForRuntimeSetupError(
+            refused.page,
+            'repair',
+            recoveryRequiredMessage,
+          )
+          ipc = await observeRuntimeRecoveryRefusal(refused.page)
+          liveAfter = await checkLive()
+        } finally {
+          await closeNormally(refused)
+        }
+        assert.equal(refused.normalPhysicalExit, true)
+        assert.equal(refused.forcedCleanup, false)
+        const liveClosed = await checkLive()
+        const settled = await settleLiveCut(installed, cut)
+        assert.throws(() => process.kill(-liveClosed.pid, 0), { code: 'ESRCH' })
+        assert.deepEqual(requests, transferred)
+        assert.deepEqual(await readInterruptedAssembly(runtime, cut), before)
+        liveRefusal = {
+          before: liveBefore,
+          after: liveAfter,
+          closed: liveClosed,
+          ipc,
+          settled,
+          visibleError,
+        }
       }
 
       const restarted = await launch('setup-v2-restarted')
@@ -971,6 +1139,7 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
           before,
           after: { ...oldSlot, journal: recovered },
           requests,
+          ...(liveRefusal && { liveRefusal }),
           recovery: {
             status,
             oldJournal: recovered,
@@ -987,31 +1156,7 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
       let ipc
       let after
       try {
-        await waitForRuntimeSetupEntry(restarted.page, 'repair')
-        ipc = await restarted.page.evaluate(async () => ({
-          status: await globalThis.api.runtime.getStatus(),
-          preview: await globalThis.api.runtime.previewInstallation('repair'),
-          progress: await globalThis.api.runtime.getInstallationProgress(),
-        }))
-        assert.deepEqual(ipc, {
-          status: {
-            ok: true,
-            value: {
-              kind: 'needs-repair',
-              profile: 'linux-nvidia',
-              detail:
-                'An interrupted runtime installation requires recovery before image work can start.',
-            },
-          },
-          preview: {
-            ok: false,
-            error: {
-              code: 'RUNTIME_INSTALL_RECOVERY_REQUIRED',
-              message: 'Recover interrupted runtime setup before continuing.',
-            },
-          },
-          progress: { ok: true, value: { operation: null, revision: 0 } },
-        })
+        ipc = await observeRuntimeRecoveryRefusal(restarted.page)
         assert.deepEqual(requests, transferred)
         after = await readInterruptedAssembly(runtime, cut)
         assert.deepEqual(after, before)

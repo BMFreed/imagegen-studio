@@ -99,11 +99,13 @@ const writeJson = (name, value) =>
 await writeJson('setup-inputs.json', inputs)
 const main = path.join(repo, 'src/main/index.ts')
 const backend = path.join(repo, 'scripts/fixtures/packaged-runtime-setup-backend.ts')
+const workerCut = path.join(repo, 'scripts/fixtures/packaged-runtime-worker-cut.ts')
+const runtimeOwner = path.join(repo, 'src/main/runtime/index.ts')
 const needle = 'new RuntimeManager(runtimeRoots, undefined, undefined, backend, {'
 const standardMain = path.join(repo, 'dist/main/main.cjs')
 assert.doesNotMatch(
   await readFile(standardMain, 'utf8'),
-  /IMAGEGEN_PACKAGED_RUNTIME_SETUP_CONFIG|IGS_SETUP_QUALIFICATION_REPAIR_FAULT/,
+  /IMAGEGEN_PACKAGED_RUNTIME_SETUP_CONFIG|IGS_SETUP_QUALIFICATION_REPAIR_FAULT|setup-worker-cut\.json/,
 )
 const name = 'setup-qualification.cjs'
 const variant = path.join(payloads, name)
@@ -143,6 +145,7 @@ const outputPin = await pin(variant)
 const qualifier = await readFile(variant, 'utf8')
 assert.match(qualifier, /IMAGEGEN_PACKAGED_RUNTIME_SETUP_CONFIG/)
 assert.match(qualifier, /IGS_SETUP_QUALIFICATION_REPAIR_FAULT/)
+assert.match(qualifier, /setup-worker-cut\.json/)
 
 const dist = {}
 async function readDist(directory) {
@@ -197,7 +200,9 @@ assert.deepEqual(await pin(asarPin.path), asarPin)
 const report = {
   scope: 'Qualification-only AppImage; unmodified ordinary production build is separate.',
   head: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim(),
-  source: await Promise.all([main, backend, import.meta.filename].map((file) => pin(file))),
+  source: await Promise.all(
+    [main, backend, workerCut, runtimeOwner, import.meta.filename].map((file) => pin(file)),
+  ),
   productionDist: dist,
   qualifier: outputPin,
   asar: asarPin,

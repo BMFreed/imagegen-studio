@@ -56,10 +56,16 @@ const runtimeSetupReload = runtimeSetupControl === 'cancel-reload'
 const runtimeSetupCancelRestart = runtimeSetupCancelKeyboard || runtimeSetupReload
 const runtimeSetupLifecycle = ['success', 'rollback'].includes(runtimeSetupControl)
 const runtimeSetupRecoverDuringSync = runtimeSetupControl === 'recover-during-wheel-sync'
+const liveWheelRefusalFlag = process.env.IMAGEGEN_LINUX_PACKAGE_RUNTIME_SETUP_LIVE_REFUSAL
+const runtimeSetupLiveRefusal = liveWheelRefusalFlag === '1'
+assert.ok(
+  liveWheelRefusalFlag === undefined || (runtimeSetupLiveRefusal && runtimeSetupRecoverDuringSync),
+)
 const runtimeSetupRecover =
   runtimeSetupRecoverDuringSync || runtimeSetupControl === 'recover-before-wheel-sync'
 const runtimeSetupInterruptedAssembly =
   runtimeSetupRecover || runtimeSetupControl === 'interrupt-before-wheel-sync'
+const runtimeWorkerCut = /^worker-(cpu|cuda)-cut$/.exec(runtimeSetupControl)?.[1]
 const protocolRepair = runtimeSetupControl === 'protocol-repair'
 const protocolRepairTrainedFlag = process.env.IMAGEGEN_LINUX_PACKAGE_PROTOCOL_REPAIR_TRAINED
 const protocolRepairTrained = protocolRepairTrainedFlag === '1'
@@ -86,6 +92,7 @@ const runtimeSetupObserved =
   (kdeChooser &&
     (runtimeSetupLifecycle ||
       runtimeSetupInterruptedAssembly ||
+      runtimeWorkerCut ||
       ['corrupt', 'incompatible'].includes(runtimeSetupControl)))
 const setupAccessibility = process.env.IMAGEGEN_RUNTIME_SETUP_ATSPI
 const forceSetupAccessibility = setupAccessibility === 'forced'
@@ -275,7 +282,10 @@ const nativeDeadlineSeconds =
     : runtimeSetupRecoverDuringSync
       ? 480
       : runtimeSetupControl &&
-          (!runtimeSetupObserved || runtimeSetupLifecycle || runtimeSetupInterruptedAssembly)
+          (!runtimeSetupObserved ||
+            runtimeSetupLifecycle ||
+            runtimeSetupInterruptedAssembly ||
+            runtimeWorkerCut)
         ? 360
         : noobaiInstall
           ? noobaiComponentInstall
@@ -510,8 +520,11 @@ assert.ok(
       'interrupt-before-wheel-sync',
       'recover-before-wheel-sync',
       'recover-during-wheel-sync',
+      'worker-cpu-cut',
+      'worker-cuda-cut',
     ].includes(runtimeSetupControl) &&
       (!runtimeSetupInterruptedAssembly || kdeChooser) &&
+      (!runtimeWorkerCut || kdeChooser) &&
       !trainedFixture &&
       !historicalFixture &&
       !installedEngineReport &&
@@ -901,8 +914,15 @@ const protocolRepairProfile = protocolRepair
       await import('./fixtures/packaged-runtime-protocol-repair.mjs')
     ).readProtocolRepairProfile({ root, appImage, identity })
   : null
+const workerCutNative = runtimeWorkerCut
+  ? await import('./fixtures/packaged-runtime-worker-cut-native.mjs')
+  : null
+const workerCutProfile = workerCutNative
+  ? await workerCutNative.readPackagedRuntimeWorkerCutProfile({ root, appImage, identity })
+  : null
 const appData =
   protocolRepairProfile?.appData ??
+  workerCutProfile?.appData ??
   legacyNoobaiProfile?.appData ??
   engine?.dataRoot ??
   path.join(noobaiCatalog ?? root, 'data/imagegen-studio')
@@ -1475,6 +1495,27 @@ if (runtimeSetupRecover) {
     ].map((filename) => path.join(repo, filename)),
   )
 }
+if (runtimeSetupLiveRefusal) {
+  sourcePaths.push(path.join(repo, 'scripts/fixtures/packaged-runtime-wheel-fault.py'))
+}
+if (runtimeWorkerCut) {
+  sourcePaths.push(
+    ...[
+      'scripts/fixtures/packaged-runtime-worker-cut-native.mjs',
+      'scripts/fixtures/packaged-runtime-worker-cut-control.mjs',
+      'scripts/fixtures/packaged-runtime-worker-cut-profile.py',
+      'scripts/fixtures/packaged-runtime-worker-cut-namespace.sh',
+      'scripts/fixtures/packaged-runtime-worker-cut.ts',
+      'src/main/runtime/offline-runtime-assembly.ts',
+      'src/main/runtime/runtime-installation.ts',
+      'src/main/runtime/runtime-process-gate.ts',
+      'src/main/projects/worker-client.ts',
+      'src/main/projects/generation-worker-client.ts',
+      'worker-python/src/imagegen_worker/inference_main.py',
+      'worker-python/src/imagegen_worker/inference_lifetime.py',
+    ].map((filename) => path.join(repo, filename)),
+  )
+}
 if (setupAccessibility)
   sourcePaths.push(path.join(repo, 'scripts/fixtures/packaged-updates-atspi.py'))
 if (setupAccessibility === 'orca')
@@ -1796,6 +1837,14 @@ async function launch(name, selectedAppImage = appImage, projectArguments = []) 
     { cwd, env: launchEnvironment, stdio: ['ignore', 'pipe', 'pipe'] },
   )
   state.wrapperPid = state.child.pid
+  if (
+    (runtimeSetupLiveRefusal && name === 'setup-v2-interrupted') ||
+    (runtimeWorkerCut && name === `setup-worker-cut-${runtimeWorkerCut}-interrupted`)
+  ) {
+    state.wrapperExitPromise = new Promise((resolve) => {
+      state.child.once('exit', (code, signal) => resolve({ code, signal }))
+    })
+  }
   state.closePromise = new Promise((resolve) => {
     state.child.once('close', (code, signal) => {
       state.closed = { code, signal }
@@ -2165,7 +2214,7 @@ async function crashForRecovery(state, beforeSignal) {
   return evidence
 }
 
-async function observeInterruptedWheelGroup(receipt, bootId) {
+async function observeInterruptedRuntimeGroup(receipt, bootId) {
   const { group, namespace } = receipt.processRecordValue
   assert.equal(group.bootId, bootId)
   assert.equal(group.namespace, namespace)
@@ -2187,7 +2236,7 @@ async function observeInterruptedWheelGroup(receipt, bootId) {
   if (!absentOnFirstProbe) {
     const deadline = start + 180_000
     while (!absent()) {
-      assert.ok(performance.now() < deadline, 'Interrupted wheel sync group remains present.')
+      assert.ok(performance.now() < deadline, 'Interrupted runtime command group remains present.')
       await delay(50)
     }
   }
@@ -2199,14 +2248,43 @@ async function observeInterruptedWheelGroup(receipt, bootId) {
   }
 }
 
-async function confirmRuntimeAssemblyCut(state) {
-  assert.ok(runtimeSetupInterruptedAssembly && lifetimes.length === 1 && lifetimes[0] === state)
-  const closed = await bounded(state.closePromise, 300_000, 'Interrupted assembly Main exit')
+async function captureRuntimeFaultWrapper(state, useExitEvent) {
+  assert.ok(lifetimes.length === 1 && lifetimes[0] === state)
+  // The wrapper exit is observable while its descendant still holds an output socket.
+  const closed = await bounded(
+    useExitEvent ? state.wrapperExitPromise : state.closePromise,
+    300_000,
+    'Interrupted assembly Main exit',
+  )
   if (state.wrapperPid === state.mainPid) {
     assert.deepEqual(closed, { code: null, signal: 'SIGKILL' })
   } else {
     assert.ok(closed.signal === 'SIGKILL' || (closed.signal === null && closed.code > 0))
   }
+  const { nativeIdentity } = state.checks.find(
+    ({ nativeIdentity }) => nativeIdentity.pid === state.mainPid,
+  )
+  state.crashIntent = { expectedSignal: 'SIGKILL', mainOnly: true, nativeIdentity }
+  if (useExitEvent) {
+    const mainStat = await readFile(`/proc/${state.mainPid}/stat`, 'utf8').catch((error) => {
+      if (error.code === 'ENOENT') return null
+      throw error
+    })
+    if (mainStat) {
+      assert.notEqual(
+        mainStat.slice(mainStat.lastIndexOf(')') + 2).split(/\s+/)[19],
+        nativeIdentity.start,
+      )
+    }
+    state.child.stdout.destroy()
+    state.child.stderr.destroy()
+  }
+  return closed
+}
+
+async function confirmRuntimeAssemblyCut(state, deferGroupExit = false) {
+  assert.ok(runtimeSetupInterruptedAssembly)
+  const closed = await captureRuntimeFaultWrapper(state, deferGroupExit)
   const receiptPath = path.join(root, 'setup-v2-cut.json')
   const receiptStat = await lstat(receiptPath)
   assert.ok(
@@ -2217,24 +2295,40 @@ async function confirmRuntimeAssemblyCut(state) {
       receiptStat.size < 16_384,
   )
   const receipt = JSON.parse(await readFile(receiptPath, 'utf8'))
-  const original = state.checks.find(({ nativeIdentity }) => nativeIdentity.pid === state.mainPid)
   const bootId = (await readFile('/proc/sys/kernel/random/boot_id', 'utf8')).trim()
   assert.deepEqual(receipt.owner, {
     pid: state.mainPid,
     bootId,
-    startTicks: original.nativeIdentity.start,
+    startTicks: state.crashIntent.nativeIdentity.start,
   })
   assert.equal(receipt.pid, state.mainPid)
   assert.equal(receipt.phase, 'preparing')
   assert.equal(receipt.wheelSyncStarted, runtimeSetupRecoverDuringSync)
-  state.crashIntent = {
-    expectedSignal: 'SIGKILL',
-    mainOnly: true,
-    nativeIdentity: original.nativeIdentity,
+  if (deferGroupExit) {
+    assert.ok(runtimeSetupLiveRefusal && runtimeSetupRecoverDuringSync)
+    await writeJson('cut-main-exit-before-live-refusal.json', {
+      owner: receipt.owner,
+      wrapperExit: closed,
+    })
+  } else {
+    await confirmRuntimeAssemblyExit(state, receipt)
   }
-  const wheelGroupExit = runtimeSetupRecoverDuringSync
-    ? await observeInterruptedWheelGroup(receipt, bootId)
-    : undefined
+  return receipt
+}
+
+async function confirmRuntimeAssemblyExit(state, receipt) {
+  assert.ok(state.crashIntent)
+  const closed = await bounded(
+    state.closePromise,
+    15_000,
+    'Interrupted assembly wrapper streams closed',
+  )
+  assert.equal(state.crashIntent.nativeIdentity.pid, receipt.owner.pid)
+  const bootId = (await readFile('/proc/sys/kernel/random/boot_id', 'utf8')).trim()
+  const groupExit =
+    runtimeSetupRecoverDuringSync || runtimeWorkerCut
+      ? await observeInterruptedRuntimeGroup(receipt, bootId)
+      : undefined
   state.scopeExit = await confirmQualificationProcessExit(state.checks, { execute: boundedExecute })
   assert.ok(state.scopeExit.confirmed)
   assert.deepEqual(state.pageErrors, [])
@@ -2245,9 +2339,50 @@ async function confirmRuntimeAssemblyCut(state) {
     intent: state.crashIntent,
     wrapperExit: closed,
     scopeExit: state.scopeExit,
-    ...(wheelGroupExit && { wheelGroupExit }),
+    ...(runtimeWorkerCut && { workerGroupExit: groupExit }),
+    ...(runtimeSetupRecoverDuringSync && { wheelGroupExit: groupExit }),
   })
-  return receipt
+  return groupExit
+}
+
+async function confirmRuntimeWorkerCut(state) {
+  assert.ok(workerCutNative && runtimeWorkerCut)
+  await captureRuntimeFaultWrapper(state, true)
+  const cut = await workerCutNative.readPackagedRuntimeWorkerCut({
+    root,
+    phase: runtimeWorkerCut,
+    main: state.crashIntent.nativeIdentity,
+  })
+  await confirmRuntimeAssemblyExit(state, cut)
+  return cut
+}
+
+async function settleLiveRuntimeAssemblyCut(state, receipt) {
+  assert.ok(runtimeSetupLiveRefusal && state === lifetimes[0] && lifetimes.length === 2)
+  const refusal = lifetimes[1]
+  assert.equal(refusal.name, 'setup-v2-live-refusal')
+  assert.ok(refusal.normalPhysicalExit && refusal.scopeExit.confirmed && !refusal.forcedCleanup)
+  const scope = (await readFile('/proc/self/cgroup', 'utf8')).trim().replace(/^0::/, '')
+  const { stdout } = await boundedExecute(
+    '/usr/bin/python3',
+    [
+      '-I',
+      '-B',
+      path.join(repo, 'scripts/fixtures/packaged-runtime-wheel-fault.py'),
+      JSON.stringify(receipt),
+      scope,
+    ],
+    { timeout: 10_000, maxBuffer: 8 * 1024 },
+  )
+  const signal = JSON.parse(stdout)
+  assert.deepEqual(signal, {
+    signal: 'SIGTERM',
+    pidfd: true,
+    group: receipt.processRecordValue.group,
+    scope,
+  })
+  await writeJson('live-wheel-release-signal.json', signal)
+  return { signal, exit: await confirmRuntimeAssemblyExit(state, receipt) }
 }
 
 async function closeNormally(state) {
@@ -2890,6 +3025,7 @@ try {
       mode: runtimeSetupControl,
       inputs,
       protocolRepair: protocolRepairProfile,
+      workerCut: workerCutProfile,
     })
   }
   if (updateCheckMode) {
@@ -2927,7 +3063,7 @@ try {
     : setupControl
       ? await (async () => {
           let result
-          const fullLifecycle = runtimeSetupLifecycle || protocolRepair
+          const fullLifecycle = runtimeSetupLifecycle || protocolRepair || runtimeWorkerCut
           if (runtimeSetupInterruptedAssembly) {
             result = await setupControl.runInterruptedAssembly({
               launch: async (name) => {
@@ -2937,10 +3073,30 @@ try {
               },
               closeNormally,
               confirmCut: confirmRuntimeAssemblyCut,
+              ...(runtimeSetupLiveRefusal && {
+                confirmLiveCut: (state) => confirmRuntimeAssemblyCut(state, true),
+                settleLiveCut: settleLiveRuntimeAssemblyCut,
+              }),
             })
-            assert.equal(lifetimes.length, runtimeSetupRecover ? 3 : 2)
+            assert.equal(
+              lifetimes.length,
+              runtimeSetupLiveRefusal ? 4 : runtimeSetupRecover ? 3 : 2,
+            )
             assert.ok(lifetimes[0].crashPhysicalExit && !lifetimes[0].normalPhysicalExit)
             assert.ok(lifetimes.slice(1).every((state) => state.normalPhysicalExit))
+            assert.ok(lifetimes.every((state) => !state.forcedCleanup))
+          } else if (runtimeWorkerCut) {
+            result = await setupControl.runSuccess({
+              launch: async (name) => {
+                const state = await launch(name)
+                if (lifetimes.length === 1) await retainLifetimeResources(state)
+                return state
+              },
+              closeNormally,
+              confirmCut: confirmRuntimeWorkerCut,
+            })
+            assert.equal(lifetimes.length, 2)
+            assert.ok(lifetimes[0].crashPhysicalExit && lifetimes[1].normalPhysicalExit)
             assert.ok(lifetimes.every((state) => !state.forcedCleanup))
           } else if (fullLifecycle) {
             result = await setupControl.runSuccess({ launch, closeNormally })
@@ -3337,6 +3493,7 @@ try {
         browser: _browser,
         page: _page,
         closePromise: _promise,
+        wrapperExitPromise: _wrapperExitPromise,
         stdout: _stdout,
         stderr: _stderr,
         ...state

@@ -514,3 +514,91 @@ readback confirmed another 20 recorded process identities had exited. Both
 native wrappers returned zero. The earlier fixture-enabled regression run
 passed 303 tests with zero skips, and typecheck, app build, scoped ESLint and
 Prettier passed. Cleanup kept the exact AppImage and compact state receipts.
+
+### Refusal while the recorded group is live
+
+The source check for this slice used InvokeAI
+`64ff2c600f04d220e470fdaeec570bd402af42a7`.
+`invokeai/app/services/model_install/install_staging_ledger.py` preserves
+claims with unverified owners, and `model_install_default.py` sweeps them at
+startup and joins its restore thread at shutdown. The lifetime callers are
+`invokeai/app/services/model_manager/model_manager_default.py`,
+`invokeai/app/services/invoker.py`, `invokeai/app/api/dependencies.py` and
+`invokeai/app/api_app.py`. Launcher
+`c267bdb439519216b277a7a8c6ad408b9d79efce` delegates frozen sync and
+in-session cancellation from `src/main/install-manager.ts` to
+`src/lib/command-runner.ts` and `src/lib/pty-utils.ts`. Studio's native
+fixture observes its own detached group across a new AppImage lifetime.
+
+R1 reached a real wheel cut. Orphaned Chromium processes held the wrapper's
+output channels open after Main exited. The fixture now binds the wrapper
+exit event and confirms the old Main identity is gone before a live-refusal
+launch. It still verifies physical exit of all recorded processes at the end.
+In R2, the refusal AppImage closed with code zero while the startup status
+sweep still owned the recovery claim. The claim stayed on disk. A targeted
+test held the removal of this real claim and reproduced early shutdown.
+The existing shutdown barrier now waits for the admitted sweep after it
+closes admission. The same test passed with the original journal, process
+record and installation claim preserved and the temporary claim removed.
+The full fixture-enabled Runtime Manager suite passed 78 cases. The
+separate shutdown, controller, process gate and Setup IPC files passed
+106 cases with zero skips.
+
+Run `20261204-live-group-refusal-r3` used the fixed AppImage
+`ef3af67c68ef36fa0246fd6df0f7087bdc32c8005b8d32b3643f93f69b1f073e`
+on the reference ext4 host. A second AppImage clicked the visible Repair
+action while the exact detached UV group remained live. The status was
+`needs-repair`, Repair returned `RUNTIME_INSTALL_RECOVERY_REQUIRED` and the
+visible failure offered no confirmation. The original slot, claim, journal,
+process record and both transfers were unchanged. The refusal AppImage
+closed normally, and the original UV leader was still live after that
+close. The fixture sent `SIGTERM` by pidfd and verified group exit before
+restarting. Explicit Setup then reused the bootstrap and LaMa, installed a
+new slot, passed the CPU and CUDA qualifiers and reopened Ready.
+Independent readback verified all 40 process identities gone, one deliberate
+Main cut and three ordinary closes. The retained R3 report and
+`independent-live-audit.json` contain the refusal and the successful retry.
+
+### Cut at the worker qualification boundaries
+
+The worker fault uses the same Invoke revisions and lifecycle callers as the
+live-group refusal. InvokeAI's
+`invokeai/app/services/session_processor/session_processor_default.py`
+also prevents a new processor from sharing the GPU with an abandoned worker.
+It has no equivalent publication step for a prepared desktop runtime
+pointer. The qualification AppImage wraps the real client entry points and
+forwards the ordinary owned launch option. A CPU cut records successful
+`selfTest()` with the journal still `qualifying`. A CUDA cut records the
+real `owned_inference` Ready in `post-qualifying`, after candidate publication.
+The ordinary manager owns admission, process accounting, activation and
+recovery.
+
+The fixture borrows the original verified predecessor Python and environment
+at their installed paths inside a private mount namespace. Both binds are
+read-only, and metadata writes land in a fresh owned state directory. Missing
+LaMa in that directory exposes the ordinary Repair action. The prior signed
+offline archive matches the online candidate's 67 wheel identities and all
+4,522 Python and uv payload entries. The offline fixture exercises the same
+qualification and recovery code with those pinned bytes.
+
+`20261204-worker-cut-r1/worker-cuda-cut` ran on the same reference ext4 host
+using AppImage
+`b6e73099744beeba46e0327310015848a13cb9c7bb36f99c715696786e7e7e9f`.
+The app had already published the candidate pointer when the real CUDA
+worker returned Ready and the fixture stopped Main. Startup verified group
+exit, restored the exact prior pointer bytes with a new inode and persisted
+`rolled-back`. It retained both slots and showed Ready on the original
+runtime. The second AppImage closed normally. Independent byte readback
+confirmed the prior host's pointer, journal and worker module were
+unchanged and all 20 recorded application processes were gone. The cut is
+at CUDA readiness before the qualification call can settle.
+
+`worker-cpu-cut` on the same AppImage stopped Main after the real CPU
+self-test returned sRGB and its PNG and WEBP results. The pointer still
+selected the prior slot at the cut. Restart retained the pointer bytes and
+inode, kept both incomplete candidate markers and persisted `failed`. The
+prior runtime again reported Ready and closed normally. Independent
+observation linked the running CPU worker to the exact durable group and
+verified all 20 recorded application identities had exited. Both wrapper
+exits were zero. The two native reports, raw cut receipts and independent
+audits are retained in `20261204-worker-cut-r1`.
