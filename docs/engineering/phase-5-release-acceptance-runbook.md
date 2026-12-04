@@ -136,6 +136,16 @@ at `invokeai/app/api/routers/model_manager.py`,
 `invokeai/app/services/download/download_default.py`. Signed archive identity
 is Studio's existing gate. [Native controls](../../scripts/fixtures/packaged-runtime-setup-controls.mjs)
 
+Run `20261204-online-preflight-r1` reused the same AppImage in private
+software-rendered KWin. The `incompatible` case supplied a driver `1.0`,
+SM 8.9 response to the existing host probe reader. The packaged Setup
+accepted Review and then refused `RUNTIME_HOST_DRIVER_UNSUPPORTED` before
+any GET or slot creation. Electron closed normally. This is a controlled
+below-floor driver response. The full `success` and `rollback` cases can now
+use the same private software-rendered desktop with the actual CUDA worker
+and the 360-second per-Main lifetime limit. Run those with CUDA visible and
+the isolated signed profile. [Smoke runner](../../scripts/smoke-linux-package.mjs)
+
 Keep `manager-proof.json`, the assembly logs and the two public runtime
 envelopes under `runs/release-preflight/20261204-bootstrap-r1`. The private
 candidate can be packaged with `prepare-packaged-runtime-setup.mjs <run>
@@ -201,7 +211,9 @@ the previously checked file after a release promotion.
    Sign the exact AppImage and use `--feed-output` to write the signed
    `latest-linux.yml`. Supply explicit raw release notes, including `""` for
    an empty note. The GitHub provider substitutes Atom notes for a null value,
-   which can change the bytes Studio verifies.
+   which can change the bytes Studio verifies. Check the actual embedded
+   app keyring, GitHub channel and approved runtime source as a pair with
+   the signed runtime transport.
 3. Upload the AppImage, bootstrap and signed channel file to the same draft
    release at tag `v<version>`. Check the uploaded sizes and hashes before
    promotion. After promotion, verify public Setup Review and Updates Check
@@ -220,6 +232,41 @@ feed profile and public trust resources matched. Qualification of the public
 GitHub-hosted release still requires the production inputs. Retain `readback.json`, the signed
 channel file, the embedded resource receipts and `regression.tap` under this
 run. [Updater check](../../src/main/application-updates/electron-update-checker.ts)
+
+### Paired GitHub publication readback
+
+Pass the same approved runtime source used for packaging and the local
+directory with `runtime-payload.zip` and both signed runtime envelopes to
+the AppImage readback command.
+
+```sh
+pnpm exec tsx scripts/verify-application-release-appimage.mjs \
+  --artifact "$appimage" --feed "$signed_channel_directory/latest-linux.yml" \
+  --trust-directory "$approved_trust_dir" --manifest "$app_manifest_template" \
+  --runtime-release-source "$runtime_release_source" \
+  --runtime-transport-directory "$signed_runtime_transport_directory"
+```
+
+Require `githubPublication` in the receipt. The readback compares the
+embedded application keyring with the approved Ed25519 identities, checks
+the public `latest` provider and exact version-tagged bootstrap route, and
+compares the parsed embedded runtime source with the approved source. The
+normal runtime transport verifier checks the ZIP and both envelopes under
+the embedded runtime keyring. It binds the declared schema 2 runtime release
+ID and app version to this AppImage. The receipt pins the embedded resource
+hashes and all three runtime artifacts. Public URL delivery and installed
+workers remain separate acceptance checks. [Paired readback](../../scripts/verify-application-release-appimage.mjs)
+
+Run `20261204-paired-publication-r1` built and signed a 147,086,591-byte
+qualification AppImage, then verified its pair with the retained
+64,140,578-byte bootstrap. The verifier refused a transport signed for a
+different application version with the same archive bytes. Restoring the
+matching envelopes produced the same receipt byte for byte. The locally
+signed AppImage and runtime were staged offline using qualification keys.
+See `readback-paired.json`, `readback-wrong-version.json` and `regression.tap`
+in the run. The signed artifact names and hashes identify the candidate for
+this qualification. Reachable metadata responses and the published download
+path still need the hosted client checks.
 
 ### Implementation and donor boundaries
 

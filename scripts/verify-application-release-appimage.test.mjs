@@ -1,13 +1,21 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { createHash, generateKeyPairSync } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { createHash, generateKeyPairSync, sign as signBytes } from 'node:crypto'
+import { createWriteStream, existsSync } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
+import { pipeline } from 'node:stream/promises'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
+import { ZipFile } from 'yazl'
+
+import {
+  canonicalRuntimeReleaseJson,
+  PINNED_RUNTIME_CONFIG_FILES,
+  runtimeReleaseRequirements,
+} from '../src/main/runtime/runtime-release.ts'
 
 const exec = promisify(execFile)
 const mksquashfs = '/usr/bin/mksquashfs'
@@ -122,7 +130,7 @@ async function fixture(t) {
     ])
     return { envelope, feed }
   }
-  const verify = (feed, tool) =>
+  const verify = (feed, tool, extraArgs = []) =>
     runScript('verify-application-release-appimage', [
       '--artifact',
       artifact,
@@ -133,9 +141,21 @@ async function fixture(t) {
       '--trust-directory',
       directory,
       ...(tool ? ['--unsquashfs', tool] : []),
+      ...extraArgs,
     ])
   const publicKeySha256 = digest('sha256', publicKey.export({ type: 'spki', format: 'der' }))
-  return { artifact, asar, build, directory, executable, publicKeySha256, sign, verify }
+  return {
+    artifact,
+    asar,
+    build,
+    directory,
+    executable,
+    publicKeySha256,
+    resources,
+    sign,
+    trust,
+    verify,
+  }
 }
 
 async function refused(promise, code) {
@@ -150,6 +170,292 @@ async function refused(promise, code) {
 test('rejects missing CLI inputs without attempting to read or inspect an AppImage', async () => {
   await refused(runScript('verify-application-release-appimage', []), 'INPUT_INVALID')
 })
+
+/**
+ * Use the real schema 2 envelope and archive-byte checks without installing synthetic runtime
+ * contents.
+ */
+async function runtimeTransportFixture(root) {
+  const directory = path.join(root, 'runtime-transport')
+  const zipPath = path.join(directory, 'runtime-payload.zip')
+  const releaseId = 'fixture-runtime-release'
+  const keyId = 'fixture-runtime-publisher'
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519')
+  const trustedKeys = { [keyId]: publicKey.export({ type: 'spki', format: 'pem' }) }
+  const describeFile = (name, body, executable = false) => ({
+    kind: 'file',
+    path: name,
+    sha256: digest('sha256', body),
+    sizeBytes: Buffer.byteLength(body),
+    executable,
+  })
+  const wheel = describeFile('wheels/imagegen_worker-0.1.0-py3-none-any.whl', 'worker fixture')
+  const upstreamWheel = 'annotated_doc-0.0.5-py3-none-any.whl'
+  const wheels = [
+    {
+      distribution: 'imagegen-worker',
+      path: wheel.path,
+      version: '0.1.0',
+      sha256: wheel.sha256,
+      sizeBytes: wheel.sizeBytes,
+    },
+    {
+      distribution: 'annotated-doc',
+      path: `wheels/${upstreamWheel}`,
+      version: '0.0.5',
+      sha256: '117bac03a25ede5df5440e855b32d556049ca169ead221505badf432fed4b101',
+      sizeBytes: 5302,
+      url: `https://files.pythonhosted.org/packages/3e/30/e900b21425a860e195f32e37657aa1f7c7f2b1bfb26f03ca209b90933c06/${upstreamWheel}`,
+    },
+  ]
+  const schemaVersion = 2
+  const manifest = {
+    schemaVersion,
+    releaseId,
+    appVersion,
+    profile: 'linux-nvidia',
+    python: { version: '3.12.13', buildId: 'fixture-cpython', executable: 'python/bin/python3.12' },
+    uv: { version: '0.11.11', executable: 'uv/uv' },
+    worker: {
+      distribution: 'imagegen-worker',
+      distributionVersion: '0.1.0',
+      cpuVersion: '0.1.0',
+      inferenceVersion: '0.14.0',
+      protocolVersion: '1',
+    },
+    host: {
+      os: 'linux',
+      arch: 'x64',
+      glibcMinimum: '2.28',
+      cudaVersion: '12.6',
+      minimumNvidiaDriver: '560.0',
+      gpuArchitectures: ['sm_89'],
+    },
+    lockSha256: 'a'.repeat(64),
+    requirementsPath: 'requirements.txt',
+    configPath: 'config',
+    wheels,
+    files: [
+      describeFile('python/bin/python3.12', 'Python fixture', true),
+      describeFile('uv/uv', 'uv fixture', true),
+      describeFile('requirements.txt', runtimeReleaseRequirements({ schemaVersion, wheels })),
+      wheel,
+      ...Object.entries(PINNED_RUNTIME_CONFIG_FILES).map(([name, sha256]) => ({
+        kind: 'file',
+        path: `config/${name}`,
+        sha256,
+        sizeBytes: 1,
+        executable: false,
+      })),
+    ],
+    requiredFreeBytes: 16 * 1024 ** 2,
+    dependencyPolicy: 'invoke-inference-v1',
+  }
+  const envelope = (payload) =>
+    canonicalRuntimeReleaseJson({
+      keyId,
+      payload: payload.toString('base64'),
+      schemaVersion: 1,
+      signature: signBytes(null, payload, privateKey).toString('base64'),
+    })
+  await fs.mkdir(directory)
+  const zip = new ZipFile()
+  zip.addBuffer(Buffer.from('Opaque transport fixture'), 'fixture.txt')
+  zip.end()
+  await pipeline(zip.outputStream, createWriteStream(zipPath, { flags: 'wx' }))
+  const archive = await fs.readFile(zipPath)
+  const archiveSha256 = digest('sha256', archive)
+  const manifestBytes = canonicalRuntimeReleaseJson(manifest)
+  const inner = envelope(manifestBytes)
+  const outer = envelope(
+    canonicalRuntimeReleaseJson({
+      schemaVersion: 1,
+      scope: 'runtime-transport',
+      appVersion,
+      releaseId,
+      profile: manifest.profile,
+      runtimeEnvelopeSha256: digest('sha256', inner),
+      runtimeManifestSha256: digest('sha256', manifestBytes),
+      entryCount: manifest.files.length,
+      expandedRegularBytes: manifest.files.reduce((sum, file) => sum + file.sizeBytes, 0),
+      artifact: {
+        filename: path.basename(zipPath),
+        format: 'zip-v1',
+        sizeBytes: archive.length,
+        sha256: archiveSha256,
+      },
+    }),
+  )
+  await fs.writeFile(path.join(directory, 'runtime-release.json'), inner)
+  await fs.writeFile(path.join(directory, 'runtime-transport.json'), outer)
+  return { archiveSha256, directory, releaseId, trustedKeys, zipPath }
+}
+
+async function publicationFixture(t) {
+  const f = await fixture(t)
+  const runtime = await runtimeTransportFixture(f.directory)
+  const approvedSourcePath = path.join(f.directory, 'runtime-release-source.json')
+  const embeddedSourcePath = path.join(f.resources, path.basename(approvedSourcePath))
+  const nativeProfilePath = path.join(f.resources, 'app-update.yml')
+  const embeddedTrustPath = path.join(f.resources, path.basename(f.trust))
+  const owner = 'fixture-owner'
+  const repo = 'fixture-app'
+  const metadataRoot = `https://raw.githubusercontent.com/${owner}/${repo}/${'a'.repeat(40)}/delivery`
+  const source = {
+    schemaVersion: 1,
+    releaseId: runtime.releaseId,
+    runtimeEnvelopeUrl: `${metadataRoot}/runtime-release.json`,
+    transportEnvelopeUrl: `${metadataRoot}/runtime-transport.json`,
+    artifactUrl: `https://github.com/${owner}/${repo}/releases/download/v${appVersion}/runtime-payload.zip`,
+    artifactRedirectOrigins: ['https://release-assets.githubusercontent.com'],
+    trustedKeys: runtime.trustedKeys,
+  }
+  const nativeProfile = [
+    `owner: ${owner}`,
+    `repo: ${repo}`,
+    'provider: github',
+    'channel: latest',
+    'private: false',
+    'updaterCacheDirName: imagegen-studio-updater',
+    '',
+  ].join('\n')
+  await writeJson(approvedSourcePath, source)
+  await fs.copyFile(approvedSourcePath, embeddedSourcePath)
+  await fs.copyFile(f.trust, embeddedTrustPath)
+  await fs.writeFile(nativeProfilePath, nativeProfile)
+  const pairedArgs = [
+    '--runtime-release-source',
+    approvedSourcePath,
+    '--runtime-transport-directory',
+    runtime.directory,
+  ]
+  return {
+    ...f,
+    approvedSourcePath,
+    embeddedSourcePath,
+    embeddedTrustPath,
+    nativeProfile,
+    nativeProfilePath,
+    pairedArgs,
+    runtime,
+    source,
+  }
+}
+
+test(
+  'readback pairs an approved GitHub AppImage with its exact signed v2 transport',
+  { skip: !nativeTools && 'Requires the local SquashFS fixture producer and inspector.' },
+  async (t) => {
+    const f = await publicationFixture(t)
+    // Packer emits canonical JSON. Approval may use a different JSON layout for the same keyring.
+    const trust = JSON.parse(await fs.readFile(f.trust, 'utf8'))
+    await fs.writeFile(f.trust, JSON.stringify(trust, null, 2))
+    await f.build()
+    const { feed } = await f.sign('latest-linux')
+    const { stderr, stdout } = await f.verify(feed, undefined, f.pairedArgs)
+    assert.equal(stderr, '')
+    const receipt = JSON.parse(stdout)
+    assert.equal(receipt.outcome, 'PASS')
+    assert.equal(receipt.embeddedVersionVerified, true)
+    assert.equal(receipt.signedRuntimeRolesVerified, true)
+    assert.equal(receipt.installed, false)
+    assert.deepEqual(receipt.githubPublication, {
+      owner: 'fixture-owner',
+      repo: 'fixture-app',
+      channel: 'latest',
+      runtimeReleaseId: f.runtime.releaseId,
+      runtimeArtifact: {
+        filename: 'runtime-payload.zip',
+        format: 'zip-v1',
+        sha256: f.runtime.archiveSha256,
+        sizeBytes: (await fs.stat(f.runtime.zipPath)).size,
+      },
+      runtimeEnvelopeSha256: digest(
+        'sha256',
+        await fs.readFile(path.join(f.runtime.directory, 'runtime-release.json')),
+      ),
+      transportEnvelopeSha256: digest(
+        'sha256',
+        await fs.readFile(path.join(f.runtime.directory, 'runtime-transport.json')),
+      ),
+      appKeyringSha256: digest('sha256', await fs.readFile(f.embeddedTrustPath)),
+      updateConfigurationSha256: digest('sha256', await fs.readFile(f.nativeProfilePath)),
+      runtimeSourceSha256: digest('sha256', await fs.readFile(f.embeddedSourcePath)),
+    })
+    for (const partial of [f.pairedArgs.slice(0, 2), f.pairedArgs.slice(2)]) {
+      await refused(f.verify(feed, undefined, partial), 'INPUT_INVALID')
+    }
+  },
+)
+
+test(
+  'paired readback refuses signed AppImages with a different embedded delivery profile',
+  { skip: !nativeTools && 'Requires the local SquashFS fixture producer and inspector.' },
+  async (t) => {
+    const cases = [
+      [
+        'app keyring',
+        async (f) => {
+          const approved = JSON.parse(await fs.readFile(f.trust, 'utf8'))
+          const { publicKey } = generateKeyPairSync('ed25519')
+          await writeJson(f.embeddedTrustPath, {
+            ...approved,
+            keys: { fixture: publicKey.export({ type: 'spki', format: 'pem' }) },
+          })
+        },
+      ],
+      [
+        'runtime source',
+        async (f) => {
+          await writeJson(f.embeddedSourcePath, { ...f.source, releaseId: 'other-release' })
+        },
+      ],
+      [
+        'native GitHub profile',
+        async (f) => {
+          await fs.writeFile(
+            f.nativeProfilePath,
+            f.nativeProfile.replace('repo: fixture-app', 'repo: other-app'),
+          )
+        },
+      ],
+    ]
+    for (const [label, change] of cases) {
+      await t.test(label, async (sub) => {
+        const f = await publicationFixture(sub)
+        await change(f)
+        await f.build()
+        const { feed } = await f.sign('latest-linux')
+        assert.equal(JSON.parse((await f.verify(feed)).stdout).outcome, 'PASS')
+        await refused(f.verify(feed, undefined, f.pairedArgs), 'GITHUB_PUBLICATION_INVALID')
+      })
+    }
+  },
+)
+
+test(
+  'paired readback checks the runtime identity and exact archive bytes independently',
+  { skip: !nativeTools && 'Requires the local SquashFS fixture producer and inspector.' },
+  async (t) => {
+    await t.test('approved and embedded source disagree with the signed release', async (sub) => {
+      const f = await publicationFixture(sub)
+      await writeJson(f.approvedSourcePath, { ...f.source, releaseId: 'other-release' })
+      await fs.copyFile(f.approvedSourcePath, f.embeddedSourcePath)
+      await f.build()
+      const { feed } = await f.sign('latest-linux')
+      await refused(f.verify(feed, undefined, f.pairedArgs), 'GITHUB_PUBLICATION_INVALID')
+    })
+    await t.test('same-size damaged archive', async (sub) => {
+      const f = await publicationFixture(sub)
+      await f.build()
+      const { feed } = await f.sign('latest-linux')
+      const zip = await fs.readFile(f.runtime.zipPath)
+      zip[0] ^= 0x1
+      await fs.writeFile(f.runtime.zipPath, zip)
+      await refused(f.verify(feed, undefined, f.pairedArgs), 'GITHUB_PUBLICATION_INVALID')
+    })
+  },
+)
 
 test(
   'reads exact signed AppImage members from a native SquashFS container',

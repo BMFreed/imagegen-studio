@@ -49,6 +49,7 @@ const runtimeSetupCancelKeyboard = ['cancel-keyboard', 'cancel-repair-keyboard']
 const runtimeSetupKeyboard = runtimeSetupReviewKeyboard || runtimeSetupCancelKeyboard
 const runtimeSetupReload = runtimeSetupControl === 'cancel-reload'
 const runtimeSetupCancelRestart = runtimeSetupCancelKeyboard || runtimeSetupReload
+const runtimeSetupLifecycle = ['success', 'rollback'].includes(runtimeSetupControl)
 const protocolRepair = runtimeSetupControl === 'protocol-repair'
 const protocolRepairTrainedFlag = process.env.IMAGEGEN_LINUX_PACKAGE_PROTOCOL_REPAIR_TRAINED
 const protocolRepairTrained = protocolRepairTrainedFlag === '1'
@@ -70,7 +71,10 @@ const portableLocate = process.env.IMAGEGEN_LINUX_PACKAGE_PORTABLE_LOCATE
 const portableChooser = portableImport ?? portableLocate
 const kdeChooser = process.env.IMAGEGEN_CHOOSER_KWIN_PID !== undefined
 const runtimeSetupObserved =
-  runtimeSetupKeyboard || runtimeSetupReload || (kdeChooser && runtimeSetupControl === 'corrupt')
+  runtimeSetupKeyboard ||
+  runtimeSetupReload ||
+  (kdeChooser &&
+    (runtimeSetupLifecycle || ['corrupt', 'incompatible'].includes(runtimeSetupControl)))
 const setupAccessibility = process.env.IMAGEGEN_RUNTIME_SETUP_ATSPI
 const forceSetupAccessibility = setupAccessibility === 'forced'
 assert.ok(
@@ -255,7 +259,7 @@ assert.equal(process.env.IMAGEGEN_WAYLAND_KEYBOARD_HELPER !== undefined, nativeW
 const nativeMemoryGiB = boundedTrained ? 12 : 4
 const nativeDeadlineSeconds = trainedFixture
   ? 420
-  : runtimeSetupControl && !runtimeSetupObserved
+  : runtimeSetupControl && (!runtimeSetupObserved || runtimeSetupLifecycle)
     ? 360
     : noobaiInstall
       ? noobaiComponentInstall
@@ -2736,10 +2740,7 @@ try {
     : setupControl
       ? await (async () => {
           let result
-          const fullLifecycle =
-            runtimeSetupControl === 'success' ||
-            runtimeSetupControl === 'rollback' ||
-            protocolRepair
+          const fullLifecycle = runtimeSetupLifecycle || protocolRepair
           if (fullLifecycle) {
             result = await setupControl.runSuccess({ launch, closeNormally })
             if (protocolRepairTrained) {

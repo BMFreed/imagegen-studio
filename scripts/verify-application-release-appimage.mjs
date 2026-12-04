@@ -7,7 +7,9 @@
  * .github/workflows/build-and-sign.yml produce AppImages, and src/main/main-process-manager.ts
  * calls src/main/updater.ts. The native provider has no signed Studio runtime roles or offline
  * readback. Reuse Studio's signed declaration verifier and the AppImage project's Type 2 runtime
- * ELF boundary to read roles with the local SquashFS tool.
+ * ELF boundary to read roles with the local SquashFS tool. Launcher's src/main/install-manager.ts
+ * and src/shared/pins.ts select install inputs by version. The GitHub publication readback binds
+ * Studio's corresponding packaged public resources to its separately signed runtime transport.
  */
 import { spawn } from 'node:child_process'
 import { createHash, createPublicKey } from 'node:crypto'
@@ -17,11 +19,17 @@ import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 
 import {
   loadApplicationReleaseTrust,
   verifyApplicationRelease,
 } from '../src/main/application-updates/application-release.ts'
+import {
+  loadPackagedRuntimeReleaseSource,
+  PACKAGED_RUNTIME_RELEASE_SOURCE,
+} from '../src/main/runtime/packaged-runtime-release-source.ts'
+import { verifyRuntimeTransport } from '../src/main/runtime/runtime-release-transport.ts'
 
 const FILE_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
 const JSON_BYTES = 1024 * 1024
@@ -30,6 +38,8 @@ const TOOL_TIMEOUT_MS = 120_000
 const DEFAULT_UNSQUASHFS = '/usr/bin/unsquashfs'
 const signedFeedFields = ['version', 'files', 'releaseNotes', 'imagegenStudioRelease']
 const descriptorFields = ['url', 'sha512', 'size']
+const appTrustName = 'app-update-trust.json'
+const appUpdateName = 'app-update.yml'
 const identity = (stat) =>
   [stat.dev, stat.ino, stat.mode, stat.size, stat.mtimeNs, stat.ctimeNs].join(':')
 const canonicalPath = (filename) =>
@@ -48,6 +58,8 @@ function need(condition, code, message) {
 
 function argumentsFor(argv) {
   const required = ['artifact', 'feed', 'trust-directory', 'manifest']
+  const runtimePair = ['runtime-release-source', 'runtime-transport-directory']
+  const allowed = [...required, ...runtimePair, 'unsquashfs']
   const args = Object.create(null)
   for (let index = 0; index < argv.length; index += 2) {
     const option = argv[index]
@@ -55,7 +67,7 @@ function argumentsFor(argv) {
     const value = argv[index + 1]
     need(
       option.startsWith('--') &&
-        (required.includes(name) || name === 'unsquashfs') &&
+        allowed.includes(name) &&
         !Object.hasOwn(args, name) &&
         canonicalPath(value),
       'INPUT_INVALID',
@@ -67,6 +79,12 @@ function argumentsFor(argv) {
     required.every((name) => Object.hasOwn(args, name)),
     'INPUT_INVALID',
     'Specify the AppImage, signed feed, approved trust directory and signing manifest template.',
+  )
+  need(
+    runtimePair.every((name) => Object.hasOwn(args, name)) ||
+      runtimePair.every((name) => !Object.hasOwn(args, name)),
+    'INPUT_INVALID',
+    'Supply both approved runtime source and signed runtime transport for GitHub publication readback.',
   )
   return args
 }
@@ -196,9 +214,10 @@ async function readSignedRelease(feed, template, trustDirectory, artifact) {
   )
   let release
   let publisher
+  let trust
   try {
     const { runtimeValidation: _afterRestart, ...compatibility } = template.compatibility
-    const trust = await loadApplicationReleaseTrust(trustDirectory, compatibility)
+    trust = await loadApplicationReleaseTrust(trustDirectory, compatibility)
     if (trust) {
       release = verifyApplicationRelease(
         Buffer.from(feed.imagegenStudioRelease),
@@ -233,7 +252,7 @@ async function readSignedRelease(feed, template, trustDirectory, artifact) {
     'SIGNED_RELEASE_INVALID',
     'The signed release differs from the intended schema 2 release.',
   )
-  return { release, publisher }
+  return { release, publisher, trust }
 }
 
 // AppImage/type2-runtime fedfad51 src/runtime/runtime.c: read_elf64. The
@@ -272,7 +291,7 @@ async function squashfsOffset(image) {
   return Number(offset)
 }
 
-async function inspectRole(tool, image, offset, member, expected, destination) {
+async function inspectMember(tool, image, offset, member, maximumBytes, destination) {
   await image.unchanged()
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), TOOL_TIMEOUT_MS)
@@ -295,9 +314,9 @@ async function inspectRole(tool, image, offset, member, expected, destination) {
     for await (const chunk of child.stdout) {
       sizeBytes += chunk.length
       need(
-        sizeBytes <= expected.sizeBytes,
+        sizeBytes <= maximumBytes,
         'RUNTIME_FILE_MISMATCH',
-        'A packaged runtime member exceeds its signed size.',
+        'A packaged member exceeds its readback size bound.',
       )
       sha512.update(chunk)
       if (destination) await destination.writeFile(chunk)
@@ -305,20 +324,160 @@ async function inspectRole(tool, image, offset, member, expected, destination) {
     need(
       (await closed) === 0,
       'SQUASHFS_INSPECTION_FAILED',
-      'The local SquashFS inspector could not read the packaged runtime member.',
-    )
-    const actual = { sha512: sha512.digest('base64'), sizeBytes }
-    need(
-      actual.sha512 === expected.sha512 && actual.sizeBytes === expected.sizeBytes,
-      'RUNTIME_FILE_MISMATCH',
-      'A packaged runtime member differs from the signed size or digest.',
+      'The local SquashFS inspector could not read the packaged member.',
     )
     await image.unchanged()
-    return actual
+    return { sha512: sha512.digest('base64'), sizeBytes }
   } finally {
     clearTimeout(timer)
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
     await closed
+  }
+}
+
+async function inspectRole(tool, image, offset, member, expected, destination) {
+  const actual = await inspectMember(tool, image, offset, member, expected.sizeBytes, destination)
+  need(
+    actual.sha512 === expected.sha512 && actual.sizeBytes === expected.sizeBytes,
+    'RUNTIME_FILE_MISMATCH',
+    'A packaged runtime member differs from the signed size or digest.',
+  )
+  return actual
+}
+
+function canonicalPublicKey(pem) {
+  return createPublicKey(pem).export({ type: 'spki', format: 'pem' }).trim()
+}
+
+function normalizedPublicKeyring(keys) {
+  return Object.fromEntries(Object.entries(keys).map(([id, pem]) => [id, canonicalPublicKey(pem)]))
+}
+
+async function readGitHubPublication(
+  args,
+  { directory, tool, image, offset, release, trust, feed },
+) {
+  const invalid = 'GITHUB_PUBLICATION_INVALID'
+  need(
+    path.basename(args.feed) === 'latest-linux.yml' && feed.releaseNotes != null,
+    invalid,
+    'GitHub publication requires the latest Linux channel with explicit signed notes.',
+  )
+  const approvedDirectory = path.join(directory, 'approved-runtime')
+  await fs.mkdir(approvedDirectory, { mode: 0o700 })
+  const approved = await readUtf8(args['runtime-release-source'], JSON_BYTES)
+  await fs.writeFile(path.join(approvedDirectory, PACKAGED_RUNTIME_RELEASE_SOURCE), approved.text, {
+    flag: 'wx',
+    mode: 0o600,
+  })
+
+  const resources = new Map()
+  for (const name of [appTrustName, appUpdateName, PACKAGED_RUNTIME_RELEASE_SOURCE]) {
+    const filename = path.join(directory, name)
+    const output = await fs.open(filename, 'wx', 0o600)
+    try {
+      await inspectMember(tool, image, offset, `resources/${name}`, JSON_BYTES, output)
+    } finally {
+      await output.close()
+    }
+    resources.set(name, await readUtf8(filename, JSON_BYTES))
+  }
+
+  let embeddedTrust
+  let embeddedRuntime
+  let approvedRuntime
+  let config
+  try {
+    const require = createRequire(import.meta.url)
+    const updaterRequire = createRequire(require.resolve('electron-updater/package.json'))
+    config = updaterRequire('js-yaml').load(resources.get(appUpdateName).text)
+    embeddedTrust = await loadApplicationReleaseTrust(directory, trust.compatibility)
+    embeddedRuntime = await loadPackagedRuntimeReleaseSource(directory)
+    approvedRuntime = await loadPackagedRuntimeReleaseSource(approvedDirectory)
+  } catch {
+    throw new ReadbackError(
+      invalid,
+      'The public GitHub update or runtime configuration is invalid.',
+    )
+  }
+  need(
+    embeddedTrust &&
+      Object.values(embeddedTrust.trustedKeys).every(
+        (pem) => pem.trim() === canonicalPublicKey(pem),
+      ) &&
+      isDeepStrictEqual(
+        normalizedPublicKeyring(embeddedTrust.trustedKeys),
+        normalizedPublicKeyring(trust.trustedKeys),
+      ),
+    invalid,
+    'The embedded application keyring differs from the approved keyring.',
+  )
+  const comparableRuntime = (source) => ({
+    ...source,
+    trustedKeys: normalizedPublicKeyring(source.trustedKeys),
+  })
+  need(
+    embeddedRuntime &&
+      approvedRuntime &&
+      Object.values(embeddedRuntime.trustedKeys).every(
+        (pem) => pem.trim() === canonicalPublicKey(pem),
+      ) &&
+      isDeepStrictEqual(comparableRuntime(embeddedRuntime), comparableRuntime(approvedRuntime)),
+    invalid,
+    'The embedded runtime configuration differs from the approved source.',
+  )
+  need(
+    exactFields(config, [
+      'provider',
+      'owner',
+      'repo',
+      'private',
+      'channel',
+      'updaterCacheDirName',
+    ]) &&
+      config.provider === 'github' &&
+      config.private === false &&
+      config.channel === 'latest' &&
+      config.updaterCacheDirName === 'imagegen-studio-updater' &&
+      typeof config.owner === 'string' &&
+      /^[a-z0-9]+(?:-[a-z0-9]+)*$/i.test(config.owner) &&
+      typeof config.repo === 'string' &&
+      /^[a-z0-9._-]+$/i.test(config.repo) &&
+      embeddedRuntime.source.url ===
+        `https://github.com/${config.owner}/${config.repo}/releases/download/v${release.version}/runtime-payload.zip`,
+    invalid,
+    'The packaged GitHub channel and approved runtime archive must identify the same release.',
+  )
+  let runtime
+  try {
+    runtime = await verifyRuntimeTransport({
+      appVersion: release.version,
+      directory: args['runtime-transport-directory'],
+      trustedKeys: embeddedRuntime.trustedKeys,
+    })
+  } catch {
+    throw new ReadbackError(
+      invalid,
+      'The runtime archive or envelopes did not verify for this AppImage.',
+    )
+  }
+  need(
+    runtime.runtimeManifest.schemaVersion === 2 &&
+      runtime.manifest.releaseId === embeddedRuntime.releaseId,
+    invalid,
+    'The signed runtime bootstrap differs from the packaged release selection.',
+  )
+  return {
+    owner: config.owner,
+    repo: config.repo,
+    channel: config.channel,
+    appKeyringSha256: resources.get(appTrustName).sha256,
+    updateConfigurationSha256: resources.get(appUpdateName).sha256,
+    runtimeSourceSha256: resources.get(PACKAGED_RUNTIME_RELEASE_SOURCE).sha256,
+    runtimeReleaseId: runtime.manifest.releaseId,
+    runtimeArtifact: runtime.manifest.artifact,
+    runtimeEnvelopeSha256: runtime.manifest.runtimeEnvelopeSha256,
+    transportEnvelopeSha256: runtime.transportEnvelopeSha256,
   }
 }
 
@@ -382,7 +541,7 @@ export async function verifyApplicationReleaseAppImage(argv) {
   const image = await openReadback(args.artifact)
   try {
     const artifact = { filename: path.basename(args.artifact), ...(await hashAppImage(image)) }
-    const { release, publisher } = await readSignedRelease(
+    const { release, publisher, trust } = await readSignedRelease(
       feed,
       template,
       args['trust-directory'],
@@ -427,6 +586,17 @@ export async function verifyApplicationReleaseAppImage(argv) {
         'imagegen-studio',
         release.runtimeFiles.executable,
       )
+      const githubPublication = args['runtime-transport-directory']
+        ? await readGitHubPublication(args, {
+            directory,
+            tool,
+            image,
+            offset,
+            release,
+            trust,
+            feed,
+          })
+        : undefined
       await image.unchanged()
       return {
         outcome: 'PASS',
@@ -443,6 +613,7 @@ export async function verifyApplicationReleaseAppImage(argv) {
         signedRuntimeRolesVerified: true,
         embeddedVersionVerified: true,
         installed: false,
+        ...(githubPublication ? { githubPublication } : {}),
       }
     } finally {
       await fs.rm(directory, { recursive: true })
