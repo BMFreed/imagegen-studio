@@ -1,13 +1,18 @@
 /**
- * Invoke launcher c267bdb4 updater.ts16–48 and main-process-manager.ts167; exact
- * electron-updater6.6.2 AppImageUpdater/DownloadedUpdateHelper own transfer and cache. Recheck
- * returned files because its same-process cache bypasses hashing.
+ * InvokeAI 64ff2c600f04d220e470fdaeec570bd402af42a7
+ * docs/src/content/docs/start-here/installation.mdx delegates to Launcher
+ * c267bdb439519216b277a7a8c6ad408b9d79efce. Its electron-builder.config.ts45–49 and
+ * src/main/updater.ts16–48, called by src/main/main-process-manager.ts173, use the public GitHub
+ * provider. The pinned electron-updater 6.6.2 GitHubProvider, AppImageUpdater and
+ * DownloadedUpdateHelper own selection, transfer and cache. Studio binds the effective GitHub tag
+ * to its signed release and rechecks cached files.
  */
 import type { AppUpdater } from 'electron-updater'
 import type { UpdateInfoAndProvider } from 'electron-updater/out/AppUpdater.js'
 import type { DownloadedUpdateHelper } from 'electron-updater/out/DownloadedUpdateHelper.js'
 
 import electronUpdater from 'electron-updater'
+import { GitHubProvider } from 'electron-updater/out/providers/GitHubProvider.js'
 import { findFile } from 'electron-updater/out/providers/Provider.js'
 import { createHash } from 'node:crypto'
 import { type BigIntStats, constants } from 'node:fs'
@@ -400,6 +405,18 @@ function selectDescriptor(source: UpdateInfoAndProvider, signedPolicy = false): 
       sizeBytes > 0,
     'Invalid AppImage integrity descriptor.',
   )
+  if (signedPolicy && source.provider instanceof GitHubProvider) {
+    // The declaration binds this version and basename. Keep the provider's effective route in
+    // that release even if untrusted channel fields supply a different tag or nested locator.
+    const tag = `v${source.info.version}`
+    const basename = encodeURIComponent(filename)
+    need(
+      Reflect.get(source.info, 'tag') === tag &&
+        selected.info.url === basename &&
+        selected.url.pathname.endsWith(`/releases/download/${tag}/${basename}`),
+      'The GitHub release path does not match the signed application version.',
+    )
+  }
   return Object.freeze({
     filename,
     href: selected.url.href,

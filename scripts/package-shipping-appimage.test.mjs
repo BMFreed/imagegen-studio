@@ -78,6 +78,53 @@ test('shipping packaging keeps stock entry points and copies exact public resour
   assert.equal(stockConfig.publish, null)
 })
 
+test('shipping packaging can select the public GitHub provider without publishing', async (t) => {
+  const { args, output } = await fixture(t)
+  const appImage = path.join(output, 'imagegen-studio-version-x64.AppImage')
+  const metadata = path.join(output, 'latest-linux.yml')
+  const result = await packageShippingAppImage(
+    ['--github-repo', 'Example-Org/imagegen-studio', ...args.slice(2)],
+    async (options) => {
+      assert.equal(options.publish, 'never')
+      assert.deepEqual(options.config.publish, {
+        provider: 'github',
+        owner: 'Example-Org',
+        repo: 'imagegen-studio',
+        channel: 'latest',
+        private: false,
+      })
+      await fs.writeFile(metadata, 'version: 0.1.1')
+      return [appImage]
+    },
+  )
+  assert.deepEqual(result, { appImage, unsignedUpdateMetadata: metadata })
+})
+
+test('shipping packaging refuses ambiguous sources and noncanonical GitHub repositories', async (t) => {
+  const { args, output } = await fixture(t)
+  const mustNotPackage = () => assert.fail('Unexpected packaging call')
+  await assert.rejects(
+    packageShippingAppImage(args.slice(2), mustNotPackage),
+    /exactly one update source/,
+  )
+  await assert.rejects(
+    packageShippingAppImage([...args, '--github-repo', 'owner/repo'], mustNotPackage),
+    /exactly one update source/,
+  )
+  for (const repository of [
+    'https://github.com/owner/repo',
+    'owner/sub/repo',
+    'owner/..',
+    'owner/repo\n',
+  ]) {
+    await assert.rejects(
+      packageShippingAppImage(['--github-repo', repository, ...args.slice(2)], mustNotPackage),
+      /owner\/name form/,
+    )
+  }
+  await assert.rejects(fs.lstat(output), { code: 'ENOENT' })
+})
+
 test('shipping packaging removes overwritten JSON fields and unused key bytes', async (t) => {
   const { args, output, runtime, trust } = await fixture(t)
   const paddedDer = Buffer.concat([

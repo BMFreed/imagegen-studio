@@ -74,6 +74,13 @@ runtime publisher. При отсутствующем keyring настроенн�
 и выбранный `blockMapSize` не входят в конечный signed profile и отклоняются до
 native availability evaluation. Это не объявляет доверенным весь feed или URL.
 
+Для публичного GitHub Releases сборщик может подключить штатный GitHubProvider.
+Main допускает фактический маршрут скачивания только под тегом
+`v<подписанная версия>` с точным basename из подписанной декларации. Download
+использует сохранённый маршрут, даже если `latest` уже указывает на другой релиз.
+Издатель передаёт явные release notes в подписанной ленте, включая `""` для
+пустых заметок. [Подготовка канала GitHub](../engineering/phase-5-release-acceptance-runbook.md#github-releases-channel)
+
 Public `signed-release` означает принятую signature, descriptor/notes binding и
 compatibility declaration. На available/downloaded UI явно говорит, что image
 engine будет проверен после restart. Install требует отдельного eligible Review,

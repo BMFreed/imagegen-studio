@@ -33,7 +33,8 @@ const compatibilityForKeyValidation = {
 }
 
 function packageArguments(argv) {
-  const required = ['feed-url', 'channel', 'app-update-trust', 'output-dir']
+  const required = ['channel', 'app-update-trust', 'output-dir']
+  const options = [...required, 'feed-url', 'github-repo', 'runtime-release-source']
   const args = Object.create(null)
   for (let index = 0; index < argv.length; index += 2) {
     const option = argv[index]
@@ -41,7 +42,7 @@ function packageArguments(argv) {
     const value = argv[index + 1]
     if (
       !option.startsWith('--') ||
-      (!required.includes(name) && name !== 'runtime-release-source') ||
+      !options.includes(name) ||
       Object.hasOwn(args, name) ||
       !value ||
       value.startsWith('--')
@@ -51,18 +52,48 @@ function packageArguments(argv) {
     args[name] = value
   }
   if (required.some((name) => !Object.hasOwn(args, name))) {
-    throw new Error(
-      'The update feed URL, channel, public trust file and output directory are required.',
-    )
+    throw new Error('The update channel, public trust file and output directory are required.')
   }
   if (!/^[a-z][a-z0-9-]{0,31}$/.test(args.channel)) {
     throw new Error('Use a lowercase update channel with up to 32 letters, digits or hyphens.')
   }
-  const feed = URL.parse(args['feed-url'])
+  for (const name of ['app-update-trust', 'runtime-release-source', 'output-dir']) {
+    const value = args[name]
+    if (value !== undefined && (!path.isAbsolute(value) || path.resolve(value) !== value)) {
+      throw new Error('Shipping package paths must be canonical and absolute.')
+    }
+  }
+  return { args, publish: shippingPublish(args) }
+}
+
+/**
+ * Launcher c267bdb439519216b277a7a8c6ad408b9d79efce electron-builder.config.ts chooses the native
+ * GitHub provider, used by src/main/updater.ts from main-process-manager.ts.
+ */
+function shippingPublish(args) {
+  const feedUrl = args['feed-url']
+  const repository = args['github-repo']
+  if (Boolean(feedUrl) === Boolean(repository)) {
+    throw new Error('Choose exactly one update source with --feed-url or --github-repo.')
+  }
+  if (repository) {
+    const match = /^([a-z0-9]+(?:-[a-z0-9]+)*)\/([a-z0-9._-]{1,100})$/i.exec(repository)
+    if (match?.[0] !== repository || match[1].length > 39 || ['.', '..'].includes(match[2])) {
+      throw new Error('Use a public GitHub repository in owner/name form.')
+    }
+    return {
+      provider: 'github',
+      owner: match[1],
+      repo: match[2],
+      channel: args.channel,
+      private: false,
+    }
+  }
+  const feed = URL.parse(feedUrl)
   if (
     !feed ||
     feed.protocol !== 'https:' ||
-    feed.href !== args['feed-url'] ||
+    feed.href !== feedUrl ||
     feed.username ||
     feed.password ||
     feed.search ||
@@ -71,13 +102,7 @@ function packageArguments(argv) {
   ) {
     throw new Error('Use a canonical HTTPS feed directory URL ending with a slash.')
   }
-  for (const name of ['app-update-trust', 'runtime-release-source', 'output-dir']) {
-    const value = args[name]
-    if (value !== undefined && (!path.isAbsolute(value) || path.resolve(value) !== value)) {
-      throw new Error('Shipping package paths must be canonical and absolute.')
-    }
-  }
-  return args
+  return { provider: 'generic', url: feedUrl, channel: args.channel }
 }
 
 const identity = (stat) =>
@@ -127,7 +152,7 @@ function canonicalPublicKeys(keys) {
 }
 
 export async function packageShippingAppImage(argv, packageApp = build) {
-  const args = packageArguments(argv)
+  const { args, publish } = packageArguments(argv)
   const output = args['output-dir']
   const parent = path.dirname(output)
   if ((await fs.realpath(parent)) !== parent) {
@@ -196,7 +221,7 @@ export async function packageShippingAppImage(argv, packageApp = build) {
             ...resources.map(({ name }) => ({ from: path.join(stage, name), to: name })),
           ],
         },
-        publish: { provider: 'generic', url: args['feed-url'], channel: args.channel },
+        publish,
       },
     })
     const images = artifacts.filter((filename) => path.extname(filename) === '.AppImage')

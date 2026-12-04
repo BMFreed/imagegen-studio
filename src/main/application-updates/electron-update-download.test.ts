@@ -23,6 +23,7 @@ const digest = (bytes: Buffer) => createHash('sha512').update(bytes).digest('bas
 /** Native transfer is a controlled port; native cache and final file checks are real. */
 class FixtureUpdater extends VerifiedAppImageUpdater {
   downloadCalls = 0
+  readonly downloadUrls: string[] = []
   files: ResolvedUpdateFileInfo[] = [descriptor()]
   readonly helper: DownloadedUpdateHelper
   nativeFailure = false
@@ -70,6 +71,7 @@ class FixtureUpdater extends VerifiedAppImageUpdater {
     }
     const info = this.updateInfoAndProvider!.info
     const selected = this.updateInfoAndProvider!.provider.resolveFiles(info)[0]
+    this.downloadUrls.push(selected.url.href)
     const filename = path.join(this.helper.cacheDirForPendingUpdate, 'studio-0.2.0.AppImage')
     const cached = await this.helper.validateDownloadedPath(filename, info, selected, this._logger)
     if (cached) {
@@ -353,6 +355,105 @@ async function signedFixture(
   t.after(() => fs.rm(root, { force: true, recursive: true }))
   return new SignedFixtureUpdater(root, trust, nativeNotes)
 }
+
+const githubReleases = '/owned/studio/releases'
+
+/** Use the native public GitHubProvider with controlled Atom, latest tag and channel responses. */
+async function signedGitHubFixture(
+  t: { after: (fn: () => Promise<void>) => void },
+  nativeNotes = releaseNotes,
+) {
+  const updater = await signedFixture(t, releaseTrust(), nativeNotes)
+  const requestedPaths: string[] = []
+  let latestTag = 'v0.2.0'
+  Reflect.set(updater, 'httpExecutor', {
+    request: async ({ path: requestPath }: { path: string }) => {
+      requestedPaths.push(requestPath)
+      if (requestPath === `${githubReleases}.atom`) {
+        return `<feed><entry><link href="https://github.com${githubReleases}/tag/${latestTag}"/><title>Owned release</title><content>GitHub page notes</content></entry></feed>`
+      }
+      if (requestPath === `${githubReleases}/latest`) {
+        return JSON.stringify({ tag_name: latestTag })
+      }
+      assert.equal(requestPath, `${githubReleases}/download/${latestTag}/latest-linux.yml`)
+      return JSON.stringify(updater.metadata)
+    },
+  })
+  updater.setFeedURL({ owner: 'owned', provider: 'github', repo: 'studio' })
+  return {
+    requestedPaths,
+    setLatestTag(tag: string) {
+      latestTag = tag
+    },
+    updater,
+  }
+}
+
+test('signed GitHub Check preserves explicit notes and captures the tag for Download after rollover', async (t) => {
+  const { requestedPaths, setLatestTag, updater } = await signedGitHubFixture(t, '')
+  const checker = createElectronUpdateChecker(updater)
+  const checked = await checker.checkForUpdates()
+  assert.equal(checked?.isUpdateAvailable, true)
+  assert.equal(checked?.verification, 'signed-release')
+  assert.equal(checked?.updateInfo.releaseNotes, '')
+  const metadataOnly = [
+    `${githubReleases}.atom`,
+    `${githubReleases}/latest`,
+    `${githubReleases}/download/v0.2.0/latest-linux.yml`,
+  ]
+  assert.deepEqual(requestedPaths, metadataOnly)
+  assert.equal(updater.downloadCalls, 0)
+  assert.deepEqual(updater.downloadUrls, [])
+
+  setLatestTag('v0.3.0')
+  const { verifiedArtifact } = await updater.downloadVerified(() => {})
+  assert.ok(verifiedArtifact)
+  assert.equal(verifiedArtifact.authority.releaseNotesJson, '""')
+  assert.deepEqual(updater.downloadUrls, [
+    `https://github.com${githubReleases}/download/v0.2.0/studio-0.2.0.AppImage`,
+  ])
+  await verifiedArtifact.verifyCompleteSnapshot()
+  assert.deepEqual(requestedPaths, metadataOnly)
+})
+
+test('signed GitHub Check rejects a mismatched release tag or a locator outside the signed version', async (t) => {
+  for (const mismatch of ['latest tag', 'channel tag', 'artifact path'] as const) {
+    await t.test(mismatch, async (sub) => {
+      const { setLatestTag, updater } = await signedGitHubFixture(sub)
+      if (mismatch === 'latest tag') {
+        setLatestTag('v0.3.0')
+      } else if (mismatch === 'channel tag') {
+        Reflect.set(updater.metadata, 'tag', 'v0.3.0')
+      } else {
+        updater.metadata.files[0].url = '../v0.3.0/studio-0.2.0.AppImage'
+      }
+      await assert.rejects(updater.checkForUpdates(), /GitHub release path/)
+      assert.equal(updater.getVerification(), 'metadata-only')
+      assert.equal(updater.downloadCalls, 0)
+    })
+  }
+})
+
+test('changing a captured GitHub tag after Check refuses Download before transfer', async (t) => {
+  const { updater } = await signedGitHubFixture(t)
+  assert.equal((await updater.checkForUpdates())?.isUpdateAvailable, true)
+  const source = Reflect.get(updater, 'updateInfoAndProvider') as UpdateInfoAndProvider
+  Reflect.set(source.info, 'tag', 'v0.3.0')
+  await assert.rejects(
+    updater.downloadVerified(() => {}),
+    /GitHub release path/,
+  )
+  assert.equal(updater.downloadCalls, 0)
+})
+
+test('GitHub Atom notes fallback cannot replace the signed raw notes', async (t) => {
+  const { updater } = await signedGitHubFixture(t)
+  delete updater.metadata.releaseNotes
+  updater.metadata.imagegenStudioRelease = signedEnvelope(releaseManifest('0.2.0', null))
+  await assert.rejects(updater.checkForUpdates(), { code: 'APPLICATION_RELEASE_INVALID' })
+  assert.equal(updater.getVerification(), 'metadata-only')
+  assert.equal(updater.downloadCalls, 0)
+})
 
 test('real native metadata parsing authenticates a release before advertising or downloading it', async (t) => {
   const updater = await signedFixture(t)

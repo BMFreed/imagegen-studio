@@ -75,12 +75,9 @@ Repair, CUDA generation, public signatures or the release host matrix.
 
 The public GitHub repository served a tracked file directly through
 `raw.githubusercontent.com`. Signed runtime JSON can use a pinned Git ref
-there. The AppImage and small bootstrap can be release assets. The generic
-app updater resolves the signed AppImage basename against the feed base. A
-`releases/latest/download/` base needs a controlled rollover check because
-publishing N+1 between Check and Download can make N unavailable at that alias.
-Qualify the chosen channel and its artifact routing through the actual AppImage.
-[Runtime metadata URLs](../../src/main/runtime/packaged-runtime-release-source.ts) · [Signed feed producer](../../scripts/sign-application-release.mjs)
+there. The AppImage and small bootstrap can be release assets. Use the native
+provider for the [GitHub Releases channel](#github-releases-channel).
+[Runtime metadata URLs](../../src/main/runtime/packaged-runtime-release-source.ts)
 
 Use the inner manifest schema 2 to ship the bootstrap and exact external wheel
 URLs, sizes and hashes. Main admits only direct `files.pythonhosted.org` wheel
@@ -179,6 +176,50 @@ AppImage, final `linux-unpacked` and the builder's unsigned native channel
 metadata. Use the latter to inspect the builder's selected filename and channel.
 The package command performs no publication. The release channel file is
 produced separately by the signing command below. [Shipping packager](../../scripts/package-shipping-appimage.mjs)
+
+### GitHub Releases channel
+
+For a public GitHub repository, use `--github-repo <owner>/<repo>` in place of
+`--feed-url` in the package command. Use channel `latest` for the first stable
+release. Invoke Launcher's `electron-builder.config.ts` selects the same
+native GitHub provider, used by `src/main/updater.ts` from
+`src/main/main-process-manager.ts` at `c267bdb439519216b277a7a8c6ad408b9d79efce`.
+During Check, it reads the channel file for the selected tag. Download uses
+the captured route after the latest release moves. Studio binds the effective
+Download tag `v<version>` and AppImage filename to the signed release. A generic feed using
+`releases/latest/download/` keeps the alias in the artifact URL and can lose
+the previously checked file after a release promotion.
+[GitHub release URLs](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases) · [Invoke packaging](https://github.com/invoke-ai/launcher/blob/c267bdb439519216b277a7a8c6ad408b9d79efce/electron-builder.config.ts#L45-L49)
+
+1. Select the stable app version first. Sign the runtime for that exact app
+   version and commit both approved public runtime envelopes on a public
+   metadata ref. Use the immutable commit SHA in each raw HTTPS metadata URL.
+   Use `releases/download/v<version>/runtime-payload.zip` for the bootstrap
+   asset. Admit only the observed GitHub asset redirect origin, normally
+   `https://release-assets.githubusercontent.com`.
+2. Package against those pinned endpoints and the approved public keyrings.
+   Sign the exact AppImage and use `--feed-output` to write the signed
+   `latest-linux.yml`. Supply explicit raw release notes, including `""` for
+   an empty note. The GitHub provider substitutes Atom notes for a null value,
+   which can change the bytes Studio verifies.
+3. Upload the AppImage, bootstrap and signed channel file to the same draft
+   release at tag `v<version>`. Check the uploaded sizes and hashes before
+   promotion. After promotion, verify public Setup Review and Updates Check
+   → Download → Install → relaunch in isolated profiles. The stock package
+   command writes no release and uses no credential in the public app config.
+   [Publisher and readback](#build-and-verify-the-release-inputs)
+
+Run `20261204-github-channel-r1` exercised the pinned `electron-updater 6.6.2`
+GitHub provider with controlled Atom, latest and signed channel responses.
+Check returned the exact signed notes before loading any AppImage bytes. After
+latest changed, Download retained the checked release's tag. Mismatched tags
+and locators refused before transfer. A real 147,086,558-byte qualification
+AppImage was built for the public GitHub provider, signed with a local key and
+read back from SquashFS. Its embedded version, signed executable/ASAR roles,
+feed profile and public trust resources matched. Qualification of the public
+GitHub-hosted release still requires the production inputs. Retain `readback.json`, the signed
+channel file, the embedded resource receipts and `regression.tap` under this
+run. [Updater check](../../src/main/application-updates/electron-update-checker.ts)
 
 ### Implementation and donor boundaries
 
