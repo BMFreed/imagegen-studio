@@ -698,6 +698,12 @@ collect when the production delivery inputs and test hosts are available.
       reopened the explicitly accepted Raster and its provenance after a cold
       start. The earlier saved Project and queue history were preserved.
       [Native signed update and frozen Retry](./phase-5-signed-appimage-cuda-research.md#frozen-retry-on-the-online-installed-runtime)
+      A second local run passed the whole signed update on a snapshot built
+      with the historical owners. The DB29 online backup and migrated DB30
+      both kept a committed WAL row. Two pre-existing `.igs` archives opened
+      and the installed CUDA worker completed a frozen EPS Retry. The new
+      accepted Raster and the unchanged backup survived cold reopen.
+      [Native signed update across DB29 → DB30](./phase-5-signed-appimage-cuda-research.md#signed-install-across-a-historical-database-migration)
       The stock AppImage linked a transported Project's exact Cyberfalafel
       v1.2 while v1.1 was Default. After cold reopen, the online-installed
       worker generated with v1.2 V-prediction. Add, Save and another cold

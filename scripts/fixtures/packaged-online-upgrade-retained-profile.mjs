@@ -272,7 +272,9 @@ async function verifyPins(pins) {
   )
 }
 
-async function prepare(run, portableV) {
+async function prepare(run, mode) {
+  const portableV = mode === 'prepare-portable-v'
+  const historicalDb29 = mode === 'prepare-historical-db29'
   const p = await paths(run)
   for (const filename of [
     p.descriptor,
@@ -397,7 +399,7 @@ async function prepare(run, portableV) {
     assert.deepEqual(closed.tables.project_index.rows, [])
     assert.deepEqual(closed.tables.generation_queue_item.rows, [])
     portableCatalog.database = (await pinned(stagedDatabase, 1024 ** 2, undefined, false)).pin
-  } else {
+  } else if (!historicalDb29) {
     for (const { relative, bytes } of copies) {
       const target = path.join(p.stage, relative)
       await mkdir(path.dirname(target), { recursive: true, mode: 0o700 })
@@ -408,11 +410,13 @@ async function prepare(run, portableV) {
   const fixture = { schemaVersion: 1, ...original, files: [checkpoint] }
   await writeJson(p.localPins, {
     schemaVersion: 1,
-    preparedCopies: (portableV ? [] : copies).map(({ relative, original, source }) => ({
-      relative,
-      original,
-      source,
-    })),
+    preparedCopies: (portableV || historicalDb29 ? [] : copies).map(
+      ({ relative, original, source }) => ({
+        relative,
+        original,
+        source,
+      }),
+    ),
     protected: [
       online.pin,
       trained.pin,
@@ -433,6 +437,7 @@ async function prepare(run, portableV) {
     trained: { fixture, python, pythonPath, databasePath: path.join(appData, database) },
     escrow: { run, claim, transaction: p.transaction, appDataIdentity },
     ...(portableCatalog && { portableCatalog }),
+    ...(historicalDb29 && { historicalDb29: true }),
   })
   process.stdout.write(`${p.descriptor}\n`)
 }
@@ -706,11 +711,11 @@ async function recover(runPath) {
 }
 
 const [action, runPath, ...args] = process.argv.slice(2)
-assert.ok(runPath && ['prepare', 'prepare-portable-v', 'run', 'restore'].includes(action))
+const preparationActions = ['prepare', 'prepare-portable-v', 'prepare-historical-db29']
+assert.ok(runPath && [...preparationActions, 'run', 'restore'].includes(action))
 if (action === 'run') await run(runPath, args)
 else {
   assert.deepEqual(args, [])
-  if (action === 'prepare' || action === 'prepare-portable-v') {
-    await prepare(runPath, action === 'prepare-portable-v')
-  } else await recover(runPath)
+  if (preparationActions.includes(action)) await prepare(runPath, action)
+  else await recover(runPath)
 }

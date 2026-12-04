@@ -1,4 +1,12 @@
-/** Build exact AppImages for the controlled local recovery-action run. */
+/**
+ * Build exact AppImages for the controlled local recovery-action run. InvokeAI
+ * 64ff2c600f04d220e470fdaeec570bd402af42a7: api/dependencies.py calls
+ * services/shared/database/startup.py, whose SQLite migrator runs _backup_db before pending
+ * migrations using Database.backup. Invoke Launcher c267bdb439519216b277a7a8c6ad408b9d79efce:
+ * src/main/main-process-manager.ts calls the explicit updater.ts flow. Neither donor has a signed
+ * migration qualification package. The DB29 mode varies only the packaged migration set around the
+ * existing Studio updater.
+ */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
@@ -14,6 +22,8 @@ import { INFERENCE_WORKER_PROTOCOL_VERSION } from '../src/main/projects/generati
 import { CPU_WORKER_PROTOCOL_VERSION } from '../src/main/projects/worker-client.ts'
 import { canonicalRuntimeReleaseJson as canonical } from '../src/main/runtime/runtime-release.ts'
 import { IGS_SCHEMA_VERSION } from '../src/shared/projects/project-schema.ts'
+import { inspectApplicationReleaseRuntimeDirectory } from './sign-application-release.mjs'
+import { verifyApplicationReleaseAppImage } from './verify-application-release-appimage.mjs'
 
 const repo = path.dirname(import.meta.dirname)
 const artifactRoot = path.join(
@@ -27,6 +37,7 @@ assert.ok(
       (extra.length === 1 &&
         [
           '--cross-revision',
+          '--historical-db29',
           '--kde-interrupted-install-next',
           '--kde-save',
           '--kde-install-next',
@@ -35,7 +46,12 @@ assert.ok(
         ].includes(extra[0]))),
 )
 const crossRevision = extra[0] === '--cross-revision'
-const kdeSave = extra.length === 1 && !crossRevision
+const historicalDb29 = extra[0] === '--historical-db29'
+const kdeSave = extra.length === 1 && !crossRevision && !historicalDb29
+const historicalRevision = '6b812f93d2715af2c4f904e70093b3f9c5b09713'
+const successorMigration = '0030_model_reference_identity.sql'
+const migrationDir = 'src/main/db/migrations'
+const distMigrationDir = 'dist/main/migrations'
 const kdeSaveCurrentOffline = extra[0] === '--kde-save-current-offline'
 const kdeRecoverNext = extra[0] === '--kde-recover-next'
 const kdeInterruptedInstallNext = extra[0] === '--kde-interrupted-install-next'
@@ -69,7 +85,7 @@ const require = createRequire(path.join(repo, 'package.json'))
 const { build, createTargets, Platform } = require('electron-builder')
 const builderRequire = createRequire(require.resolve('electron-builder/package.json'))
 const asarRequire = createRequire(builderRequire.resolve('app-builder-lib/package.json'))
-const { extractFile } = asarRequire('@electron/asar')
+const { extractFile, listPackage } = asarRequire('@electron/asar')
 const config = require(path.join(repo, 'electron-builder.config.cjs'))
 const electronVersion = require('electron/package.json').version
 const builderVersion = require('electron-builder/package.json').version
@@ -116,6 +132,25 @@ function git(projectDir, ...args) {
 const predecessorDir = path.join(run, 'predecessor')
 let previous
 let current
+const historicalBuildRevision = historicalDb29 ? git(repo, 'rev-parse', 'HEAD') : null
+if (historicalDb29) {
+  const productionInputs = [
+    'src',
+    'worker-python',
+    'docs/prototype-app',
+    'scripts/build-electron.mjs',
+    'vite.desktop.config.ts',
+    'electron-builder.config.cjs',
+    'package.json',
+    'pnpm-lock.yaml',
+    'pnpm-workspace.yaml',
+  ]
+  git(repo, 'diff', '--quiet', 'HEAD', '--', ...productionInputs)
+  assert.equal(
+    git(repo, 'ls-files', '--others', '--exclude-standard', '--', ...productionInputs),
+    '',
+  )
+}
 if (crossRevision) {
   assert.equal(await fs.realpath(predecessorDir), predecessorDir)
   assert.equal((await fs.lstat(predecessorDir)).uid, process.geteuid())
@@ -209,13 +244,36 @@ if (crossRevision) {
   }
 }
 const databaseMigrations = []
-for (const name of (await fs.readdir(path.join(repo, 'src/main/db/migrations'))).sort()) {
+for (const name of (await fs.readdir(path.join(repo, migrationDir))).sort()) {
   assert.match(name, /^\d{4}_[a-z0-9_]+\.sql$/)
-  const sha256 = await hash(path.join(repo, 'src/main/db/migrations', name))
-  assert.equal(dist[`dist/main/migrations/${name}`], sha256)
+  const sha256 = await hash(path.join(repo, migrationDir, name))
+  assert.equal(dist[`${distMigrationDir}/${name}`], sha256)
   if (sourceBuilds)
-    assert.equal(sourceBuilds.predecessor.dist[`dist/main/migrations/${name}`], sha256)
+    assert.equal(sourceBuilds.predecessor.dist[`${distMigrationDir}/${name}`], sha256)
   databaseMigrations.push({ name, sha256 })
+}
+let predecessorMigrations
+if (historicalDb29) {
+  assert.equal(databaseMigrations.length, 30)
+  assert.equal(databaseMigrations.at(-1).name, successorMigration)
+  predecessorMigrations = databaseMigrations.slice(0, -1)
+  const historicalPaths = git(
+    repo,
+    'ls-tree',
+    '-r',
+    '--name-only',
+    historicalRevision,
+    '--',
+    migrationDir,
+  ).split('\n')
+  assert.deepEqual(
+    historicalPaths,
+    predecessorMigrations.map(({ name }) => `${migrationDir}/${name}`),
+  )
+  for (const [index, file] of historicalPaths.entries()) {
+    const bytes = execFileSync('git', ['-C', repo, 'show', `${historicalRevision}:${file}`])
+    assert.equal(hashBytes(bytes), predecessorMigrations[index].sha256, file)
+  }
 }
 
 const socket = net.createServer()
@@ -236,18 +294,32 @@ const compatibility = {
   projectSchemaVersion: IGS_SCHEMA_VERSION,
 }
 const publicTrust = { appId: config.appId, keys: trustedKeys, schemaVersion: 1 }
-const trust = { compatibility, trustedKeys }
-const releaseVersions = kdeSaveCurrentOffline ? ['0.1.0'] : ['0.1.0', '0.2.0']
+const trust = {
+  compatibility: {
+    ...compatibility,
+    databaseMigrations: predecessorMigrations ?? databaseMigrations,
+  },
+  trustedKeys,
+}
+const releaseVersions = historicalDb29
+  ? ['0.2.0']
+  : kdeSaveCurrentOffline
+    ? ['0.1.0']
+    : ['0.1.0', '0.2.0']
 if (!kdeSave || kdeInstallNext) releaseVersions.push('0.3.0')
 if (kdeRecoverNext) releaseVersions.push('0.4.0')
 const releases = {}
 for (const version of releaseVersions) {
   const usePredecessor = crossRevision && version !== '0.3.0'
+  const historicalPredecessor = historicalDb29 && version === '0.2.0'
   const projectDir = usePredecessor ? predecessorDir : repo
   const releaseConfig = usePredecessor
     ? require(path.join(predecessorDir, 'electron-builder.config.cjs'))
     : config
   const releaseDist = usePredecessor ? sourceBuilds.predecessor.dist : dist
+  const releaseMigrations = historicalPredecessor ? predecessorMigrations : databaseMigrations
+  const excludedMigration = `${distMigrationDir}/${successorMigration}`
+  const output = path.join(outputs, version)
   assert.equal(releaseConfig.appId, config.appId)
   assert.deepEqual(releaseConfig.electronFuses, config.electronFuses)
   let embedded
@@ -257,12 +329,13 @@ for (const version of releaseVersions) {
     publish: 'never',
     config: {
       ...releaseConfig,
-      directories: { output: path.join(outputs, version) },
+      directories: { output },
       electronDist,
       electronVersion,
       extraMetadata: { main: path.basename(bootstrap), version },
       files: [
         ...releaseConfig.files,
+        ...(historicalPredecessor ? [`!${excludedMigration}`] : []),
         { from: path.dirname(bootstrap), to: '.', filter: [path.basename(bootstrap)] },
       ],
       linux: {
@@ -277,8 +350,21 @@ for (const version of releaseVersions) {
         assert.equal(metadata.main, path.basename(bootstrap))
         assert.equal(metadata.version, version)
         assert.equal(hashBytes(extractFile(archive, path.basename(bootstrap))), bootstrapSha256)
-        for (const [file, expected] of Object.entries(releaseDist))
+        for (const [file, expected] of Object.entries(releaseDist)) {
+          if (historicalPredecessor && file === excludedMigration) continue
           assert.equal(hashBytes(extractFile(archive, file)), expected, file)
+        }
+        if (historicalDb29) {
+          const migrationPrefix = `/${distMigrationDir}/`
+          const embeddedMigrations = listPackage(archive)
+            .filter((file) => file.startsWith(migrationPrefix))
+            .map((file) => file.slice(migrationPrefix.length))
+            .sort()
+          assert.deepEqual(
+            embeddedMigrations,
+            releaseMigrations.map(({ name }) => name),
+          )
+        }
         const packagedSqlite = path.join(
           resources,
           'app.asar.unpacked/node_modules/better-sqlite3/prebuilds/linux-x64.node',
@@ -311,22 +397,42 @@ for (const version of releaseVersions) {
   const [image] = images.filter((file) => file.endsWith('.AppImage'))
   assert.ok(image && embedded)
   const filename = await fs.realpath(image)
-  assert.equal(path.dirname(filename), path.join(outputs, version))
+  assert.equal(path.dirname(filename), output)
   const { size: sizeBytes } = await fs.stat(filename)
   const sha512 = await hash(filename, 'sha512')
   const sha256 = await hash(filename)
   const notes = `Owned local recovery-action qualification release ${version}`
   const releaseNotesJson = canonical(notes).toString()
-  const payload = canonical({
+  const releaseDeclaration = {
     appId: config.appId,
-    artifact: { filename: path.basename(filename), sha512, sizeBytes },
-    compatibility: { ...compatibility, runtimeValidation: 'after-restart' },
+    compatibility: {
+      ...compatibility,
+      databaseMigrations: releaseMigrations,
+      runtimeValidation: 'after-restart',
+    },
     releaseId: `owned-recovery-action-${version}`,
-    releaseNotesSha256: hashBytes(releaseNotesJson),
-    schemaVersion: 1,
+    schemaVersion: historicalDb29 ? 2 : 1,
     scope: 'application-release',
     target: { arch: 'x64', format: 'AppImage', os: 'linux' },
     version,
+  }
+  const unpacked = path.join(output, 'linux-unpacked')
+  const runtime = historicalDb29 ? await inspectApplicationReleaseRuntimeDirectory(unpacked) : null
+  let runtimeFiles
+  if (runtime) {
+    try {
+      runtimeFiles = runtime.runtimeFiles
+      embedded.executableSha256 = await hash(path.join(unpacked, releaseConfig.executableName))
+      await runtime.unchanged()
+    } finally {
+      await runtime.close()
+    }
+  }
+  const payload = canonical({
+    ...releaseDeclaration,
+    artifact: { filename: path.basename(filename), sha512, sizeBytes },
+    releaseNotesSha256: hashBytes(releaseNotesJson),
+    ...(runtimeFiles ? { runtimeFiles } : {}),
   })
   const envelope = canonical({
     keyId,
@@ -335,8 +441,9 @@ for (const version of releaseVersions) {
     signature: sign(null, payload, pair.privateKey).toString('base64'),
   }).toString()
   const authority = { envelope, releaseNotesJson }
-  assert.equal(verifyApplicationReleaseAuthority(authority, trust).version, version)
-  const metadata = [
+  const verified = verifyApplicationReleaseAuthority(authority, trust)
+  assert.equal(verified.version, version)
+  let metadata = [
     `version: ${JSON.stringify(version)}`,
     'files:',
     `  - url: ${path.basename(filename)}`,
@@ -347,6 +454,48 @@ for (const version of releaseVersions) {
     'releaseDate: "2026-11-19T00:00:00.000Z"',
     '',
   ].join('\n')
+  let historicalReadback
+  if (historicalDb29) {
+    assert.equal(verified.schemaVersion, 2)
+    assert.deepEqual(verified.compatibility.databaseMigrations, releaseMigrations)
+    assert.deepEqual(verified.runtimeFiles, runtimeFiles)
+    assert.deepEqual(
+      verifyApplicationReleaseAuthority(authority, {
+        ...trust,
+        compatibility: { ...trust.compatibility, databaseMigrations: releaseMigrations },
+      }),
+      verified,
+    )
+    metadata =
+      JSON.stringify({
+        version,
+        files: [{ url: encodeURIComponent(path.basename(filename)), sha512, size: sizeBytes }],
+        releaseNotes: notes,
+        imagegenStudioRelease: envelope,
+      }) + '\n'
+    const signedFeed = path.join(output, 'latest-linux.yml')
+    const declarationFile = path.join(output, 'release-declaration.json')
+    await fs.writeFile(signedFeed, metadata, { flag: 'wx', mode: 0o600 })
+    await fs.writeFile(declarationFile, canonical(releaseDeclaration), { flag: 'wx', mode: 0o600 })
+    historicalReadback = await verifyApplicationReleaseAppImage([
+      '--artifact',
+      filename,
+      '--feed',
+      signedFeed,
+      '--trust-directory',
+      path.join(unpacked, 'resources'),
+      '--manifest',
+      declarationFile,
+    ])
+    assert.equal(historicalReadback.outcome, 'PASS')
+    assert.deepEqual(historicalReadback.artifact, {
+      filename: path.basename(filename),
+      sha256,
+      sha512,
+      sizeBytes,
+    })
+    assert.deepEqual(historicalReadback.runtimeFiles, runtimeFiles)
+  }
   releases[version] = {
     authority,
     embedded,
@@ -355,6 +504,13 @@ for (const version of releaseVersions) {
     sha256,
     sha512,
     sizeBytes,
+    ...(historicalDb29
+      ? {
+          sourceRevision: historicalBuildRevision,
+          databaseMigrations: releaseMigrations,
+          historicalReadback,
+        }
+      : {}),
     ...(sourceBuilds
       ? {
           sourceRevision: (usePredecessor ? sourceBuilds.predecessor : sourceBuilds.target)
@@ -369,6 +525,7 @@ if (sourceBuilds) {
   assert.equal(git(predecessorDir, 'rev-parse', 'HEAD'), previous)
   assert.deepEqual(await recordDist(predecessorDir), sourceBuilds.predecessor.dist)
 }
+if (historicalDb29) assert.equal(git(repo, 'rev-parse', 'HEAD'), historicalBuildRevision)
 assert.equal(await hash(sqlite), sqliteSha256)
 assert.equal(await hash(bootstrap), bootstrapSha256)
 await writeJson('package-manifest.json', {
@@ -378,6 +535,11 @@ await writeJson('package-manifest.json', {
   electronVersion,
   feedPort,
   fuses: config.electronFuses,
+  ...(historicalDb29
+    ? {
+        historicalDb29: { historicalRevision, predecessorVersion: '0.2.0', targetVersion: '0.3.0' },
+      }
+    : {}),
   ...(kdeInstallNext ? { kdeInstallNext } : {}),
   ...(kdeInterruptedInstallNext ? { kdeInterruptedInstallNext } : {}),
   ...(kdeRecoverNext ? { kdeRecoverNext } : {}),

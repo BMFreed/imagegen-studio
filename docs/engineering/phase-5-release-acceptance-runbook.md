@@ -240,6 +240,14 @@ acquisition and relink have their own acceptance rows.
 [Signed upgrade and frozen Retry](./phase-5-signed-appimage-cuda-research.md#frozen-retry-on-the-online-installed-runtime)
 [Native continuation](../../scripts/fixtures/packaged-online-runtime-trained.mjs)
 
+A separate local signed update used the same online-installed slot with a
+DB29 profile created by the historical data owners. The test-signed
+successor kept a committed WAL row in the online backup and in DB30, opened
+both pre-existing Projects, completed a frozen EPS Retry, and opened the
+newly accepted Raster on cold restart. Use this evidence when scheduling
+the corresponding test with published AppImages on each admitted host.
+[Signed historical migration and frozen Retry](./phase-5-signed-appimage-cuda-research.md#signed-install-across-a-historical-database-migration)
+
 ### Single cold online Setup replay
 
 The `install-only` qualification runs the same Setup review, consent,

@@ -38,6 +38,7 @@ assert.ok(
         [
           '--install-next',
           '--online-frozen-retry',
+          '--signed-historical-db29',
           '--kde-interrupt-download',
           '--kde-install-next',
           '--kde-interrupted-install-next',
@@ -63,7 +64,8 @@ const kdeLateStage = rest[0] === '--kde-late-stage'
 const kdeInterruptedInstallNext = rest[0] === '--kde-interrupted-install-next'
 const kdeInstallNext =
   rest[0] === '--kde-install-next' || kdeRecoverNext || kdeInterruptedInstallNext
-const onlineFrozenRetry = rest[0] === '--online-frozen-retry'
+const historicalDb29 = rest[0] === '--signed-historical-db29'
+const onlineFrozenRetry = rest[0] === '--online-frozen-retry' || historicalDb29
 const installNext = rest[0] === '--install-next' || onlineFrozenRetry || kdeInstallNext
 const afterReplace = rest[0] === '--kde-save-after-replace'
 const kdeInterruptDownload = rest[0] === '--kde-interrupt-download'
@@ -109,6 +111,7 @@ assert.equal((await fs.lstat(run)).uid, process.geteuid())
 const readJson = async (file) => JSON.parse(await fs.readFile(path.join(run, file), 'utf8'))
 assert.equal((await readJson('artifact-lifecycle.json')).state, 'running')
 const manifest = await readJson('package-manifest.json')
+assert.equal(Boolean(manifest.historicalDb29), historicalDb29)
 const sourceBuilds = manifest.sourceBuilds
 const trainedOutputControl = manifest.trainedOutputControl
 const root = path.join(run, 'payloads')
@@ -137,11 +140,16 @@ const execute = (command, args, options) =>
         }
       : options,
   )
-const releaseVersions = kdeSaveCurrentOffline ? ['0.1.0'] : ['0.1.0', '0.2.0']
+const releaseVersions = historicalDb29
+  ? ['0.2.0']
+  : kdeSaveCurrentOffline
+    ? ['0.1.0']
+    : ['0.1.0', '0.2.0']
 if (!kdeSave || kdeInstallNext) releaseVersions.push('0.3.0')
 if (kdeRecoverNext) releaseVersions.push('0.4.0')
 assert.deepEqual(Object.keys(manifest.releases).sort(), releaseVersions)
-if (onlineFrozenRetry) assert.ok(sourceBuilds && trainedOutputControl === undefined)
+if (onlineFrozenRetry)
+  assert.ok((sourceBuilds || historicalDb29) && trainedOutputControl === undefined)
 const releases = releaseVersions.map((version) => {
   const release = manifest.releases[version]
   assert.equal(path.dirname(release.filename), path.join(root, 'build', version))
@@ -151,7 +159,26 @@ const releases = releaseVersions.map((version) => {
   )
   return release
 })
-const [a, b, c, d] = releases
+const [a, b, c, d] = historicalDb29 ? [undefined, ...releases] : releases
+if (historicalDb29) {
+  assert.deepEqual(manifest.historicalDb29, {
+    historicalRevision: '6b812f93d2715af2c4f904e70093b3f9c5b09713',
+    predecessorVersion: '0.2.0',
+    targetVersion: '0.3.0',
+  })
+  assert.equal(b.databaseMigrations.length, 29)
+  assert.equal(c.databaseMigrations.length, 30)
+  assert.deepEqual(b.databaseMigrations, c.databaseMigrations.slice(0, 29))
+  for (const release of [b, c]) {
+    assert.equal(release.historicalReadback.outcome, 'PASS')
+    const declaration = verifyApplicationReleaseAuthority(release.authority, manifest.trust)
+    assert.equal(declaration.schemaVersion, 2)
+    assert.deepEqual(declaration.compatibility.databaseMigrations, release.databaseMigrations)
+  }
+}
+const backupCase = historicalDb29
+  ? await import('./fixtures/packaged-signed-db29-backup.mjs')
+  : null
 if (trainedOutputControl !== undefined) {
   assert.ok(sourceBuilds && trainedOutputControl?.kind === 'current-host')
   assert.deepEqual(Object.keys(trainedOutputControl).sort(), [
@@ -215,6 +242,11 @@ async function fileWitness(filename) {
   const sha256 = await hash(filename)
   assert.deepEqual(await inspect(), before)
   return { ...before, sha256 }
+}
+
+async function databaseIdentity(filename) {
+  const { sizeBytes, sha256 } = await fileWitness(filename)
+  return { path: filename, sizeBytes, sha256 }
 }
 
 async function readOwnedRecord(filename, maximumBytes = 16 * 1024) {
@@ -405,17 +437,39 @@ async function readOnlineRuntime() {
     path.join(appData, 'runtime/python', runtimeId, 'bin/python3.12'),
   )
   assert.equal(await fs.realpath(trained.python), trained.pythonPath)
+  assert.equal(Boolean(fixture.historicalDb29), historicalDb29)
+  const scope = await readInstalledScope(process.pid, trained)
+  let historical
+  if (historicalDb29) {
+    const { prepareHistoricalState } =
+      await import('./fixtures/application-state-upgrade-fixture.mjs')
+    historical = await prepareHistoricalState({
+      repo,
+      run,
+      root: path.join(root, 'subject'),
+      online: fixture,
+    })
+    assert.equal(historical.appData, appData)
+    assert.equal(historical.historicalRevision, manifest.historicalDb29.historicalRevision)
+    assert.equal(historical.database.file, trained.databasePath)
+    assert.equal(historical.database.baseline.schemaMigrations.length, b.databaseMigrations.length)
+    const oldMigrations = historical.database.baseline.schemaMigrations.map(({ name, sha256 }) => ({
+      name,
+      sha256,
+    }))
+    assert.deepEqual(oldMigrations, b.databaseMigrations)
+    trained.fixture.model = historical.trainedModel
+  }
   assert.equal(path.dirname(baselineProject.path), path.join(appData, 'workspaces/Uncategorized'))
   const baselineWitness = await fileWitness(baselineProject.path)
   assert.equal(baselineWitness.sizeBytes, baselineProject.sizeBytes)
   assert.equal(baselineWitness.sha256, baselineProject.sha256)
-  const scope = await readInstalledScope(process.pid, trained)
   const { pid, start } = scope.owner
   await fs.writeFile(path.join(root, 'online-owner.json'), JSON.stringify({ pid, start }), {
     flag: 'wx',
     mode: 0o600,
   })
-  return { ...fixture, baselineWitness, ...scope }
+  return { ...fixture, baselineWitness, ...scope, ...(historical && { historical }) }
 }
 
 const installedRuntime = onlineFrozenRetry
@@ -2327,6 +2381,20 @@ async function installAndRelaunch(recovered, modal, expectSave, retainDatabaseNa
   if (successorIdentity.group === prior.group) assert.deepEqual(scopeIdentity, scopeIdentityBefore)
   else assert.ok(admittedGroup.ownedScope)
   const beforeDatabase = retainDatabaseName ? await retainClosedDatabase(retainDatabaseName) : null
+  const preparedBackup = historicalDb29
+    ? await backupCase.prepareSignedDb29Backup({
+        root: run,
+        appData: installedRuntime.appData,
+        identity: databaseIdentity,
+      })
+    : null
+  if (preparedBackup) {
+    assert.deepEqual(preparedBackup.existingBackups, [])
+    await backupCase.assertSignedDb29Admission({
+      prepared: preparedBackup,
+      identity: databaseIdentity,
+    })
+  }
   await writeFlag('admit-c-startup', { ...successorIdentity, scopeIdentity })
   const released = await nativeEvent('successor-ready-released', successor.version)
   assert.deepEqual(released.scopeIdentity, scopeIdentity)
@@ -2334,7 +2402,18 @@ async function installAndRelaunch(recovered, modal, expectSave, retainDatabaseNa
   assert.ok(scopeAllowed((await proc(successor.pid)).group))
   assert.equal(requests.length, requestCount)
   const state = await call(successor.page, 'applicationUpdates', 'getRecoveryStatus')
-  assert.deepEqual(state, { status: 'required', target: 'verified', runtime: 'unverified' })
+  assert.deepEqual(state, {
+    status: 'required',
+    target: 'verified',
+    runtime: historicalDb29 ? 'verified-publisher-declaration' : 'unverified',
+  })
+  const verifiedBackup = preparedBackup
+    ? await backupCase.verifySignedDb29Backup({
+        prepared: preparedBackup,
+        identity: databaseIdentity,
+        live: true,
+      })
+    : null
   assert.equal(
     (await call(successor.page, 'applicationUpdates', 'getStatus')).currentVersion,
     '0.3.0',
@@ -2377,6 +2456,7 @@ async function installAndRelaunch(recovered, modal, expectSave, retainDatabaseNa
     stage,
     startup: state,
     startupScope: { ...successorIdentity, scopeIdentity },
+    ...(verifiedBackup && { verifiedBackup }),
   }
 }
 
@@ -2541,6 +2621,21 @@ async function exerciseOnlineFrozenRetry() {
     assert.deepEqual(await fileWitness(baseline.path), installedRuntime.baselineWitness)
     return { id: entry.id, documentId: tab.documentId, documentRevision: tab.documentRevision }
   }
+  const reopenHistorical = async ({ page }) => {
+    if (!historicalDb29) return null
+    const original = installedRuntime.historical.project
+    await page.getByRole('button', { name: 'Open Home', exact: true }).click()
+    await page.getByRole('button', { name: `Open ${original.projectTitle}`, exact: true }).click()
+    const { tab } = await call(page, 'projects', 'open', original.projectId)
+    assert.equal(tab.dirty, false)
+    assert.equal(tab.documentId, original.documentId)
+    assert.equal(tab.documentRevision, original.documentRevision)
+    assert.equal(tab.generationDraft.positivePrompt.text, original.initialPrompt)
+    const current = await fileWitness(original.projectFile)
+    assert.equal(current.sha256, original.initialProject.sha256)
+    assert.equal(current.sizeBytes, original.initialProject.sizeBytes)
+    return { id: original.projectId, digest: current.sha256, revision: tab.documentRevision }
+  }
   const retainedBefore = await retainClosedDatabase('online-before-b.sqlite')
   const state = await launch(newPath, '0.2.0')
   assert.deepEqual(await call(state.page, 'applicationUpdates', 'getRecoveryStatus'), {
@@ -2548,6 +2643,7 @@ async function exerciseOnlineFrozenRetry() {
   })
   const initialRuntime = await readInstalledReady(state.page)
   const preservedBefore = await reopenPreserved(state)
+  const historicalBefore = await reopenHistorical(state)
   const before = await signedTrained.runSignedTrainedCanceledBefore({
     state,
     trained,
@@ -2558,6 +2654,7 @@ async function exerciseOnlineFrozenRetry() {
     retainedBefore,
     initialRuntime,
     preservedBefore,
+    ...(historicalBefore && { historicalBefore }),
     before,
     predecessorMemory: await readTrainedMemory(state),
   }
@@ -2598,7 +2695,7 @@ async function exerciseOnlineFrozenRetry() {
     timeout: 90_000,
   })
   Object.assign(report.onlineFrozenRetry, { available, downloaded })
-  const { successor, beforeDatabase, ...installation } = await installAndRelaunch(
+  const { successor, beforeDatabase, verifiedBackup, ...installation } = await installAndRelaunch(
     state,
     updates,
     false,
@@ -2607,16 +2704,41 @@ async function exerciseOnlineFrozenRetry() {
   const successorRuntime = await readInstalledReady(successor.page)
   assert.deepEqual(successorRuntime, initialRuntime)
   assert.deepEqual(await reopenPreserved(successor), preservedBefore)
+  assert.deepEqual(await reopenHistorical(successor), historicalBefore)
   Object.assign(report.onlineFrozenRetry, {
     installation,
     beforeDatabase,
     successorRuntime,
   })
+  let retryInput = before
+  if (verifiedBackup) {
+    // The normal B close owns staging disposal for the opened historical Project. The terminal
+    // queue row and its frozen payload survive; C must retain just this additional tombstone.
+    const table = 'generation_staging_discarded_session'
+    const finalHistory = verifiedBackup.prepared.withWal.tables[table].rows.filter(
+      ({ local_project_key }) => local_project_key !== before.projectId,
+    )
+    const closedSession = installedRuntime.historical.queue
+    const matchesClosedSession = ({ local_project_key, staging_session_id }) =>
+      local_project_key === closedSession.localProjectKey &&
+      staging_session_id === closedSession.stagingSessionId
+    const [discarded, ...duplicates] = finalHistory.filter(matchesClosedSession)
+    assert.ok(discarded)
+    assert.deepEqual(duplicates, [])
+    assert.deepEqual(
+      finalHistory.filter((entry) => !matchesClosedSession(entry)),
+      before.priorHistory[table],
+    )
+    assert.equal(new Date(discarded.discarded_at).toISOString(), discarded.discarded_at)
+    assert.ok(Date.parse(discarded.discarded_at) >= Date.parse(before.row.finished_at))
+    retryInput = { ...before, priorHistory: { ...before.priorHistory, [table]: finalHistory } }
+    report.onlineFrozenRetry.historicalProjectClose = discarded
+  }
   const after = await signedTrained.runSignedTrainedRetryAfter({
     state: successor,
     trained,
     root: run,
-    before,
+    before: retryInput,
     bindWorker: bindTrainedWorker,
     otherProjectTitle: preserved.title,
   })
@@ -2631,11 +2753,18 @@ async function exerciseOnlineFrozenRetry() {
   await closeNormally(successor)
   await confirmNormalExit(state)
   const afterDatabase = await retainClosedDatabase('online-after-c-close.sqlite')
+  const closedBackupCase = verifiedBackup
+    ? await backupCase.recordSignedDb30Close({
+        verified: verifiedBackup,
+        identity: databaseIdentity,
+      })
+    : null
 
   const cold = await launch(newPath, '0.3.0', '-cold-reopen')
   const coldRuntime = await readInstalledReady(cold.page)
   assert.deepEqual(coldRuntime, initialRuntime)
   assert.deepEqual(await reopenPreserved(cold), preservedBefore)
+  assert.deepEqual(await reopenHistorical(cold), historicalBefore)
   await cold.page.getByRole('button', { name: 'Open Home', exact: true }).click()
   await cold.page
     .getByRole('button', { name: `Open ${before.requested.project.title}`, exact: true })
@@ -2661,6 +2790,14 @@ async function exerciseOnlineFrozenRetry() {
   assert.equal(reopenedArchive.sha256, after.saved.original.sha256)
   assert.equal(reopenedArchive.sizeBytes, after.saved.original.sizeBytes)
   await closeNormally(cold)
+  if (closedBackupCase) {
+    report.historicalDb29 = await backupCase.verifySignedDb30ColdReopen({
+      verified: verifiedBackup,
+      afterClose: closedBackupCase,
+      identity: databaseIdentity,
+      openedProjectIds: [preservedBefore.id, historicalBefore.id, after.projectId],
+    })
+  }
   assert.deepEqual(await fileWitness(baseline.path), installedRuntime.baselineWitness)
   assert.deepEqual(await fileWitness(after.projectFile), reopenedArchive)
   assert.deepEqual(await fileWitness(newPath), installation.current)
@@ -4106,7 +4243,7 @@ try {
       version,
     }) => ({
       aggregateMemoryLimit,
-      ...(sourceBuilds
+      ...(sourceBuilds || historicalDb29
         ? { asarSha256, sourceRevision: manifest.releases[version].sourceRevision }
         : {}),
       checks,

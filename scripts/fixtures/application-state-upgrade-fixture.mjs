@@ -567,7 +567,7 @@ async function admitInstalledState(installed, run) {
   const ownedExecutable = await fs.realpath(pythonExecutable)
   childOf(runtimeRoot, ownedExecutable)
   const executable = await fs.lstat(ownedExecutable)
-  assert.ok(executable.isFile() && executable.uid === process.getuid() && (executable.mode & 0o111))
+  assert.ok(executable.isFile() && executable.uid === process.getuid() && executable.mode & 0o111)
   const pointer = await witness(pointerFile)
   const pointerBytes = await fs.readFile(pointerFile)
   assert.equal(sha256(pointerBytes), pointer.sha256)
@@ -595,8 +595,136 @@ async function admitInstalledState(installed, run) {
   }
 }
 
+/** Use only the stationary runtime in the online profile's active, leased sandbox. */
+async function admitOnlineState(online, run) {
+  const { appData, escrow, runtimeId, trained, baselineProject } = online
+  assert.equal(online.historicalDb29, true)
+  assert.equal(escrow.run, run)
+  assert.equal(path.dirname(run), path.join(artifactRoot, 'runs/packaged-recovery-action'))
+  assert.match(path.basename(run), /^\d{8}-signed-db29-r[1-9]\d*$/)
+  assert.equal(
+    appData,
+    path.join(
+      artifactRoot,
+      'runs/packaged-runtime-setup/20261204-online-interruption-r1/success-r2/data/imagegen-studio',
+    ),
+  )
+  await directory(appData)
+  assert.deepEqual((await fs.readdir(appData)).sort(), installedCompanions)
+  assert.equal(
+    escrow.claim,
+    path.join(path.dirname(appData), '.packaged-upgrade-qualification/owner.json'),
+  )
+  assert.equal(escrow.transaction, path.join(run, 'payloads/online-escrow-transaction.json'))
+  const active = JSON.parse(await fs.readFile(escrow.transaction, 'utf8'))
+  const claim = JSON.parse(await fs.readFile(escrow.claim, 'utf8'))
+  assert.equal(active.phase, 'active')
+  assert.equal(active.run, run)
+  assert.equal(active.appData, appData)
+  assert.deepEqual(active.appDataIdentity, escrow.appDataIdentity)
+  assert.equal(active.owner.pid, process.ppid)
+  const start = (await fs.readFile(`/proc/${process.ppid}/stat`, 'utf8'))
+    .split(') ')
+    .at(-1)
+    .split(' ')[19]
+  const group = (await fs.readFile('/proc/self/cgroup', 'utf8')).trim().slice(3)
+  assert.deepEqual(active.owner, { pid: process.ppid, start, group })
+  assert.deepEqual(claim, { schemaVersion: 1, run, appData, owner: active.owner })
+  assert.equal(trained.fixture.appData, appData)
+  assert.equal(trained.fixture.runtimeId, runtimeId)
+  assert.equal(trained.fixture.profile, 'noobai-eps')
+  const runtimeRoot = path.join(appData, 'runtime')
+  const pointerFile = path.join(runtimeRoot, 'current-runtime.json')
+  const environmentRoot = path.join(runtimeRoot, 'environments', runtimeId)
+  assert.equal(trained.python, path.join(environmentRoot, 'bin/python'))
+  assert.equal(await fs.realpath(trained.python), trained.pythonPath)
+  const pointer = await witness(pointerFile)
+  assert.deepEqual(JSON.parse(await fs.readFile(pointerFile, 'utf8')), {
+    schemaVersion: 1,
+    runtimeId,
+    pythonExecutable: trained.python,
+  })
+  const held = path.join(run, 'payloads/online-escrow-held')
+  const relative = path.relative(appData, baselineProject.path)
+  assert.equal(path.dirname(relative), 'workspaces/Uncategorized')
+  const archived = path.join(held, relative)
+  const original = await witness(archived)
+  assert.equal(original.sha256, baselineProject.sha256)
+  assert.equal(original.sizeBytes, baselineProject.sizeBytes)
+  return {
+    archived,
+    runtime: {
+      kind: 'installed-online-engine',
+      runtimeRoot,
+      pointerFile,
+      environmentRoot,
+      runtimeId,
+      pythonExecutable: trained.python,
+      pointer,
+    },
+  }
+}
+
+async function publishHistoricalEps(owners, database, trained) {
+  const { fixture } = trained
+  const { model } = fixture
+  const [checkpoint] = fixture.files
+  assert.equal(fixture.files.length, 1)
+  assert.deepEqual(
+    [model.ref.civitaiModelId, model.ref.civitaiVersionId, model.ref.civitaiFileId],
+    [833294, 1022833, 928571],
+  )
+  assert.equal(
+    checkpoint.sha256,
+    'ff827fc34584853257d6de64b8bc3e34156814f6b0cfd1a5112a5e9164806df1',
+  )
+  assert.equal(checkpoint.byteSize, 6_938_040_416)
+  assert.equal(model.ref.fileSha256, checkpoint.sha256)
+  const { verifyPackagedTrainedSources } = await import('./packaged-installed-models.mjs')
+  await verifyPackagedTrainedSources([checkpoint])
+  const { resourceId, versionId } = await new owners.ModelRepository(
+    database.db,
+  ).publishVerifiedInstallation({
+    primary: {
+      file: {
+        managedPath: checkpoint.path,
+        originalFilename: 'NoobAI-XL-100_percent_EPS.safetensors',
+        sha256: checkpoint.sha256,
+        sizeBytes: checkpoint.byteSize,
+        verifiedAt: new Date().toISOString(),
+      },
+      resource: {
+        creator: 'L_A_X',
+        displayName: model.name,
+        type: 'checkpoint',
+        source: { kind: 'civitai', modelId: 833294 },
+        sourceMetadata: { qualificationPrecondition: true },
+      },
+      version: {
+        baseModelFamily: 'illustrious',
+        format: 'safetensors',
+        name: model.versionName,
+        predictionType: null,
+        source: {
+          kind: 'civitai',
+          versionId: 1022833,
+          fileId: 928571,
+          expectedSha256: checkpoint.sha256,
+        },
+        sourceMetadata: { qualificationPrecondition: true },
+      },
+    },
+  })
+  return {
+    ...model,
+    resourceId,
+    versionId,
+    ref: { ...model.ref, localModelId: resourceId, localVersionId: versionId },
+  }
+}
+
 /** Fresh-only producer. Failures preserve partial owned evidence; there is no resume or cleanup. */
-export async function prepareHistoricalState({ repo, run, root, installed }) {
+export async function prepareHistoricalState({ repo, run, root, installed, online }) {
   assert.equal(process.platform, 'linux')
   assert.equal(process.arch, 'x64')
   assert.equal(repo, moduleRepo)
@@ -619,16 +747,19 @@ export async function prepareHistoricalState({ repo, run, root, installed }) {
       .trim(),
     historicalRevision,
   )
+  assert.ok(installed === undefined || online === undefined)
   const installedState = installed === undefined ? null : await admitInstalledState(installed, run)
+  const onlineState = online === undefined ? null : await admitOnlineState(online, run)
+  const installedRuntime = installedState?.runtime ?? onlineState?.runtime
   const historicalSource = await historicalBundle(repo, run)
   const owners = require(historicalSource.bundlePath)
   await fs.mkdir(root, { mode: 0o700 })
-  const appData = installedState ? installed.appData : path.join(root, 'data/imagegen-studio')
-  if (!installedState) {
+  const appData = installed?.appData ?? online?.appData ?? path.join(root, 'data/imagegen-studio')
+  if (!installedRuntime) {
     await fs.mkdir(path.join(root, 'data'), { mode: 0o700 })
     await fs.mkdir(appData, { mode: 0o700 })
   }
-  const runtime = installedState?.runtime ?? (await wrongProtocolRuntime(owners, appData))
+  const runtime = installedRuntime ?? (await wrongProtocolRuntime(owners, appData))
   const database = owners.openAppDatabase(
     appData,
     path.join(historicalSource.root, 'src/main/db/migrations'),
@@ -643,6 +774,7 @@ export async function prepareHistoricalState({ repo, run, root, installed }) {
   let preset
   let model
   let queue
+  let trainedModel
   try {
     const repository = new owners.ProjectIndexRepository(database.db)
     const service = new owners.ProjectService({
@@ -833,10 +965,18 @@ export async function prepareHistoricalState({ repo, run, root, installed }) {
     queue = await queueOwner.cancel(item.id)
     assert.equal(queue.status, 'canceled')
     await database.db.insertInto('app_metadata').values(sentinel).execute()
+    if (online) trainedModel = await publishHistoricalEps(owners, database, online.trained)
   } finally {
     await database.close()
   }
-  const closed = { closed: Boolean(installedState) }
+  if (onlineState) {
+    const accepted = await owners.readIgsPackage(onlineState.archived)
+    assert.equal(accepted.project.layers.length, 1)
+    assert.ok(accepted.project.layers[0].generationProvenance)
+    await fs.copyFile(onlineState.archived, online.baselineProject.path, constants.COPYFILE_EXCL)
+    assert.equal((await witness(online.baselineProject.path)).sha256, online.baselineProject.sha256)
+  }
+  const closed = { closed: Boolean(installedRuntime) }
   const baseline = snapshotDatabase(database.filePath, closed)
   assert.equal(baseline.integrityCheck, 'ok')
   assert.deepEqual(baseline.foreignKeyCheck, [])
@@ -852,7 +992,7 @@ export async function prepareHistoricalState({ repo, run, root, installed }) {
   }
   const dataRelative = 'data/imagegen-studio'
   let sourceFiles
-  if (installedState) {
+  if (installedRuntime) {
     const checkpointData = path.join(checkpointRoot, dataRelative)
     await fs.mkdir(checkpointData, { mode: 0o700, recursive: true })
     sourceFiles = []
@@ -865,7 +1005,10 @@ export async function prepareHistoricalState({ repo, run, root, installed }) {
       if (!entry) continue
       await directory(input)
       const files = await inventory(input)
-      assert.ok(files.every(({ kind }) => kind === 'file'), `${name} must contain ordinary files`)
+      assert.ok(
+        files.every(({ kind }) => kind === 'file'),
+        `${name} must contain ordinary files`,
+      )
       await fs.cp(input, path.join(checkpointData, name), copy)
       sourceFiles.push(
         ...files.map((file) => ({ ...file, path: path.join(dataRelative, name, file.path) })),
@@ -894,6 +1037,7 @@ export async function prepareHistoricalState({ repo, run, root, installed }) {
     queue,
     sentinel,
     runtime,
+    ...(trainedModel && { trainedModel }),
     database: { file: database.filePath, checkpointFile, baseline },
     checkpoint29: {
       root: checkpointRoot,
@@ -904,9 +1048,11 @@ export async function prepareHistoricalState({ repo, run, root, installed }) {
       'Historical owner execution against current pinned dependencies; no historical desktop or dependency-era ABI claim.',
       'Seeded preset/catalog/terminal queue persist through real historical owners. Queue qualification uses the existing test-only model verifier, not ML inference.',
       'Closed pre-upgrade checkpoint retained before current Main; product does not gain automatic backup/rollback from this fixture.',
-      installedState
-        ? 'Historical Raster import uses the supplied normalization port. The installed slot and outpaint weights are excluded from the mutable-state checkpoint.'
-        : 'Wrong-protocol Node process substitutes only wire input; a ready diagnostic does not prove Python, GPU, model or engine readiness.',
+      onlineState
+        ? 'The borrowed online runtime and real EPS checkpoint keep their installed paths. The old owner registers EPS and preserves a separate synthetic canceled job.'
+        : installedState
+          ? 'Historical Raster import uses the supplied normalization port. The installed slot and outpaint weights are excluded from the mutable-state checkpoint.'
+          : 'Wrong-protocol Node process substitutes only wire input; a ready diagnostic does not prove Python, GPU, model or engine readiness.',
     ],
   }
   await writeNew(

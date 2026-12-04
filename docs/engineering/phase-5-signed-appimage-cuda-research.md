@@ -281,8 +281,7 @@ The first attempt under `runs/packaged-recovery-action/20261204-online-frozen-r1
 stopped at Xvfb process verification before launching an AppImage. The second
 kept Xvfb in the same private namespace and reached real Cancel and the signed
 Check, Download and Review. Install's trusted-tool owner check then refused
-the rootless namespace view of `/usr/bin` and `flock`, where both UIDs were
-65534. B closed normally, its exact bytes and the original profile were
+the rootless namespace view of `/usr/bin` and `flock`, where both UIDs were 65534. B closed normally, its exact bytes and the original profile were
 preserved, and there was no stage or relaunch. R2 retains the C download pin,
 canceled inputs, closed SQLite, saved seed-23 `.igs` and source archive.
 Cleanup recovered 2,397,818,880 allocated bytes from R1 and R2.
@@ -328,6 +327,108 @@ reference host. Full typecheck, both desktop builds and changed-script ESLint
 passed.
 
 This case uses the test publisher and unchanged SQLite migration bytes.
-The shipping endpoints, signed runtime declaration for the published
-AppImage and an actual historical migration still have their own acceptance
-rows.
+The shipping endpoints and signed runtime declaration for the published
+AppImage still have their own acceptance rows.
+
+## Signed Install across a historical database migration
+
+Migration 0030 landed before Studio's signed Install flow. This qualification
+builds the production updater and data owners into both AppImages, packages
+the exact SQL from `6b812f93` through 0029 in B, and includes 0030 in C.
+The pair uses test publisher trust and the existing native handoff probe.
+The signed compatibility declarations bind each SQL inventory and the final
+post-fuse executable and ASAR. B uses the subset of product operations that
+can run with DB29, including catalog reads and generation. The historical
+owner publishes the model before B starts.
+
+The current InvokeAI donor at `64ff2c600f04d220e470fdaeec570bd402af42a7`
+uses `invokeai/app/api/dependencies.py` to initialize through
+`invokeai/app/services/shared/database/startup.py`. The pending migration
+path in `sqlite_migrator_impl.py` calls `Database.backup` in
+`invokeai/app/services/shared/database/database.py` before applying SQL.
+The upgrading guide at `docs/src/content/docs/start-here/upgrading.mdx`
+describes restoring a selected backup after preserving the current trio.
+Invoke Launcher `c267bdb439519216b277a7a8c6ad408b9d79efce` uses the caller
+in `src/main/main-process-manager.ts` and `src/main/updater.ts` for Check,
+consented Download and Install. Studio uses that separate native update
+mechanism with its existing signed authority. This test connects the
+owners with a qualification handoff and a synthetic committed WAL marker.
+
+The exact historical owners create DB29, an `.igs`, a preset, a synthetic
+catalog entry and a canceled queue row. The same historical model owner
+registers the independently pinned NoobAI EPS `833294/1022833/928571`.
+The fixture also copies a previously accepted EPS archive with its frozen
+Raster provenance. The escrow retains the established online Repair slot
+at its canonical Python path and parks the original mutable profile.
+The generated historical Project and the retained EPS archive are
+preservation controls. A third Project creates a real EPS job in B,
+cancels it through the ordinary queue, and saves draft seed 23 separately
+from the canceled seed-0 input.
+
+After B's confirmed normal exit, the held successor has yet to initialize
+the database. The test records the closed DB29, commits a unique marker
+with the existing WAL fixture, and verifies the marker is visible only
+with the exact trio. C must create one private online backup matching the
+full WAL-bearing DB29. Its initial DB30 must contain the marker and
+preserve the historical tables, resources, queue rows and archived Projects.
+The subsequent Retry uses the exact frozen input and installed worker. The
+cold C reopen must keep the same backup and the accepted saved revision.
+
+Run `pnpm run app:build` on the intended source revision before using the
+signed recovery packager with `--historical-db29`. Then prepare the existing
+escrow with `prepare-historical-db29`. The native fixture
+runs the same escrow's child with `--signed-historical-db29` in the private
+X11 session and the bounded inherited service. The test support fixtures
+retain the before-B store, exact pre-C SQL and WAL receipts, C's online
+backup, and the post-Retry and cold-closed stores.
+
+R1 passed native Install, the held WAL handoff and C's backup and DB30
+startup checks. It stopped before Retry because the outside-Project
+oracle took its baseline while B was still open. B's ordinary close
+records the exact historical canceled session as discarded through
+`src/main/projects/project-generation-close.ts` and
+`src/main/projects/generation-staging.ts`. The closed B29 store and C's
+backup and working DB30 carried that same row and the original frozen
+queue data. The replay verifies the one added row against the historical
+Project and session IDs, then uses the closed history as its Retry baseline.
+
+R2 reused the exact R1 AppImages and passed Check, Download, Install and
+native relaunch on the reference ext4 host with the RTX 4080 and NVIDIA
+615.71.09. This case uses AppImage extract-and-run in a private X11 session.
+The test release versions were 0.2.0 and 0.3.0. Their SHA-256 values were
+`671414e755a3e8db5be7b29dd1e992612b047873732b5edcca4df659d90f21c2` and
+`38d18eef673363b20ed37cd5a4b4a2012d4ca43239f75e44957b1eb29143a42c`.
+C read the online-installed runtime through its signed publisher declaration.
+The 24 historical tables matched the complete DB29 backup, including the
+WAL-only row. The same row was present in DB30, with the original migration
+names and hashes and the 0030 schema addition. The private backup kept
+SHA-256 `925732c48c4b74f31acdf22fa3c55ff86feb02e1341b178f5acd87b907225db2`
+through the cold reopen.
+The full table oracle starts at closed B. A separate read-only comparison
+confirmed that the preset, the synthetic model file/resource/version rows
+and the original canceled queue row also match the snapshot from before B.
+
+The real CUDA Retry completed with the canceled job's frozen payload
+SHA-256 `de769834bf3fbb49be8e668200b01c6299ce81098aaaf57281339272b6bbf768`
+and seed zero. The visible draft remained at seed 23. Explicit Add and Save
+persisted the new Raster with the candidate PNG SHA-256
+`7c251f63e20ca773bba068450f52de30912668ee17219bd36850e2c99d158ce9`.
+Cold C opened the saved revision and both pre-existing Projects. All three
+AppImage lifetimes exited normally, and the scoped worker and app processes
+were gone when the borrowed profile was restored. The native run took
+3 min 34 s, used 6.7 GiB peak memory and used zero swap.
+
+The focused suite reported 708 passes and one platform skip. A separate
+fixture control replaced the real online backup with the main SQLite file
+only and reached the expected missing-marker failure. Restoring the genuine
+backup passed the same control. The independent readback verified the raw
+signed AppImages, both WAL checksum chains, the backup, cold SQLite and saved
+`.igs` files. It confirmed the exit of all 30 recorded process identities and
+used the escrow receipt for the borrowed profile's restoration.
+
+After both runs released their leases, cleanup removed six owned build,
+readback and replay paths accounting for 2,301,923,328 allocated bytes. The
+run retains its signed metadata, raw pre-C trio, SQLite backup, `.igs` and
+process evidence under `runs/packaged-recovery-action/20261204-signed-db29-r2`
+in the local artifact root. Published signatures and acceptance on the
+support-boundary host remain open.
