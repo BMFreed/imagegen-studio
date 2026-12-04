@@ -688,6 +688,10 @@ collect when the production delivery inputs and test hosts are available.
       driver, CUDA and VRAM matrix. Exercise clean installation, upgrade with
       existing data, damaged download and interrupted update recovery. Verify
       actual post-upgrade generation with the installed worker and models.
+      The release rehearsal opens and reopens a Project on Ubuntu 22.04
+      userspace. Ubuntu 20.04 fails to load the packaged SQLite addon.
+      The independent native host and shipping replay are still pending.
+      [Desktop userspace control](./phase-5-release-acceptance-runbook.md#desktop-userspace-boundary)
       Local packaged online Setup and Repair passed on the reference RTX 4080.
       A separate single-install replay also passed clean Setup, cold Ready
       and real EPS Generate → Add → Save → reopen on its newly installed slot.

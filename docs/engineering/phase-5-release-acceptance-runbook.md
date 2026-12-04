@@ -795,6 +795,40 @@ The host run must also exercise loader resolution, the desktop libraries
 and the admitted CUDA workload.
 [Readback procedure](#linux-desktop-identity) · [SQLite startup owner](../../src/main/index.ts)
 
+### Desktop userspace boundary
+
+The `20261204-userspace-abi-r1` receipt replays the shipping-profile AppImage
+from `933b2162` with SHA-256
+`b7ff22a4641fcc40fe04671d3486d5b2ac42ddd5d8801cb3281941eecb35f0f5`.
+The x64 guests use official Ubuntu OCI base images, recorded package
+versions, the reference host's `7.0.0-44-generic` kernel and Xvfb. Both
+run offline with software rendering through AppImage extract-and-run.
+The host's AppImageLauncher bypass invoked the original bytes. The first
+attempt reached a Podman seccomp restriction on Chromium's nested
+`chroot`. The final runs use a fixture-only seccomp profile that permits
+that syscall and keeps the remaining default rules. Both Ubuntu 22.04
+renderers retained nested PID namespaces and two seccomp filters.
+
+| Guest userspace            | Result with the exact AppImage                                                                                                                                                                                                                                                                                                                                                             |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Ubuntu 20.04, glibc `2.31` | Main reports `ERR_DLOPEN_FAILED` for `GLIBC_2.33` in the packaged Linux/x64 SQLite addon. Dismissing its own native Error dialog returns app exit code 1. Earlier attempts reached the same loader failure and had to stop at the still-open dialog.                                                                                                                                       |
+| Ubuntu 22.04, glibc `2.35` | Home opens. Create persists an empty Project and a cold restart opens the same document revision with the same `.igs` SHA-256. Both AppImage lifetimes exit with code 0. Both closed SQLite snapshots pass integrity and foreign-key checks and match all 30 migration hashes. The independent readback found only the two expected indexing and open timestamps changed across 25 tables. |
+
+An additional guest-loader trace on the SQLite addon extracted directly
+from the AppImage reports missing `GLIBC_2.33`, `GLIBC_2.34` and
+`GLIBCXX_3.4.29` on 20.04. It resolves the guest libraries without a
+version error on 22.04, where both live Main processes map the same addon
+digest. The loader's listing returns zero in both guests. Use the
+diagnostic and the Main result to distinguish them.
+
+Ubuntu 22.04 is a candidate for the native compatibility-boundary row.
+The container replay shares the reference kernel and covers desktop
+startup and Project persistence. The independent machine still needs
+a native FUSE launch, desktop session and CUDA generation with the
+published artifacts. Keep the desktop ABI and the signed runtime profile
+as separate inputs to host selection.
+[Ubuntu base images](https://hub.docker.com/_/ubuntu)
+
 ### Run the packaged acceptance cases
 
 Use a fresh dedicated profile and disposable AppImage path for the clean cases.
