@@ -285,8 +285,7 @@ refusal and the pinned isolated module. No raw worker hello was retained.
 
 ### NoobAI V on the rebuilt stock AppImage
 
-The same rebuilt AppImage ran the compatible installed worker on the RTX
-4080. The rerun used the exact Cyberfalafel file `1147756/2679856/2566634`
+The same rebuilt AppImage ran the compatible installed worker on the RTX 4080. The rerun used the exact Cyberfalafel file `1147756/2679856/2566634`
 and the same 256×256 three-step Euler V scenario. Fresh InvokeAI source
 `64ff2c600f04d220e470fdaeec570bd402af42a7` was checked at
 `invokeai/app/services/model_install/model_install_default.py::register_path`,
@@ -401,3 +400,111 @@ both saved archives. The derivative previews used the same unavailable
 placeholders as the earlier software X11 replay. The accepted Raster and
 frozen V provenance stayed byte-identical. All 40 recorded process
 identities and the private Xvfb had exited before retention.
+
+## Portable NoobAI V generation on the online-installed runtime
+
+This replay joins the exact portable relink and trained generation controls
+on the local Ubuntu/RTX 4080 reference host. The archived Project has an
+accepted V-prediction Raster and a saved `epsilon` model hint in the draft.
+The installed catalog includes Cyberfalafel v1.1 and v1.2. The Model Manager
+makes v1.1 Default before Home opens the transported Project. The Project
+must request an explicit link to v1.2 and save only the changed draft IDs.
+The current installed v1.2 override controls the next inference.
+
+Fresh donor source at InvokeAI `64ff2c600f04d220e470fdaeec570bd402af42a7`
+shows the key/hash lookup in
+`invokeai/frontend/webv1/src/features/metadata/parsing.tsx`, its caller of
+`invokeai/frontend/webv1/src/services/api/endpoints/models.ts`, and the
+route in `invokeai/app/api/routers/model_manager.py`. The route calls
+`invokeai/app/services/model_records/model_records_sql.py` and
+`invokeai/app/services/shared/database/queries/models.py`. In
+`invokeai/app/invocations/sd/denoise_latents.py`, the caller obtains the
+selected UNet config and passes it to `get_scheduler`, which uses its
+`prediction_type`. The replay exercises the existing Studio exact provider
+and digest resolver plus the installed model's prediction type at prepare
+and worker materialization.
+
+The fixture borrows the active signed online Repair slot at its canonical
+interpreter path using the existing escrow transaction. It inserts a
+closed disposable copy of the exact three-file catalog with the default
+workspace redirected to the owned AppData. The known-good profile stays
+parked while the scope is active. The original slot and LaMa file stay in
+place. The fixture checks the live escrow owner before using the profile,
+and the transaction checks physical exit and exact original inventory
+before it releases the claim.
+
+Prepare the disposable data with the retained-profile fixture.
+
+```sh
+node --import tsx scripts/fixtures/packaged-online-upgrade-retained-profile.mjs prepare-portable-v <run>
+```
+
+Use the prepared run's exact stock AppImage
+proof in `payloads/package-work/package-proof.json`. Launch the same escrow
+fixture's `run <run> --` command in a dedicated 12 GiB, zero-swap service
+and a private authenticated Xvfb session. Its child is
+`node --import tsx scripts/smoke-linux-package.mjs`, with
+`IMAGEGEN_LINUX_PACKAGE_ONLINE_PORTABLE_V=1`, the package path and the
+fresh `<run>/native` output directory.
+
+On cold reopen after linking, the existing Raster is temporarily hidden
+through the layer controls so Current Canvas uses TXT2IMG. The recipe uses
+the archived draft prompts, 256×256, fixed seed 0, Euler/Normal, 3 steps
+and CFG 4. The fixture checks the fresh frozen context, worker request,
+CUDA process, PNG and candidate receipt. It exercises explicit Add,
+restores the original Raster visibility, saves and reopens cold again.
+Both accepted layers and the rebuilt saved-result index must agree with
+the final archive.
+
+The first attempt inherited the dedicated service as intended and stopped
+at the test's KDE child-scope assertion. The next attempt verified the
+service and linked the Project. The default four images per click produced
+one four-item batch with frozen V settings. The test stopped at its
+one-result assertion and canceled the batch through normal close.
+
+The third attempt selected one image in the UI and completed the CUDA
+job. It added the candidate to the draft and stopped at a name-based
+visibility observation that matched both `Generated 1` rows. The failed
+run retains the completed candidate and the unchanged linked archive.
+The final replay uses the original layer ID to find that visibility
+control.
+
+The fourth run's initial admission found an open descriptor on the
+source profile. The escrow guard kept the staged copy and refused before
+creating a claim or transaction. The replay used that staged copy after
+the descriptor and its process were gone.
+
+The fourth run completed all three AppImage lifetimes on Ubuntu 26.04.1,
+kernel `7.0.0-44-generic`, ext4, RTX 4080 with 16,376 MiB and NVIDIA
+615.71.09. The retained environment ran PyTorch `2.7.1+cu126` with CUDA
+12.6. The actual `imagegen_worker.owned_inference` process peaked at
+7,886 MiB VRAM over 42 samples. The service took 127.933 seconds and
+reported an 8.8 GiB peak with zero swap. The stock `aa14a8dd` AppImage ran
+in extract-and-run mode on the private Xvfb desktop.
+
+One Generate produced an exact v1.2 V-prediction PNG. Its SHA-256
+`e4829ef48bafa0629f09be3dac8889a475c66136deddc9216e145cb8520f880a`
+matched the third attempt. The frozen job chose v1.2 rather than the
+separate v1.1 Default. The archived draft kept its original `epsilon`
+hint and new local link IDs. The saved Project preserved the old Raster
+and provenance and contained the new PNG with its own V provenance.
+Both saved-result rows named the same final revision and matched the
+two layer IDs, checkpoint SHA and asset hashes. The SQLite copy passed
+integrity and foreign-key checks after the final normal close.
+
+The AppImage SHA-256 was
+`d2e2e644c0ec0c0d1a0836a70572958b90b17ffeebf5ca0d2e2384ff3bcb53a0`.
+The saved archive SHA-256 was
+`b845e4c57c67244e96dccd24e6574b4fda6f02b87df0330698659daf841520b6`.
+Receipts, exact commands, archived input, final `.igs` and closed SQLite
+are under `runs/packaged-recovery-action/20261204-online-v-relink-r1` through
+`20261204-online-v-relink-r4`. The 116 focused model, Project and
+generation tests passed. This is a local replay using the retained
+online-installed slot and archived model catalog. Verify published model
+acquisition and the same user path on the supported shipping hosts.
+
+Independent readback verified both result assets and index rows, 27 exited
+AppImage process identities, 9,623 original AppData entries and all ten
+protected input pins. Cleanup released 604,917,760 allocated bytes from
+26 owned paths after the audit and restored escrow transaction. The compact
+receipts, archived inputs and outputs, and closed SQLite copies remain.

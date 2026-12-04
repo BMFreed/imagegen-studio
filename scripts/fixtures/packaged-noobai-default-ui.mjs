@@ -103,12 +103,16 @@ export async function stageNoobaiCandidateCatalog({ root, appData }) {
   assert.equal(path.dirname(path.dirname(root)), installRuns)
   assert.equal(appData, path.join(root, 'data/imagegen-studio'))
   assert.equal(await realpath(path.dirname(appData)), path.dirname(appData))
-  const retained = await retainedCatalogInputs()
   const database = path.join(appData, 'database/app.sqlite')
   const defaultWorkspace = path.join(appData, 'workspaces/Uncategorized')
   await mkdir(appData, { mode: 0o700 })
   await mkdir(path.dirname(database), { mode: 0o700 })
   await mkdir(defaultWorkspace, { recursive: true, mode: 0o700 })
+  return await copyNoobaiCandidateCatalog(database, defaultWorkspace)
+}
+
+export async function copyNoobaiCandidateCatalog(database, defaultWorkspace) {
+  const retained = await retainedCatalogInputs()
   await copyFile(baseline.path, database, constants.COPYFILE_EXCL)
   await pinnedInput({ ...baseline, path: database })
   const db = new Database(database, { fileMustExist: true })
@@ -316,31 +320,8 @@ export async function runNoobaiDefault({ root, appData, state, modelDataRoot = a
   await expect.poll(async () => (await readProject(page, projectId)).dirty).toBe(false)
   const pinned = await readProject(page, projectId)
 
-  const manager = await openCyberManager(page, before.cyber)
-  const oldRow = versionRow(page, manager, before.cyber, previousDefault)
-  const newRow = versionRow(page, manager, before.cyber, newDefault)
-  await expect(oldRow.getByText('Default', { exact: true })).toBeVisible()
-  const setDefault = newRow.getByRole('button', { name: 'Set Default', exact: true })
-  await expect(setDefault).toBeEnabled()
-  await setDefault.click()
-  await expect(
-    manager.getByText('Default version changed for new selections.', { exact: true }),
-  ).toBeVisible({ timeout: 90_000 })
-  await expect(newRow.getByText('Default', { exact: true })).toBeVisible()
-  await expect(oldRow.getByRole('button', { name: 'Set Default', exact: true })).toBeEnabled()
   const screenshot = path.join(root, 'noobai-explicit-default.png')
-  await page.screenshot({ path: screenshot })
-  await closeManager(manager)
-
-  const after = await observeCatalog(page, appData, newDefault, modelDataRoot)
-  assert.deepEqual(
-    after.rows,
-    before.rows.map((row) =>
-      row.modelId === cyberModelId
-        ? { ...row, defaultVersionId: after.cyber.defaultVersionId }
-        : row,
-    ),
-  )
+  const after = await chooseDefault(page, appData, before, modelDataRoot, screenshot)
   const stillPinned = await readProject(page, projectId)
   assert.deepEqual(stillPinned.generationDraft, pinned.generationDraft)
   assert.equal(stillPinned.documentRevision, pinned.documentRevision)
@@ -361,6 +342,44 @@ export async function runNoobaiDefault({ root, appData, state, modelDataRoot = a
     newSelection,
     screenshot,
   }
+}
+
+export async function setNoobaiPortableControlDefault({ page, appData, modelDataRoot, root }) {
+  const before = await observeCatalog(page, appData, previousDefault, modelDataRoot)
+  return await chooseDefault(
+    page,
+    appData,
+    before,
+    modelDataRoot,
+    path.join(root, 'noobai-explicit-default.png'),
+  )
+}
+
+async function chooseDefault(page, appData, before, modelDataRoot, screenshot) {
+  const manager = await openCyberManager(page, before.cyber)
+  const oldRow = versionRow(page, manager, before.cyber, previousDefault)
+  const newRow = versionRow(page, manager, before.cyber, newDefault)
+  await expect(oldRow.getByText('Default', { exact: true })).toBeVisible()
+  const setDefault = newRow.getByRole('button', { name: 'Set Default', exact: true })
+  await expect(setDefault).toBeEnabled()
+  await setDefault.click()
+  await expect(
+    manager.getByText('Default version changed for new selections.', { exact: true }),
+  ).toBeVisible({ timeout: 90_000 })
+  await expect(newRow.getByText('Default', { exact: true })).toBeVisible()
+  await expect(oldRow.getByRole('button', { name: 'Set Default', exact: true })).toBeEnabled()
+  await page.screenshot({ path: screenshot })
+  await closeManager(manager)
+  const after = await observeCatalog(page, appData, newDefault, modelDataRoot)
+  assert.deepEqual(
+    after.rows,
+    before.rows.map((row) =>
+      row.modelId === cyberModelId
+        ? { ...row, defaultVersionId: after.cyber.defaultVersionId }
+        : row,
+    ),
+  )
+  return after
 }
 
 export async function verifyNoobaiDefaultReopen({

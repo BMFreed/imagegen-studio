@@ -44,6 +44,9 @@ const trainedFixture = process.env.IMAGEGEN_LINUX_PACKAGE_TRAINED_FIXTURE
 const onlineTrainedReport = process.env.IMAGEGEN_LINUX_PACKAGE_ONLINE_TRAINED_REPORT
 const onlineTrainedSha256 = process.env.IMAGEGEN_LINUX_PACKAGE_ONLINE_TRAINED_SHA256
 assert.equal(onlineTrainedReport !== undefined, onlineTrainedSha256 !== undefined)
+const onlinePortableVFlag = process.env.IMAGEGEN_LINUX_PACKAGE_ONLINE_PORTABLE_V
+const onlinePortableV = onlinePortableVFlag === '1'
+assert.ok(onlinePortableVFlag === undefined || onlinePortableV)
 const runtimeSetupControl = process.env.IMAGEGEN_LINUX_PACKAGE_RUNTIME_SETUP_CONTROL
 const runtimeSetupReviewKeyboard = ['review-keyboard', 'review-repair-keyboard'].includes(
   runtimeSetupControl,
@@ -71,7 +74,9 @@ const protocolRepair = runtimeSetupControl === 'protocol-repair'
 const protocolRepairTrainedFlag = process.env.IMAGEGEN_LINUX_PACKAGE_PROTOCOL_REPAIR_TRAINED
 const protocolRepairTrained = protocolRepairTrainedFlag === '1'
 assert.ok(protocolRepairTrainedFlag === undefined || (protocolRepair && protocolRepairTrained))
-const boundedTrained = Boolean(trainedFixture || onlineTrainedReport || protocolRepairTrained)
+const boundedTrained = Boolean(
+  trainedFixture || onlineTrainedReport || protocolRepairTrained || onlinePortableV,
+)
 const noobaiPreviewMode = process.env.IMAGEGEN_LINUX_PACKAGE_NOOBAI_PREVIEW
 const noobaiInstall = process.env.IMAGEGEN_LINUX_PACKAGE_NOOBAI_INSTALL
 const noobaiComponentModes = ['lora', 'embedding', 'vae']
@@ -293,7 +298,7 @@ assert.ok(
 assert.equal(process.env.IMAGEGEN_WAYLAND_KEYBOARD_HELPER !== undefined, nativeWaylandKeyboard)
 const nativeMemoryGiB = boundedTrained ? 12 : 4
 const nativeDeadlineSeconds =
-  trainedFixture || onlineTrainedReport
+  trainedFixture || onlineTrainedReport || onlinePortableV
     ? 420
     : runtimeSetupRecoverDuringSync || runtimeSetupInstallOnly
       ? 480
@@ -321,6 +326,7 @@ const boundedExecute = (command, args, options) =>
     privateDesktop ||
       projectExport ||
       continuityFixture ||
+      onlinePortableV ||
       noobaiCandidateX11 ||
       runtimeSetupObserved
       ? {
@@ -372,6 +378,34 @@ if (onlineTrainedReport !== undefined) {
         fuseMode,
       ].every((mode) => mode === undefined),
     'Use the bounded X11 desktop on a separate online Setup/Repair trained continuation.',
+  )
+}
+if (onlinePortableV) {
+  assert.ok(
+    process.env.DISPLAY &&
+      process.env.IMAGEGEN_CHOOSER_X11_PID &&
+      process.env.IMAGEGEN_CHOOSER_SYSTEMD_RUNTIME_DIR &&
+      !kdeChooser,
+  )
+  assert.ok(
+    [
+      trainedFixture,
+      onlineTrainedReport,
+      installedEngineReport,
+      historicalFixture,
+      protocolFixture,
+      legacyNoobaiFixture,
+      privateDesktop,
+      projectExport,
+      continuityFixture,
+      runtimeSetupControl,
+      noobaiPreviewMode,
+      noobaiInstall,
+      noobaiMatrix,
+      updateCheckMode,
+      suppliedRecoveryPublication,
+      fuseMode,
+    ].every((mode) => mode === undefined),
   )
 }
 if (continuityFixture) {
@@ -912,6 +946,22 @@ if (onlineTrainedReport !== undefined) {
     inputs: trained.inputs,
   }
 }
+const portableVHarness = onlinePortableV
+  ? await import('./fixtures/packaged-online-portable-v.mjs')
+  : null
+const portableVProfile = await portableVHarness?.readOnlinePortableVProfile({
+  root,
+  ownedRunRoot,
+  appImage,
+  identity,
+})
+if (portableVProfile) {
+  engine = {
+    dataRoot: portableVProfile.appData,
+    runtimeId: portableVProfile.runtimeId,
+    inputs: [portableVProfile.setupReport],
+  }
+}
 
 const cwd = path.join(root, 'empty-cwd')
 if (noobaiCatalog) {
@@ -1060,6 +1110,20 @@ const sourcePaths = [
   fileURLToPath(import.meta.url),
   path.join(repo, 'scripts/qualification-resource-limits.mjs'),
 ]
+if (onlinePortableV) {
+  sourcePaths.push(
+    ...[
+      'scripts/fixtures/packaged-online-portable-v.mjs',
+      'scripts/fixtures/packaged-online-upgrade-retained-profile.mjs',
+      'scripts/fixtures/packaged-noobai-default-ui.mjs',
+      'scripts/fixtures/packaged-noobai-portable-relink.mjs',
+      'scripts/fixtures/packaged-installed-trained-generation.mjs',
+      'src/main/models/model-service.ts',
+      'src/main/projects/project-generation-preparation.ts',
+      'src/main/projects/illustrious-txt2img-job.ts',
+    ].map((file) => path.join(repo, file)),
+  )
+}
 const migrationFile = path.join(repo, 'src/main/db/migrations/0030_model_reference_identity.sql')
 const srgbProfile = path.join(repo, 'worker-python/src/imagegen_worker/srgb.icc')
 if (history) {
@@ -1640,13 +1704,16 @@ function assertAggregate(checks) {
   for (const check of checks) {
     for (const group of check.groups) {
       assert.equal(group.swapMax, '0')
-      const limit = boundedTrained && !ownedScopes.has(group.group) ? 2 : nativeMemoryGiB
+      const trackedNative =
+        ownedScopes.has(group.group) || group.group === portableVProfile?.ownerGroup
+      const limit = boundedTrained && !trackedNative ? 2 : nativeMemoryGiB
       assert.ok(
         /^\d+$/.test(group.memoryMax) && BigInt(group.memoryMax) <= BigInt(limit) * 1024n ** 3n,
       )
       groups.set(group.group, BigInt(group.memoryMax))
     }
   }
+  if (portableVProfile) assert.deepEqual([...groups.keys()], [portableVProfile.ownerGroup])
   const aggregate = [...groups.values()].reduce((total, value) => total + value, 0n)
   assert.ok(
     aggregate <= BigInt(boundedTrained ? 14 : 8) * 1024n ** 3n,
@@ -1656,9 +1723,9 @@ function assertAggregate(checks) {
 }
 
 function observeGpuWorker(state) {
-  const scope = state.aggregateLimits.groups.find((group) =>
-    group.endsWith(`-${state.mainPid}.scope`),
-  )
+  const scope =
+    portableVProfile?.ownerGroup ??
+    state.aggregateLimits.groups.find((group) => group.endsWith(`-${state.mainPid}.scope`))
   assert.ok(scope, 'A trained job requires its bounded native scope before Generate.')
   state.gpuSamples = []
   let pending
@@ -1744,7 +1811,12 @@ async function connect(state) {
     } finally {
       await session.detach()
     }
-    if (boundedTrained) {
+    if (portableVProfile) {
+      assert.equal(
+        (await readFile(`/proc/${state.mainPid}/cgroup`, 'utf8')).trim(),
+        `0::${portableVProfile.ownerGroup}`,
+      )
+    } else if (boundedTrained) {
       const expectedScope = `app-imagegen\\x2dstudio-${state.mainPid}.scope`
       await expect
         .poll(
@@ -2091,6 +2163,7 @@ async function retainLifetimeResources(state) {
   gpuObservers.delete(state)
   if (
     (trained ||
+      onlinePortableV ||
       runtimeSetupControl ||
       protocolHarness ||
       legacyHarness ||
@@ -3071,6 +3144,17 @@ try {
     })
   }
   const noobaiMatrixResult = noobaiMatrix ? await runNoobaiMatrixQualification() : undefined
+  const onlinePortableGeneration =
+    portableVProfile &&
+    (await portableVHarness.runOnlinePortableV({
+      root,
+      profile: portableVProfile,
+      launch,
+      closeNormally,
+      observeGpuWorker,
+      identity,
+    }))
+  const smokeDone = noobaiMatrix || onlinePortableV
   const {
     saved,
     restarted,
@@ -3089,7 +3173,7 @@ try {
     hostedReviewResult,
     packagedProjectImageExport,
     packagedRuntimeContinuity,
-  } = noobaiMatrix
+  } = smokeDone
     ? {}
     : setupControl
       ? await (async () => {
@@ -3263,6 +3347,22 @@ try {
               ? { noobaiInstallation: await runNoobaiInstallQualification() }
               : await runOwnedProjectProfile()
   assert.deepEqual(await identity(appImage), packageBefore)
+  if (onlinePortableGeneration) {
+    assert.deepEqual(
+      lifetimes.map(({ name }) => name),
+      ['portable-v-link', 'portable-v-generate', 'portable-v-reopen'],
+    )
+    assert.ok(
+      lifetimes.every(
+        (state) =>
+          state.normalPhysicalExit &&
+          !state.forcedCleanup &&
+          state.memoryBeforeClose.every(
+            ({ events }) => /^oom 0$/m.test(events) && /^oom_kill 0$/m.test(events),
+          ),
+      ),
+    )
+  }
   if (continuity) assert.deepEqual(await identity(continuity.successor.path), continuity.successor)
   if (recoveryPublication) {
     for (const [expected, executable] of [
@@ -3495,6 +3595,13 @@ try {
     ...(applicationUpdateSmoke ? { applicationUpdateCheck: applicationUpdateResult } : {}),
     ...(historicalUpgrade ? { historicalUpgrade } : {}),
     ...(trainedGeneration ? { trainedGeneration } : {}),
+    ...(onlinePortableGeneration
+      ? {
+          scope:
+            'Stock AppImage links the exact portable NoobAI V checkpoint, generates on a retained online-installed CUDA slot and preserves both Rasters across Save and cold reopen.',
+          onlinePortableGeneration,
+        }
+      : {}),
     ...(onlineTrainedReport !== undefined
       ? {
           onlineTrained: {
@@ -3548,7 +3655,9 @@ try {
           privateDesktop
         ? {}
         : { defaultProviderUnavailable: true }),
-    nativeInferenceQualified: Boolean(trainedGeneration || runtimeSetup?.trainedAfterRepair),
+    nativeInferenceQualified: Boolean(
+      trainedGeneration || onlinePortableGeneration || runtimeSetup?.trainedAfterRepair,
+    ),
     shippingTrustQualified: false,
     cleanMachineInstallQualified: false,
     applicationUpdateQualified: false,
@@ -3741,6 +3850,8 @@ console.log(
                         : projectExport
                           ? 'PASS installed CPU Project export through real KDE SaveFile and two normal physical closes'
                           : engine
-                            ? 'PASS installed runtime readiness, packaged Project reopen and two normal physical closes'
+                            ? onlinePortableV
+                              ? 'PASS exact portable NoobAI V relink, CUDA generation, Save and three normal closes'
+                              : 'PASS installed runtime readiness, packaged Project reopen and two normal physical closes'
                             : 'PASS actual fused AppImage Home/IPC/SQLite/Project persistence, unavailable Setup and two normal physical closes',
 )

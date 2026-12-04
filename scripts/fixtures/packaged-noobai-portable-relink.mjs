@@ -222,7 +222,7 @@ export async function stageNoobaiPortableInput({ root, appData, candidateProfile
  * model_records_sql.py search_by_hash. This exercises Studio's filesystem workspace and exact
  * CivitAI relink, beginning with the real Home Open action.
  */
-export async function runNoobaiPortableRelink({ root, appData, state, portableInput }) {
+export async function runNoobaiPortableRelink({ root, appData, state, portableInput, beforeLink }) {
   assert.deepEqual(portableInput, portablePaths(root, appData))
   await assertPortableBytes(portableInput.evidence)
   await assertPortableBytes(portableInput.workspace)
@@ -264,6 +264,7 @@ export async function runNoobaiPortableRelink({ root, appData, state, portableIn
   assert.equal(opened.dirty, false)
   const link = page.getByRole('button', { name: 'Link installed version', exact: true })
   await expect(link).toBeVisible({ timeout: 90_000 })
+  await beforeLink?.(indexed.id)
   await link.click()
   const linked = { ...saved, localModelId: model.resourceId, localVersionId: model.version.id }
   await expect

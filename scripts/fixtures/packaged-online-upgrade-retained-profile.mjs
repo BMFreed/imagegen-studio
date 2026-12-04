@@ -1,4 +1,4 @@
-/** Borrow the exact retained online slot without a user namespace for native AppImage Install. */
+/** Borrow the exact retained online slot with disposable application data. */
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
@@ -19,6 +19,10 @@ import path from 'node:path'
 
 import { snapshotDatabase } from './application-state-upgrade-fixture.mjs'
 import { verifyPackagedTrainedSources } from './packaged-installed-models.mjs'
+import {
+  copyNoobaiCandidateCatalog,
+  verifyNoobaiCandidateCatalog,
+} from './packaged-noobai-default-ui.mjs'
 import { snapshotSlot } from './packaged-runtime-setup-success.mjs'
 
 // InvokeAI 64ff2c600f04d220e470fdaeec570bd402af42a7: model_install_default.py::start
@@ -268,7 +272,7 @@ async function verifyPins(pins) {
   )
 }
 
-async function prepare(run) {
+async function prepare(run, portableV) {
   const p = await paths(run)
   for (const filename of [
     p.descriptor,
@@ -378,16 +382,33 @@ async function prepare(run) {
     assert.equal(await optional(() => lstat(path.join(appData, database + suffix))), null)
   await mkdir(p.stage, { mode: 0o700 })
   await syncDirectory(p.payloads)
-  for (const { relative, bytes } of copies) {
-    const target = path.join(p.stage, relative)
-    await mkdir(path.dirname(target), { recursive: true, mode: 0o700 })
-    await write(target, bytes)
+  let portableCatalog
+  if (portableV) {
+    const stagedDatabase = path.join(p.stage, database)
+    await mkdir(path.dirname(stagedDatabase), { mode: 0o700 })
+    await mkdir(path.join(p.stage, 'workspaces/Uncategorized'), { recursive: true, mode: 0o700 })
+    portableCatalog = await copyNoobaiCandidateCatalog(
+      stagedDatabase,
+      path.join(appData, 'workspaces/Uncategorized'),
+    )
+    const closed = snapshotDatabase(stagedDatabase, { closed: true })
+    assert.equal(closed.integrityCheck, 'ok')
+    assert.deepEqual(closed.foreignKeyCheck, [])
+    assert.deepEqual(closed.tables.project_index.rows, [])
+    assert.deepEqual(closed.tables.generation_queue_item.rows, [])
+    portableCatalog.database = (await pinned(stagedDatabase, 1024 ** 2, undefined, false)).pin
+  } else {
+    for (const { relative, bytes } of copies) {
+      const target = path.join(p.stage, relative)
+      await mkdir(path.dirname(target), { recursive: true, mode: 0o700 })
+      await write(target, bytes)
+    }
   }
   const baselineProject = copies.find(({ relative }) => relative === project).original
   const fixture = { schemaVersion: 1, ...original, files: [checkpoint] }
   await writeJson(p.localPins, {
     schemaVersion: 1,
-    preparedCopies: copies.map(({ relative, original, source }) => ({
+    preparedCopies: (portableV ? [] : copies).map(({ relative, original, source }) => ({
       relative,
       original,
       source,
@@ -411,6 +432,7 @@ async function prepare(run) {
     setupReport: online.pin,
     trained: { fixture, python, pythonPath, databasePath: path.join(appData, database) },
     escrow: { run, claim, transaction: p.transaction, appDataIdentity },
+    ...(portableCatalog && { portableCatalog }),
   })
   process.stdout.write(`${p.descriptor}\n`)
 }
@@ -606,6 +628,12 @@ async function run(runPath, args) {
   }
   await verifyIdle()
   await verifyPins(pins)
+  if (profile.portableCatalog) {
+    const staged = profile.portableCatalog.database
+    assert.equal(staged.path, path.join(p.stage, database))
+    assert.deepEqual((await pinned(staged.path, 1024 ** 2, staged.sha256, false)).pin, staged)
+    await verifyNoobaiCandidateCatalog(profile.portableCatalog)
+  }
   for (const { relative, original, source: copy } of pins.preparedCopies) {
     assert.deepEqual((await pinned(original.path, 1024 ** 2, original.sha256)).pin, original)
     const { pin } = await pinned(path.join(p.stage, relative), 1024 ** 2, copy.sha256)
@@ -651,6 +679,7 @@ async function run(runPath, args) {
   } finally {
     await restore(p, tx, pins)
   }
+  if (profile.portableCatalog) await verifyNoobaiCandidateCatalog(profile.portableCatalog)
   process.exitCode = childResult.signal
     ? 128 + os.constants.signals[childResult.signal]
     : childResult.code
@@ -677,10 +706,11 @@ async function recover(runPath) {
 }
 
 const [action, runPath, ...args] = process.argv.slice(2)
-assert.ok(runPath && ['prepare', 'run', 'restore'].includes(action))
+assert.ok(runPath && ['prepare', 'prepare-portable-v', 'run', 'restore'].includes(action))
 if (action === 'run') await run(runPath, args)
 else {
   assert.deepEqual(args, [])
-  if (action === 'prepare') await prepare(runPath)
-  else await recover(runPath)
+  if (action === 'prepare' || action === 'prepare-portable-v') {
+    await prepare(runPath, action === 'prepare-portable-v')
+  } else await recover(runPath)
 }

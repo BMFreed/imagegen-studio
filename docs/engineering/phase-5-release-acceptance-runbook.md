@@ -687,6 +687,12 @@ root. The default smoke asserts that Setup is unavailable. Use the actual
 shipping AppImage and the native steps in the table for the positive hosted
 Setup and Updates cases.
 
+The local portability replay exercises exact Cyberfalafel v1.2 relink
+with v1.1 set as Default, CUDA V-prediction on the retained online Repair
+slot, and both accepted Rasters across Save and cold reopen. Replay this
+alongside the shipping model-acquisition and upgrade cases.
+[Portable NoobAI V on the online-installed runtime](./phase-5-pinned-stock-candidate-research.md#portable-noobai-v-generation-on-the-online-installed-runtime)
+
 ```sh
 IMAGEGEN_LINUX_PACKAGE_ARTIFACTS="$smoke_run" \
   IMAGEGEN_LINUX_PACKAGE_APPIMAGE="$appimage" pnpm run app:smoke:package

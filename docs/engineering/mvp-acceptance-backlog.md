@@ -698,6 +698,11 @@ collect when the production delivery inputs and test hosts are available.
       reopened the explicitly accepted Raster and its provenance after a cold
       start. The earlier saved Project and queue history were preserved.
       [Native signed update and frozen Retry](./phase-5-signed-appimage-cuda-research.md#frozen-retry-on-the-online-installed-runtime)
+      The stock AppImage linked a transported Project's exact Cyberfalafel
+      v1.2 while v1.1 was Default. After cold reopen, the online-installed
+      worker generated with v1.2 V-prediction. Add, Save and another cold
+      reopen preserved the original Raster and indexed both accepted results.
+      [Portable NoobAI V on the online runtime](./phase-5-pinned-stock-candidate-research.md#portable-noobai-v-generation-on-the-online-installed-runtime)
       The local test-signed AppImage also passed Check, Download and Review
       with trusted keyboard input and Orca in KDE Wayland. Orca generated
       the exact notes and the download announcements. Visible focus stayed
