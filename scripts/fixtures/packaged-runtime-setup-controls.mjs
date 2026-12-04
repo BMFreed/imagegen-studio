@@ -599,6 +599,7 @@ export async function preparePackagedRuntimeSetupControl({
       'interrupt-before-wheel-sync',
       'recover-before-wheel-sync',
       'recover-during-wheel-sync',
+      'install-only',
       'success',
       'rollback',
       'protocol-repair',
@@ -648,6 +649,7 @@ export async function preparePackagedRuntimeSetupControl({
         'interrupt-before-wheel-sync',
         'recover-before-wheel-sync',
         'recover-during-wheel-sync',
+        'install-only',
         'success',
         'rollback',
       ].includes(mode),
@@ -657,7 +659,7 @@ export async function preparePackagedRuntimeSetupControl({
   } else {
     assert.equal(manifest.schemaVersion, 1)
     assert.equal(
-      interruptBeforeWheelSync || recoverInterruptedSetup,
+      interruptBeforeWheelSync || recoverInterruptedSetup || mode === 'install-only',
       false,
       'The interruption control requires a bootstrap release.',
     )
@@ -702,6 +704,7 @@ export async function preparePackagedRuntimeSetupControl({
     'interrupt-before-wheel-sync': ['/runtime.zip', '/big-lama.pt'],
     'recover-before-wheel-sync': ['/runtime.zip', '/big-lama.pt'],
     'recover-during-wheel-sync': ['/runtime.zip', '/big-lama.pt'],
+    'install-only': ['/runtime.zip', '/big-lama.pt'],
     success: ['/runtime.zip', '/big-lama.pt', '/big-lama.pt'],
     rollback: ['/runtime.zip', '/big-lama.pt', '/big-lama.pt'],
     'protocol-repair': ['/runtime.zip', '/big-lama.pt'],
@@ -895,9 +898,10 @@ export async function preparePackagedRuntimeSetupControl({
           confirmCut,
         })
       }
-      assert.ok(mode === 'success' || mode === 'rollback')
+      assert.ok(mode === 'install-only' || mode === 'success' || mode === 'rollback')
       return await runPackagedRuntimeSetupSuccess({
         ...context,
+        installOnly: mode === 'install-only',
         rollback: mode === 'rollback',
       })
     },

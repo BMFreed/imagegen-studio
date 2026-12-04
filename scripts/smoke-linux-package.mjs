@@ -54,7 +54,8 @@ const runtimeSetupCancelKeyboard = ['cancel-keyboard', 'cancel-repair-keyboard']
 const runtimeSetupKeyboard = runtimeSetupReviewKeyboard || runtimeSetupCancelKeyboard
 const runtimeSetupReload = runtimeSetupControl === 'cancel-reload'
 const runtimeSetupCancelRestart = runtimeSetupCancelKeyboard || runtimeSetupReload
-const runtimeSetupLifecycle = ['success', 'rollback'].includes(runtimeSetupControl)
+const runtimeSetupInstallOnly = runtimeSetupControl === 'install-only'
+const runtimeSetupLifecycle = ['install-only', 'success', 'rollback'].includes(runtimeSetupControl)
 const runtimeSetupRecoverDuringSync = runtimeSetupControl === 'recover-during-wheel-sync'
 const liveWheelRefusalFlag = process.env.IMAGEGEN_LINUX_PACKAGE_RUNTIME_SETUP_LIVE_REFUSAL
 const runtimeSetupLiveRefusal = liveWheelRefusalFlag === '1'
@@ -279,7 +280,7 @@ const nativeMemoryGiB = boundedTrained ? 12 : 4
 const nativeDeadlineSeconds =
   trainedFixture || onlineTrainedReport
     ? 420
-    : runtimeSetupRecoverDuringSync
+    : runtimeSetupRecoverDuringSync || runtimeSetupInstallOnly
       ? 480
       : runtimeSetupControl &&
           (!runtimeSetupObserved ||
@@ -514,6 +515,7 @@ assert.ok(
       'cancel-repair-keyboard',
       'corrupt',
       'disk',
+      'install-only',
       'success',
       'rollback',
       'protocol-repair',
@@ -3123,7 +3125,10 @@ try {
               })
               result = { ...result, trainedAfterRepair }
             }
-            assert.equal(lifetimes.length, protocolRepairTrained ? 3 : protocolRepair ? 2 : 4)
+            assert.equal(
+              lifetimes.length,
+              protocolRepairTrained ? 3 : protocolRepair || runtimeSetupInstallOnly ? 2 : 4,
+            )
             assert.ok(lifetimes.every((state) => state.normalPhysicalExit && !state.forcedCleanup))
           } else {
             if (setupAccessibility) {

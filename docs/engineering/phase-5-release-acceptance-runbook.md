@@ -240,6 +240,71 @@ acquisition and relink have their own acceptance rows.
 [Signed upgrade and frozen Retry](./phase-5-signed-appimage-cuda-research.md#frozen-retry-on-the-online-installed-runtime)
 [Native continuation](../../scripts/fixtures/packaged-online-runtime-trained.mjs)
 
+### Single cold online Setup replay
+
+The `install-only` qualification runs the same Setup review, consent,
+publication and cold Ready checks as the first half of `success`. It uses
+one fresh slot and records the closed SQLite hash after the cold reopen.
+The observer allows 420 seconds for the operation within a 480-second
+AppImage lifetime and a 600-second outer limit. These bounds apply to the
+qualification. The existing `success` and `rollback` cases still include
+Repair and their existing timings.
+
+Set `IMAGEGEN_LINUX_PACKAGE_RUNTIME_SETUP_CONTROL=install-only` and point
+`IMAGEGEN_LINUX_PACKAGE_ARTIFACTS` at a fresh `install-only` case in the
+owned package run. After both Setup processes exit, start the trained
+continuation in the sibling `trained-noobai-eps` directory. Supply the
+closed Setup report and its SHA-256 through
+`IMAGEGEN_LINUX_PACKAGE_ONLINE_TRAINED_REPORT` and
+`IMAGEGEN_LINUX_PACKAGE_ONLINE_TRAINED_SHA256`.
+
+Run `runs/packaged-runtime-setup/20261204-online-clean-install-r1` passed the
+clean install with the current packaged application and the same schema 2
+bootstrap, pinned PyPI wheels and LaMa. The UI showed the 3,424,273,783-byte
+review and the two local signed-source transfers completed after consent.
+`uv` resolved all 67 packages, prepared them in 3m 27s and installed them
+in 9.71s. Both Setup lifetimes closed normally. Cold reopen reported Ready
+on the exact new slot `release-744023fb-b9f3-477a-b37d-b48000869a5e`.
+
+The 2 GiB test cgroup reached its limit during `uv` extraction with growing
+`memory.max` and socket-throttling counters. The test owner raised that same
+scope to the permitted 4 GiB ceiling with swap still disabled. The same
+process continued writing. The cgroup later reached 4 GiB with zero OOM
+events. This qualified the operation at the larger envelope. The cause of
+the earlier timeout and the independent effect of the limit change remain
+unmeasured.
+
+The trained continuation used the just-installed slot and the same AppImage.
+It registered the pinned existing EPS checkpoint in the closed fresh SQLite
+store and took the public Generate → Add → Save → cold reopen path.
+The installed worker completed one real CUDA request with zero Setup
+requests during generation. Four AppImage lifetimes closed normally
+across the two phases. The generation worker's 14 matched CUDA samples
+peaked at 7,320 MiB. The saved Project reopened byte-for-byte, and the
+result's decoded RGBA digest matched the retained local EPS control
+`b0a7f2626f8c2f262a8252ce2926df706d3618a62cf43de3c9f8aff8e9cb39ef`.
+The verified catalog registration borrows the exact existing checkpoint.
+Public acquisition of that file has its own acceptance row.
+
+The independent readbacks matched the AppImage and both signed inputs,
+the closed SQLite before registration, the saved Raster and its provenance.
+They confirmed physical exit for 38 recorded process identities and both
+additional observed CUDA process identities. Cleanup recovered
+12,951,175,168 allocated bytes. The two audit receipts, assembly log,
+SQLite and Project copies, result PNG, and exact qualification source pins
+remain in the run.
+
+Source recheck used InvokeAI `64ff2c600f04d220e470fdaeec570bd402af42a7`,
+`invokeai/app/api/routers/model_manager.py`,
+`invokeai/app/services/model_install/model_install_default.py` and
+`invokeai/app/services/download/download_default.py`,
+and Invoke Launcher `c267bdb439519216b277a7a8c6ad408b9d79efce`,
+`src/main/install-manager.ts` and `src/lib/command-runner.ts`. Launcher
+runs the frozen `uv sync` command through its existing PTY runner and waits
+for it to finish. Studio's earlier 280-second cutoff came from the packaged
+test observer. The application installation deadline stayed the same.
+[Setup case](../../scripts/fixtures/packaged-runtime-setup-success.mjs) · [Online dependency assembly](../../src/main/runtime/offline-runtime-assembly.ts)
+
 Keep `manager-proof.json`, the assembly logs and the two public runtime
 envelopes under `runs/release-preflight/20261204-bootstrap-r1`. The private
 candidate can be packaged with `prepare-packaged-runtime-setup.mjs <run>
@@ -520,6 +585,14 @@ the existing verifier and preserves the bytes. [Source loader](../../src/main/ru
    results separately. [Hosted review runner](#hosted-review-runner) · [Setup review](./phase-5-runtime-metadata-provider-research.md#expected-result-and-settled-boundary) · [App release trust](./phase-5-application-release-trust-research.md)
 
 ### Hosted review runner
+
+The positive shipping Setup review reads both signed metadata envelopes
+from direct public HTTPS endpoints. The production resolver rejects
+loopback and private destinations. The local Setup qualification uses
+its explicitly injected transport in a private AppImage. Publish the
+approved metadata pair for the exact AppImage version before using
+the stock positive Setup review.
+[Metadata source](../../src/main/runtime/packaged-runtime-release-source.ts) · [HTTPS destination validation](../../src/main/models/model-downloader.ts)
 
 Use the [packaged smoke runner](../../scripts/smoke-linux-package.mjs) with the
 exact AppImage and a separate fresh profile for each case. Place

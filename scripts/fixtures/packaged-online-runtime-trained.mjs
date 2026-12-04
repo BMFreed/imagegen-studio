@@ -1,4 +1,4 @@
-/** Continue one sealed Setup/Repair profile into trained generation without installing another slot. */
+/** Continue one sealed online runtime profile into trained generation using its active slot. */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
@@ -9,6 +9,7 @@ import path from 'node:path'
 import { openAppDatabase } from '../../src/main/db/database.ts'
 import { ModelRepository } from '../../src/main/models/model-repository.ts'
 import { canonicalRuntimeReleaseJson } from '../../src/main/runtime/runtime-release.ts'
+import { verifyRuntimeTransportMetadata } from '../../src/main/runtime/runtime-release-transport.ts'
 
 import { snapshotDatabase } from './application-state-upgrade-fixture.mjs'
 import { verifyPackagedTrainedSources } from './packaged-installed-models.mjs'
@@ -16,14 +17,15 @@ import { snapshotSlot } from './packaged-runtime-setup-success.mjs'
 
 const repo = path.resolve(import.meta.dirname, '../..')
 const runs = path.join(os.userInfo().homedir, '.codex/artifacts/imagegen-studio/runs')
-const run = path.join(runs, 'packaged-runtime-setup/20261204-online-interruption-r1')
-const setupRoot = path.join(run, 'success-r2')
-const dataRoot = path.join(setupRoot, 'data/imagegen-studio')
+const setupRuns = path.join(runs, 'packaged-runtime-setup')
+const historicalRun = path.join(setupRuns, '20261204-online-interruption-r1')
+const cleanRunName = /^20261204-online-clean-install-r[1-9]\d*$/
 const setupReportSha = 'e7d886a8332e44449656f39dd83710f4147fe99c946cfe9af22fe16f8bafd4df'
 const setupConfigSha = 'e77e66b6d1d28e6912a96c01678ca8513c6a2ac711aae24fe6b1e19e83b94130'
 const setupDatabaseSha = 'f342daaa8c92352b162ffe4b774d2119d08b29f4d7aedcd858539bae3a3026db'
-const packagePin = {
-  path: path.join(run, 'package-work/output/setup-qualification-0.1.0-dev.1-x86_64.AppImage'),
+const packageRelativePath = 'package-work/output/setup-qualification-0.1.0-dev.1-x86_64.AppImage'
+const historicalPackagePin = {
+  path: path.join(historicalRun, packageRelativePath),
   sizeBytes: 147_902_443,
   sha256: '95778ac07a707c6ead33322c7957b9476ba00424c00048cdcbc4e72f43815d08',
 }
@@ -96,8 +98,9 @@ async function absence(filename) {
   await assert.rejects(lstat(filename), { code: 'ENOENT' })
 }
 
-async function assertClosed(report) {
-  const names = ['setup-install', 'setup-reopen', 'setup-repair', 'setup-repair-reopen']
+async function assertClosed(report, setupRoot, installOnly) {
+  const names = ['setup-install', 'setup-reopen']
+  if (!installOnly) names.push('setup-repair', 'setup-repair-reopen')
   assert.deepEqual(
     report.lifetimes.map(({ name }) => name),
     names,
@@ -140,7 +143,7 @@ async function assertClosed(report) {
  * invokeai/app/api/dependencies.py. The fixture borrows the original canonical file and uses
  * Studio's verified catalog publisher, as in packaged-runtime-protocol-repair-model.mjs.
  */
-async function registerBorrowedCheckpoint(databasePath, original, source) {
+async function registerBorrowedCheckpoint(dataRoot, databasePath, original, source) {
   const database = openAppDatabase(dataRoot, path.join(repo, 'src/main/db/migrations'))
   try {
     assert.equal(database.filePath, databasePath)
@@ -197,42 +200,107 @@ export async function prepareOnlineRuntimeTrained({
 }) {
   // The same AppData can be prepared once. A failed generation must not relabel this mutated DB
   // as the clean setup profile under a different output directory.
+  const setupRoot = path.dirname(reportFile)
+  const run = path.dirname(setupRoot)
+  const dataRoot = path.join(setupRoot, 'data/imagegen-studio')
+  const installOnly = path.basename(setupRoot) === 'install-only'
+  if (installOnly) {
+    assert.equal(path.dirname(run), setupRuns)
+    assert.match(path.basename(run), cleanRunName)
+    assert.match(reportSha256, /^[a-f0-9]{64}$/)
+  } else {
+    assert.equal(setupRoot, path.join(historicalRun, 'success-r2'))
+    assert.equal(reportSha256, setupReportSha)
+  }
   assert.equal(root, path.join(run, 'trained-noobai-eps'))
   assert.equal(reportFile, path.join(setupRoot, 'report.json'))
-  assert.equal(reportSha256, setupReportSha)
-  assert.equal(appImage, packagePin.path)
-  for (const directory of [root, setupRoot, dataRoot]) await ownedDirectory(directory)
+  for (const directory of [run, root, setupRoot, dataRoot]) await ownedDirectory(directory)
   const beforeFile = path.join(root, 'before-catalog-registration.sqlite')
   await absence(beforeFile)
+  let packagePin = historicalPackagePin
+  let packageInputs
+  const releasePins = []
+  if (installOnly) {
+    const packageProof = await readOwned(path.join(run, 'package.json'), 1024 ** 2)
+    const setupInputs = await readOwned(path.join(run, 'setup-inputs.json'), 64 * 1024)
+    const packaged = JSON.parse(packageProof.bytes)
+    packageInputs = JSON.parse(setupInputs.bytes)
+    assert.deepEqual(packaged.inputs, packageInputs)
+    packagePin = packaged.package
+    const packageRun = path.dirname(path.dirname(path.dirname(packagePin.path)))
+    assert.equal(path.dirname(packageRun), setupRuns)
+    assert.match(path.basename(packageRun), cleanRunName)
+    assert.equal(packagePin.path, path.join(packageRun, packageRelativePath))
+    releasePins.push(packageProof.pin, setupInputs.pin)
+  }
+  assert.equal(appImage, packagePin.path)
   const reportInput = await readOwned(reportFile, 8 * 1024 ** 2, reportSha256)
   const report = JSON.parse(reportInput.bytes)
   assert.equal(report.schemaVersion, 1)
   assert.equal(report.outcome, 'PASS')
   assert.equal(report.appData, dataRoot)
-  assert.equal(report.runtimeSetupControl, 'success')
+  assert.equal(report.runtimeSetupControl, installOnly ? 'install-only' : 'success')
   assert.deepEqual(report.packageBefore, packagePin)
   assert.deepEqual(report.packageAfter, packagePin)
   assert.ok(report.sourceBefore.length > 0)
   assert.deepEqual(report.sourceAfter, report.sourceBefore)
-  await assertClosed(report)
+  await assertClosed(report, setupRoot, installOnly)
   const packageInput = await pinnedFile(appImage, identity, packagePin)
 
   const setupConfigPath = path.join(setupRoot, 'setup-config.json')
-  const configInput = await readOwned(setupConfigPath, 16 * 1024, setupConfigSha)
+  const configInput = await readOwned(
+    setupConfigPath,
+    16 * 1024,
+    installOnly ? undefined : setupConfigSha,
+  )
   const config = JSON.parse(configInput.bytes)
   assert.equal(config.schemaVersion, 1)
   assert.equal(config.appVersion, 'qualification-0.1.0')
   assert.equal(config.unsupportedDriverProbe, false)
   assert.ok(Number.isInteger(config.port) && config.port > 0 && config.port <= 65535)
   const configInputs = []
-  for (const pin of [config.runtimeEnvelope, config.transportEnvelope, config.trustedKeys]) {
+  for (const key of ['runtimeEnvelope', 'transportEnvelope', 'trustedKeys']) {
+    const pin = config[key]
     assert.ok(
       pin.path.startsWith(path.join(runs, 'release-preflight/20261204-bootstrap-r1') + path.sep),
     )
-    configInputs.push(await readOwned(pin.path, 1024 ** 2, pin.sha256))
+    const input = await readOwned(pin.path, 1024 ** 2, pin.sha256)
+    if (installOnly) assert.deepEqual(input.pin, packageInputs[key])
+    configInputs.push(input)
   }
-  const envelope = JSON.parse(configInputs[0].bytes)
-  const manifest = JSON.parse(Buffer.from(envelope.payload, 'base64'))
+  const [runtimeEnvelope, transportEnvelope, trustedKeys] = configInputs.map(({ bytes }) => bytes)
+  let manifest
+  if (installOnly) {
+    const transport = verifyRuntimeTransportMetadata({
+      appVersion: config.appVersion,
+      runtimeEnvelope,
+      transportEnvelope,
+      trustedKeys: JSON.parse(trustedKeys),
+    })
+    manifest = transport.runtimeManifest
+    assert.equal(transport.manifest.artifact.sha256, packageInputs.archive.sha256)
+    assert.equal(transport.manifest.artifact.sizeBytes, packageInputs.archive.sizeBytes)
+    const requests = [
+      ['/runtime.zip', packageInputs.archive],
+      ['/big-lama.pt', packageInputs.lama],
+    ].map(([route, pin]) => ({
+      method: 'GET',
+      route,
+      range: null,
+      sentBytes: pin.sizeBytes,
+      responseSha256: pin.sha256,
+      finished: true,
+      closed: true,
+      failure: null,
+    }))
+    const transfer = await readOwned(path.join(setupRoot, 'setup-control-transfer.json'), 64 * 1024)
+    assert.deepEqual(JSON.parse(transfer.bytes), { mode: 'install-only', requests })
+    assert.deepEqual(report.runtimeSetup.requests, requests)
+    releasePins.push(transfer.pin)
+  } else {
+    const envelope = JSON.parse(runtimeEnvelope)
+    manifest = JSON.parse(Buffer.from(envelope.payload, 'base64'))
+  }
   assert.equal(manifest.schemaVersion, 2)
   assert.equal(manifest.appVersion, config.appVersion)
   assert.equal(manifest.releaseId, 'qualification-online-r1')
@@ -243,13 +311,30 @@ export async function prepareOnlineRuntimeTrained({
   const runtime = path.join(dataRoot, 'runtime')
   const pointerFile = path.join(runtime, 'current-runtime.json')
   const journalFile = path.join(runtime, 'runtime-installation.json')
-  const { install, repair, installedOutpaint } = report.runtimeSetup
-  const ids = [install.pointer.runtimeId, repair.pointer.runtimeId].sort()
-  assert.notEqual(ids[0], ids[1])
-  for (const [mode, step] of [
-    ['install', install],
-    ['repair', repair],
-  ]) {
+  const { install, repair, installedOutpaint, closedDatabase } = report.runtimeSetup
+  const steps = [['install', install]]
+  if (installOnly) {
+    assert.equal(repair, undefined)
+    const wheelDownloadBytes = manifest.wheels
+      .filter(({ url }) => url !== undefined)
+      .reduce((sum, { sizeBytes }) => sum + sizeBytes, 0)
+    assert.ok(wheelDownloadBytes > 0)
+    assert.deepEqual(install.review, {
+      releaseId: manifest.releaseId,
+      downloadBytes:
+        packageInputs.archive.sizeBytes + packageInputs.lama.sizeBytes + wheelDownloadBytes,
+      runtimeRequiredFreeBytes: manifest.requiredFreeBytes,
+      runtimeCached: false,
+      outpaintInfillReused: false,
+    })
+  } else {
+    assert.equal(repair.journal.previousPointer, install.journal.candidatePointer)
+    steps.push(['repair', repair])
+  }
+  const active = installOnly ? install : repair
+  const ids = steps.map(([, step]) => step.pointer.runtimeId).sort()
+  assert.equal(new Set(ids).size, ids.length)
+  for (const [mode, step] of steps) {
     assert.equal(step.journal.mode, mode)
     assert.equal(step.journal.phase, 'complete')
     assert.equal(step.journal.prepared.releaseId, manifest.releaseId)
@@ -263,9 +348,16 @@ export async function prepareOnlineRuntimeTrained({
     }
   }
   assert.equal(install.journal.previousPointer, null)
-  assert.equal(repair.journal.previousPointer, install.journal.candidatePointer)
   const verifyRuntime = async () => {
     await ownedDirectory(runtime)
+    if (installOnly) {
+      assert.deepEqual((await readdir(runtime)).sort(), [
+        'current-runtime.json',
+        'environments',
+        'python',
+        'runtime-installation.json',
+      ])
+    }
     for (const name of ['environments', 'python']) {
       assert.deepEqual((await readdir(path.join(runtime, name))).sort(), ids)
     }
@@ -277,33 +369,33 @@ export async function prepareOnlineRuntimeTrained({
     }
     const pointer = await readOwned(pointerFile, 16 * 1024)
     const journal = await readOwned(journalFile, 64 * 1024)
-    assert.deepEqual(JSON.parse(pointer.bytes), repair.pointer)
-    assert.equal(pointer.bytes.toString('base64'), repair.journal.candidatePointer)
-    assert.deepEqual(JSON.parse(journal.bytes), repair.journal)
-    for (const { pointer: slotPointer, slot } of [install, repair]) {
+    assert.deepEqual(JSON.parse(pointer.bytes), active.pointer)
+    assert.equal(pointer.bytes.toString('base64'), active.journal.candidatePointer)
+    assert.deepEqual(JSON.parse(journal.bytes), active.journal)
+    for (const [, { pointer: slotPointer, slot }] of steps) {
       assert.deepEqual(await snapshotSlot(runtime, slotPointer), slot)
     }
     return { pins: [pointer.pin, journal.pin], stat: [pointer.stat, journal.stat] }
   }
   const runtimeInputs = await verifyRuntime()
-  const python = repair.pointer.pythonExecutable
+  const python = active.pointer.pythonExecutable
   const pythonPath = await realpath(python)
   const workerRoot = path.join(
-    repair.journal.prepared.environmentRoot,
+    active.journal.prepared.environmentRoot,
     'lib/python3.12/site-packages/imagegen_worker',
   )
   const provenancePath = path.join(
-    repair.journal.prepared.environmentRoot,
+    active.journal.prepared.environmentRoot,
     'runtime-installation.json',
   )
-  const provenancePin = repair.slot.files.find(({ file }) => file === provenancePath)
+  const provenancePin = active.slot.files.find(({ file }) => file === provenancePath)
   const provenance = JSON.parse(
     (await readOwned(provenancePath, 64 * 1024, provenancePin.sha256)).bytes,
   )
   assert.equal(provenance.schemaVersion, 1)
   assert.equal(provenance.releaseId, manifest.releaseId)
-  assert.equal(provenance.runtimeId, repair.pointer.runtimeId)
-  assert.equal(provenance.manifestSha256, repair.journal.prepared.manifestSha256)
+  assert.equal(provenance.runtimeId, active.pointer.runtimeId)
+  assert.equal(provenance.manifestSha256, active.journal.prepared.manifestSha256)
   const members = Object.entries(provenance.workerFiles)
   assert.ok(members.length > 0 && members.length <= 256)
   const workerInputs = []
@@ -326,6 +418,10 @@ export async function prepareOnlineRuntimeTrained({
     sizeBytes: installedOutpaint.bytes,
     sha256: installedOutpaint.sha256,
   })
+  if (installOnly) {
+    assert.equal(outpaintInput.sizeBytes, packageInputs.lama.sizeBytes)
+    assert.equal(outpaintInput.sha256, packageInputs.lama.sha256)
+  }
 
   const descriptor = await readOwned(checkpointDescriptor, 16 * 1024, checkpointDescriptorSha)
   const original = JSON.parse(descriptor.bytes)
@@ -349,7 +445,15 @@ export async function prepareOnlineRuntimeTrained({
   // and bytes, then pass that inode witness through the ordinary trained fixture's final check.
   const source = { ...checkpoint, stat: statFields(await ownedFile(checkpointPath)) }
   const databasePath = path.join(dataRoot, 'database/app.sqlite')
-  const beforeDatabase = await readOwned(databasePath, 8 * 1024 ** 2, setupDatabaseSha)
+  const databaseSha = installOnly ? closedDatabase.sha256 : setupDatabaseSha
+  const beforeDatabase = await readOwned(databasePath, 8 * 1024 ** 2, databaseSha)
+  if (installOnly) {
+    assert.deepEqual(closedDatabase, {
+      file: beforeDatabase.pin.path,
+      bytes: beforeDatabase.pin.sizeBytes,
+      sha256: beforeDatabase.pin.sha256,
+    })
+  }
   for (const suffix of ['-wal', '-shm', '-journal']) await absence(databasePath + suffix)
   const workspace = path.join(dataRoot, 'workspaces/Uncategorized')
   await ownedDirectory(workspace)
@@ -372,11 +476,11 @@ export async function prepareOnlineRuntimeTrained({
   }
   await verifyPackagedTrainedSources([source])
   assert.deepEqual(
-    (await readOwned(databasePath, 8 * 1024 ** 2, setupDatabaseSha)).pin,
-    beforeDatabase.pin,
+    (await readOwned(databasePath, 8 * 1024 ** 2, databaseSha)).stat,
+    beforeDatabase.stat,
   )
   await writeFile(beforeFile, beforeDatabase.bytes, { flag: 'wx', mode: 0o600 })
-  const publication = await registerBorrowedCheckpoint(databasePath, original, source)
+  const publication = await registerBorrowedCheckpoint(dataRoot, databasePath, original, source)
   const baseline = snapshotDatabase(databasePath, { closed: true })
   const unchanged = structuredClone(baseline)
   for (const [table, id] of [
@@ -396,7 +500,7 @@ export async function prepareOnlineRuntimeTrained({
     family: original.family,
     profile: original.profile,
     appData: dataRoot,
-    runtimeId: repair.pointer.runtimeId,
+    runtimeId: active.pointer.runtimeId,
     files: [source],
     model: {
       ...model,
@@ -414,6 +518,7 @@ export async function prepareOnlineRuntimeTrained({
     reportInput.pin,
     configInput.pin,
     ...configInputs.map(({ pin }) => pin),
+    ...releasePins,
     ...runtimeInputs.pins,
     outpaintInput,
     ...workerInputs,

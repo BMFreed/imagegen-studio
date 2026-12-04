@@ -689,6 +689,9 @@ collect when the production delivery inputs and test hosts are available.
       existing data, damaged download and interrupted update recovery. Verify
       actual post-upgrade generation with the installed worker and models.
       Local packaged online Setup and Repair passed on the reference RTX 4080.
+      A separate single-install replay also passed clean Setup, cold Ready
+      and real EPS Generate → Add → Save → reopen on its newly installed slot.
+      [Clean online replay](./phase-5-release-acceptance-runbook.md#single-cold-online-setup-replay)
       The same repaired slot generated and reopened one accepted NoobAI EPS
       result. An ordinary local test-signed AppImage update reused that slot.
       The successor ran frozen Retry with the original seed and target, then

@@ -2,7 +2,17 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { constants, createReadStream } from 'node:fs'
-import { link, lstat, open, readFile, readdir, realpath, statfs, unlink } from 'node:fs/promises'
+import {
+  link,
+  lstat,
+  open,
+  readFile,
+  readdir,
+  realpath,
+  statfs,
+  unlink,
+  writeFile,
+} from 'node:fs/promises'
 import path from 'node:path'
 
 import { expect } from '@playwright/test'
@@ -17,6 +27,7 @@ import {
 } from './packaged-runtime-setup-ui.mjs'
 
 const operationTimeout = 280_000
+const singleOnlineInstallTimeout = 420_000
 const archiveName = 'runtime-payload.zip'
 const flag = constants.O_RDONLY | constants.O_NOFOLLOW
 const failureMessage =
@@ -212,9 +223,11 @@ export async function runPackagedRuntimeSetupSuccess({
   verifyExpanded,
   launch,
   closeNormally,
+  installOnly = false,
   rollback = false,
 }) {
   assert.equal(dataRoot, path.join(root, 'data/imagegen-studio'))
+  assert.ok(!installOnly || (manifest.schemaVersion === 2 && !rollback))
   const runtime = path.join(dataRoot, 'runtime')
   const pointerFile = path.join(runtime, 'current-runtime.json')
   const journalFile = path.join(runtime, 'runtime-installation.json')
@@ -301,7 +314,33 @@ export async function runPackagedRuntimeSetupSuccess({
   await reviewWithNoConsent(installed.page, 'install', installReview, baseline)
   const freeAtInstall = await bytesAvailable(runtime)
   assert.ok(freeAtInstall >= manifest.requiredFreeBytes)
-  const installOperation = await observeSetup(installed.page, 'install')
+  let installOperation
+  try {
+    installOperation = await observeSetup(
+      installed.page,
+      'install',
+      false,
+      true,
+      installOnly ? singleOnlineInstallTimeout : operationTimeout,
+    )
+  } catch (error) {
+    if (installOnly && !installed.page.isClosed()) {
+      try {
+        const progress = await getRuntimeSetupProgress(installed.page)
+        const stages = await installed.page.evaluate(
+          () => globalThis.readPackagedSetupSuccessStages?.() ?? [],
+        )
+        await writeFile(
+          path.join(root, 'setup-install-incomplete.json'),
+          JSON.stringify({ progress, stages }, null, 2) + '\n',
+          { flag: 'wx', mode: 0o600 },
+        )
+      } catch (observationError) {
+        throw new AggregateError([error, observationError], 'Setup and its diagnostic failed.')
+      }
+    }
+    throw error
+  }
   await waitForTransfers()
   assert.equal(requests.length, 2)
   assertTransfer(requests[0], '/runtime.zip', inputs.archive)
@@ -323,6 +362,27 @@ export async function runPackagedRuntimeSetupSuccess({
   assert.equal(requests.length, 2)
   await closeNormally(setupReopened)
   assert.equal(setupReopened.normalPhysicalExit, true)
+  const serializable = ({ pointerBytes, ...entry }) => entry
+  const install = {
+    ...installOperation,
+    ...serializable(first),
+    review: installReview,
+    status: setupStatus,
+    reopenedStatus: reopenedSetupStatus,
+    freeAtConsent: freeAtInstall,
+    freeAfterPublication: freeAfterInstall,
+  }
+  if (installOnly) {
+    const database = path.join(dataRoot, 'database/app.sqlite')
+    for (const suffix of ['-wal', '-shm', '-journal']) await absent(database + suffix)
+    return {
+      install,
+      cacheReceipt,
+      installedOutpaint: await fileReceipt(outpaint, inputs.lama),
+      closedDatabase: await fileReceipt(database),
+      requests: structuredClone(requests),
+    }
+  }
   const parkedOutpaint = await parkOutpaint(outpaint, parked, inputs.lama)
 
   let repairing
@@ -426,17 +486,8 @@ export async function runPackagedRuntimeSetupSuccess({
   assert.equal(requests.length, 3)
   await closeNormally(repairReopened)
 
-  const serializable = ({ pointerBytes, ...entry }) => entry
   return {
-    install: {
-      ...installOperation,
-      ...serializable(first),
-      review: installReview,
-      status: setupStatus,
-      reopenedStatus: reopenedSetupStatus,
-      freeAtConsent: freeAtInstall,
-      freeAfterPublication: freeAfterInstall,
-    },
+    install,
     repair: {
       ...repairOperation,
       ...serializable(second),
