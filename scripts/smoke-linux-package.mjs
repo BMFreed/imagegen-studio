@@ -50,6 +50,7 @@ const runtimeSetupKeyboard = runtimeSetupReviewKeyboard || runtimeSetupCancelKey
 const runtimeSetupReload = runtimeSetupControl === 'cancel-reload'
 const runtimeSetupCancelRestart = runtimeSetupCancelKeyboard || runtimeSetupReload
 const runtimeSetupLifecycle = ['success', 'rollback'].includes(runtimeSetupControl)
+const runtimeSetupInterruptedAssembly = runtimeSetupControl === 'interrupt-before-wheel-sync'
 const protocolRepair = runtimeSetupControl === 'protocol-repair'
 const protocolRepairTrainedFlag = process.env.IMAGEGEN_LINUX_PACKAGE_PROTOCOL_REPAIR_TRAINED
 const protocolRepairTrained = protocolRepairTrainedFlag === '1'
@@ -74,7 +75,9 @@ const runtimeSetupObserved =
   runtimeSetupKeyboard ||
   runtimeSetupReload ||
   (kdeChooser &&
-    (runtimeSetupLifecycle || ['corrupt', 'incompatible'].includes(runtimeSetupControl)))
+    (runtimeSetupLifecycle ||
+      runtimeSetupInterruptedAssembly ||
+      ['corrupt', 'incompatible'].includes(runtimeSetupControl)))
 const setupAccessibility = process.env.IMAGEGEN_RUNTIME_SETUP_ATSPI
 const forceSetupAccessibility = setupAccessibility === 'forced'
 assert.ok(
@@ -259,7 +262,8 @@ assert.equal(process.env.IMAGEGEN_WAYLAND_KEYBOARD_HELPER !== undefined, nativeW
 const nativeMemoryGiB = boundedTrained ? 12 : 4
 const nativeDeadlineSeconds = trainedFixture
   ? 420
-  : runtimeSetupControl && (!runtimeSetupObserved || runtimeSetupLifecycle)
+  : runtimeSetupControl &&
+      (!runtimeSetupObserved || runtimeSetupLifecycle || runtimeSetupInterruptedAssembly)
     ? 360
     : noobaiInstall
       ? noobaiComponentInstall
@@ -466,7 +470,9 @@ assert.ok(
       'success',
       'rollback',
       'protocol-repair',
+      'interrupt-before-wheel-sync',
     ].includes(runtimeSetupControl) &&
+      (!runtimeSetupInterruptedAssembly || kdeChooser) &&
       !trainedFixture &&
       !historicalFixture &&
       !installedEngineReport &&
@@ -2075,6 +2081,53 @@ async function crashForRecovery(state, beforeSignal) {
   return evidence
 }
 
+async function confirmRuntimeAssemblyCut(state) {
+  assert.ok(runtimeSetupInterruptedAssembly && lifetimes.length === 1 && lifetimes[0] === state)
+  const closed = await bounded(state.closePromise, 300_000, 'Interrupted assembly Main exit')
+  if (state.wrapperPid === state.mainPid) {
+    assert.deepEqual(closed, { code: null, signal: 'SIGKILL' })
+  } else {
+    assert.ok(closed.signal === 'SIGKILL' || (closed.signal === null && closed.code > 0))
+  }
+  const receiptPath = path.join(root, 'setup-v2-cut.json')
+  const receiptStat = await lstat(receiptPath)
+  assert.ok(
+    receiptStat.isFile() &&
+      receiptStat.uid === process.getuid() &&
+      receiptStat.nlink === 1 &&
+      receiptStat.size > 0 &&
+      receiptStat.size < 16_384,
+  )
+  const receipt = JSON.parse(await readFile(receiptPath, 'utf8'))
+  const original = state.checks.find(({ nativeIdentity }) => nativeIdentity.pid === state.mainPid)
+  const bootId = (await readFile('/proc/sys/kernel/random/boot_id', 'utf8')).trim()
+  assert.deepEqual(receipt.owner, {
+    pid: state.mainPid,
+    bootId,
+    startTicks: original.nativeIdentity.start,
+  })
+  assert.equal(receipt.pid, state.mainPid)
+  assert.equal(receipt.phase, 'preparing')
+  assert.equal(receipt.wheelSyncStarted, false)
+  state.crashIntent = {
+    expectedSignal: 'SIGKILL',
+    mainOnly: true,
+    nativeIdentity: original.nativeIdentity,
+  }
+  state.scopeExit = await confirmQualificationProcessExit(state.checks, { execute: boundedExecute })
+  assert.ok(state.scopeExit.confirmed)
+  assert.deepEqual(state.pageErrors, [])
+  await state.browser?.close()
+  state.crashPhysicalExit = true
+  records.push({
+    name: `${state.name}: fixture Main SIGKILL and physical exit confirmed`,
+    intent: state.crashIntent,
+    wrapperExit: closed,
+    scopeExit: state.scopeExit,
+  })
+  return receipt
+}
+
 async function closeNormally(state) {
   assert.ok(!state.crashIntent, 'An injected crash cannot qualify as a normal close.')
   await retainLifetimeResources(state)
@@ -2741,7 +2794,21 @@ try {
       ? await (async () => {
           let result
           const fullLifecycle = runtimeSetupLifecycle || protocolRepair
-          if (fullLifecycle) {
+          if (runtimeSetupInterruptedAssembly) {
+            result = await setupControl.runInterruptedAssembly({
+              launch: async (name) => {
+                const state = await launch(name)
+                if (lifetimes.length === 1) await retainLifetimeResources(state)
+                return state
+              },
+              closeNormally,
+              confirmCut: confirmRuntimeAssemblyCut,
+            })
+            assert.equal(lifetimes.length, 2)
+            assert.ok(lifetimes[0].crashPhysicalExit && !lifetimes[0].normalPhysicalExit)
+            assert.ok(lifetimes[1].normalPhysicalExit)
+            assert.ok(lifetimes.every((state) => !state.forcedCleanup))
+          } else if (fullLifecycle) {
             result = await setupControl.runSuccess({ launch, closeNormally })
             if (protocolRepairTrained) {
               await writeJson('historical-repair-complete.json', result)
@@ -2801,7 +2868,8 @@ try {
             .flatMap((state) => state.stderr.split('\n'))
             .filter((line) => line.startsWith('IGS_SETUP_QUALIFICATION_FAILURE '))
             .map((line) => JSON.parse(line.slice('IGS_SETUP_QUALIFICATION_FAILURE '.length)))
-          if (fullLifecycle) assert.deepEqual(leafDiagnostics, [])
+          if (fullLifecycle || runtimeSetupInterruptedAssembly)
+            assert.deepEqual(leafDiagnostics, [])
           if (runtimeSetupReviewKeyboard) assert.deepEqual(leafDiagnostics, [])
           if (runtimeSetupCancelRestart) {
             assert.deepEqual(leafDiagnostics, [
@@ -3063,19 +3131,21 @@ try {
                       : `Qualification AppImage reviews signed ${runtimeSetupControl === 'review-repair-keyboard' ? 'Repair' : 'Setup'} metadata and dismisses by native keyboard in private software-rendered KDE Wayland.`
                     : runtimeSetupReload
                       ? 'Qualification AppImage reloads the renderer during a signed Setup transfer, cancels the same operation, and reopens without an installed runtime.'
-                      : runtimeSetupControl
-                        ? 'Qualification AppImage exercises reviewed Setup with existing runtime owners and isolated loopback transfer.'
-                        : trainedGeneration
-                          ? 'Actual fused AppImage executes one trained installed-worker generation through public Generate, Add, Save and reopen.'
-                          : historicalUpgrade
-                            ? 'Actual fused AppImage upgrades an owned historical DB, renders a nonempty Project preview with the installed CPU worker and reopens the saved Project.'
-                            : packagedProjectImageExport
-                              ? 'Actual stock AppImage exports full-resolution Project PNGs with the installed CPU worker and the real KDE SaveFile portal.'
-                              : packagedRuntimeContinuity
-                                ? 'Successive stock AppImages Save the same Project through an unchanged installed CPU worker.'
-                                : engine
-                                  ? 'Actual fused Linux AppImage with exact installed runtime, real Main status qualification and Project create/restart/persistence.'
-                                  : 'Actual fused Linux AppImage outside checkout, real packaged Main/preload/SQLite/migrations/own Project create/restart/persistence. No source worker or service mocks.',
+                      : runtimeSetupInterruptedAssembly
+                        ? 'Qualification AppImage interrupts Main before online wheel sync and reopens with the preparing attempt retained.'
+                        : runtimeSetupControl
+                          ? 'Qualification AppImage exercises reviewed Setup with existing runtime owners and isolated loopback transfer.'
+                          : trainedGeneration
+                            ? 'Actual fused AppImage executes one trained installed-worker generation through public Generate, Add, Save and reopen.'
+                            : historicalUpgrade
+                              ? 'Actual fused AppImage upgrades an owned historical DB, renders a nonempty Project preview with the installed CPU worker and reopens the saved Project.'
+                              : packagedProjectImageExport
+                                ? 'Actual stock AppImage exports full-resolution Project PNGs with the installed CPU worker and the real KDE SaveFile portal.'
+                                : packagedRuntimeContinuity
+                                  ? 'Successive stock AppImages Save the same Project through an unchanged installed CPU worker.'
+                                  : engine
+                                    ? 'Actual fused Linux AppImage with exact installed runtime, real Main status qualification and Project create/restart/persistence.'
+                                    : 'Actual fused Linux AppImage outside checkout, real packaged Main/preload/SQLite/migrations/own Project create/restart/persistence. No source worker or service mocks.',
     mode: appImageFuse
       ? 'Direct FUSE AppImage; native Wayland on private virtual KWin; Chromium CDP loopback.'
       : kdeChooser
@@ -3305,15 +3375,17 @@ console.log(
               ? 'PASS retained original and freshly published AppImage share Project persistence and two normal physical closes'
               : noobaiPreviewMode
                 ? `PASS packaged NoobAI ${noobaiPreviewMode} Preview and Cancel with normal physical close`
-                : runtimeSetupControl
-                  ? `PASS packaged reviewed runtime Setup ${runtimeSetupControl} control and normal physical close`
-                  : trained
-                    ? 'PASS trained generation, explicit Add and Save/reopen, and two normal physical closes'
-                    : history
-                      ? 'PASS historical database upgrade, exact backup, installed CPU preview, and two normal physical closes'
-                      : projectExport
-                        ? 'PASS installed CPU Project export through real KDE SaveFile and two normal physical closes'
-                        : engine
-                          ? 'PASS installed runtime readiness, packaged Project reopen and two normal physical closes'
-                          : 'PASS actual fused AppImage Home/IPC/SQLite/Project persistence, unavailable Setup and two normal physical closes',
+                : runtimeSetupInterruptedAssembly
+                  ? 'PASS packaged runtime interruption preserves state, refuses Setup on restart, and closes normally'
+                  : runtimeSetupControl
+                    ? `PASS packaged reviewed runtime Setup ${runtimeSetupControl} control and normal physical close`
+                    : trained
+                      ? 'PASS trained generation, explicit Add and Save/reopen, and two normal physical closes'
+                      : history
+                        ? 'PASS historical database upgrade, exact backup, installed CPU preview, and two normal physical closes'
+                        : projectExport
+                          ? 'PASS installed CPU Project export through real KDE SaveFile and two normal physical closes'
+                          : engine
+                            ? 'PASS installed runtime readiness, packaged Project reopen and two normal physical closes'
+                            : 'PASS actual fused AppImage Home/IPC/SQLite/Project persistence, unavailable Setup and two normal physical closes',
 )

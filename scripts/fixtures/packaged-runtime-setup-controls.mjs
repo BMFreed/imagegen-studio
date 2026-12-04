@@ -5,6 +5,7 @@ import { constants, createReadStream } from 'node:fs'
 import {
   lstat,
   mkdir,
+  open,
   readFile,
   readdir,
   readlink,
@@ -201,6 +202,84 @@ async function absentSlots(runtime, seededPointer = null) {
   }
 }
 
+async function readInterruptedAssembly(runtime, cut) {
+  const { runtimeId, releaseId, attemptId, owner } = cut
+  const environment = path.join(runtime, 'environments', runtimeId)
+  const python = path.join(runtime, 'python', runtimeId)
+  const marker = '.igs-runtime-incomplete.json'
+  const pointer = path.join(runtime, 'current-runtime.json')
+  const claimPath = path.join(runtime, '.igs-runtime-install.claim.json')
+  const journalPath = path.join(runtime, 'runtime-installation.json')
+  await Promise.all([
+    absence(pointer),
+    absence(path.join(runtime, '.igs-runtime-install-recovery.claim.json')),
+    absence(path.join(environment, 'runtime-installation.json')),
+  ])
+  assert.equal(cut.pointerPath, pointer)
+  for (const slot of [environment, python]) {
+    assert.deepEqual(await readdir(path.dirname(slot)), [runtimeId])
+  }
+
+  const readWitness = async (filename, expected) => {
+    assert.equal(await realpath(filename), filename)
+    const file = await open(filename, fileFlags)
+    try {
+      const info = await file.stat({ bigint: true })
+      assert.ok(info.isFile() && info.nlink === 1n && info.uid === BigInt(process.getuid()))
+      assert.ok(info.size > 0n && info.size <= 64n * 1024n)
+      const bytes = await file.readFile()
+      assert.equal(BigInt(bytes.length), info.size)
+      const witness = {
+        path: filename,
+        sizeBytes: bytes.length,
+        sha256: sha(bytes),
+        device: String(info.dev),
+        inode: String(info.ino),
+        mode: Number(info.mode),
+      }
+      assert.deepEqual(witness, expected)
+      return { witness, contents: bytes.toString('utf8') }
+    } finally {
+      await file.close()
+    }
+  }
+  const [claim, journal, environmentMarker, pythonMarker] = await Promise.all([
+    readWitness(claimPath, cut.claim),
+    readWitness(journalPath, cut.journal),
+    readWitness(path.join(environment, marker), cut.environmentMarker),
+    readWitness(path.join(python, marker), cut.pythonMarker),
+  ])
+  const claimValue = { schemaVersion: 1, attemptId, owner }
+  assert.deepEqual(JSON.parse(claim.contents), claimValue)
+  assert.deepEqual(JSON.parse(journal.contents), {
+    ...claimValue,
+    candidatePointer: null,
+    mode: 'install',
+    phase: 'preparing',
+    prepared: null,
+    previousPointer: null,
+  })
+  for (const file of [environmentMarker, pythonMarker]) {
+    assert.deepEqual(JSON.parse(file.contents), { schemaVersion: 1, releaseId, runtimeId })
+  }
+
+  const pythonExecutable = path.join(environment, 'bin/python')
+  const link = await lstat(pythonExecutable, { bigint: true })
+  assert.ok(link.isSymbolicLink() && link.uid === BigInt(process.getuid()))
+  const resolvedPath = await realpath(pythonExecutable)
+  assert.ok(resolvedPath.startsWith(python + path.sep))
+  const pythonSymlink = {
+    path: pythonExecutable,
+    target: await readlink(pythonExecutable),
+    resolvedPath,
+    device: String(link.dev),
+    inode: String(link.ino),
+    mode: Number(link.mode),
+  }
+  assert.deepEqual(pythonSymlink, cut.pythonSymlink)
+  return { claim, journal, environmentMarker, pythonMarker, pythonSymlink }
+}
+
 function expectedReview(transport, manifest) {
   assert.equal(transport.appVersion, appVersion)
   assert.equal(typeof transport.releaseId, 'string')
@@ -281,6 +360,7 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
       'cancel-repair-keyboard',
       'corrupt',
       'disk',
+      'interrupt-before-wheel-sync',
       'success',
       'rollback',
       'protocol-repair',
@@ -292,6 +372,7 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
   const cancelKeyboard = mode === 'cancel-keyboard' || cancelRepairKeyboard
   const cancelReload = mode === 'cancel-reload'
   const cancelTransfer = mode === 'cancel' || cancelKeyboard || cancelReload
+  const interruptBeforeWheelSync = mode === 'interrupt-before-wheel-sync'
   const runs = path.join(
     os.userInfo().homedir,
     '.codex/artifacts/imagegen-studio/runs/packaged-runtime-setup',
@@ -319,6 +400,7 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
         'corrupt',
         'cancel-keyboard',
         'incompatible',
+        'interrupt-before-wheel-sync',
         'success',
         'rollback',
       ].includes(mode),
@@ -327,6 +409,11 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
     assert.ok(archiveBytes > 0 && archiveBytes < 2 * 1024 ** 3)
   } else {
     assert.equal(manifest.schemaVersion, 1)
+    assert.equal(
+      interruptBeforeWheelSync,
+      false,
+      'The interruption control requires a bootstrap release.',
+    )
     assert.equal(archiveBytes, legacyArchiveBytes)
   }
   assert.equal(inputs.lama.sizeBytes, lamaBytes)
@@ -365,6 +452,7 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
     'cancel-repair-keyboard': ['/runtime.zip'],
     corrupt: ['/runtime.zip'],
     disk: ['/runtime.zip', '/big-lama.pt'],
+    'interrupt-before-wheel-sync': ['/runtime.zip', '/big-lama.pt'],
     success: ['/runtime.zip', '/big-lama.pt', '/big-lama.pt'],
     rollback: ['/runtime.zip', '/big-lama.pt', '/big-lama.pt'],
     'protocol-repair': ['/runtime.zip', '/big-lama.pt'],
@@ -374,6 +462,14 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
     ['/big-lama.pt', inputs.lama],
   ])
   const requests = []
+  const assertNoConsentWrites = async (page) => {
+    assert.deepEqual(requests, [])
+    assert.equal((await getRuntimeSetupProgress(page)).operation, null)
+    assert.deepEqual(await readdir(downloads), [])
+    await absentSlots(runtime, seededPointer)
+    await absence(journal)
+    await absence(lama)
+  }
   const tasks = []
   const closes = []
   const server = http.createServer((request, response) => {
@@ -475,6 +571,7 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
           transportEnvelope: metadataPin(inputs.transportEnvelope),
           trustedKeys: metadataPin(inputs.trustedKeys),
           unsupportedDriverProbe: mode === 'incompatible',
+          ...(interruptBeforeWheelSync ? { interruptBeforeWheelSync: true } : {}),
           ...(mode === 'rollback' ? { postActivationCudaFault: true } : {}),
           ...(protocolRepair ? { repairDataRoot: dataRoot } : {}),
         },
@@ -538,6 +635,96 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
         rollback: mode === 'rollback',
       })
     },
+    async runInterruptedAssembly({ launch, closeNormally, confirmCut }) {
+      assert.ok(interruptBeforeWheelSync)
+      const installed = await launch('setup-v2-interrupted')
+      const { page } = installed
+      const initialStatus = await getRuntimeSetupStatus(page)
+      assert.equal(initialStatus.kind, 'not-installed')
+      await assertNoConsentWrites(page)
+      const review = expectedReview(transport, manifest)
+      await openRuntimeSetupReview(page, setup, review)
+      await assertNoConsentWrites(page)
+      const initialProgress = await getRuntimeSetupProgress(page)
+      assert.deepEqual(initialProgress, { operation: null, revision: 0 })
+      await confirmRuntimeSetupReview(page, setup)
+      const cut = await confirmCut(installed)
+      assert.equal(cut.schemaVersion, 1)
+      assert.equal(cut.phase, 'preparing')
+      assert.equal(cut.releaseId, manifest.releaseId)
+      assert.equal(cut.pid, installed.mainPid)
+      assert.equal(cut.owner.pid, installed.mainPid)
+      assert.match(cut.attemptId, /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/)
+      assert.match(cut.runtimeId, /^release-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/)
+      assert.equal(cut.pointerAbsent, true)
+      assert.equal(cut.wheelSyncStarted, false)
+
+      await waitClosed([...tasks, ...closes])
+      const transferred = expectedRoutes.map((route) => {
+        const source = sources.get(route)
+        return {
+          method: 'GET',
+          route,
+          range: null,
+          sentBytes: source.sizeBytes,
+          responseSha256: source.sha256,
+          finished: true,
+          closed: true,
+          failure: null,
+        }
+      })
+      assert.deepEqual(requests, transferred)
+      const files = [
+        [path.join(cache, 'transport/runtime-payload.zip'), inputs.archive],
+        [lama, inputs.lama],
+      ]
+      for (const [filename, source] of files) {
+        const info = await lstat(filename)
+        assert.ok(info.isFile() && info.nlink === 1)
+        assert.equal(info.size, source.sizeBytes)
+        assert.equal(await hashFile(filename), source.sha256)
+      }
+      const before = await readInterruptedAssembly(runtime, cut)
+
+      const restarted = await launch('setup-v2-restarted')
+      let ipc
+      let after
+      try {
+        await waitForRuntimeSetupEntry(restarted.page, 'repair')
+        ipc = await restarted.page.evaluate(async () => ({
+          status: await globalThis.api.runtime.getStatus(),
+          preview: await globalThis.api.runtime.previewInstallation('repair'),
+          progress: await globalThis.api.runtime.getInstallationProgress(),
+        }))
+        assert.deepEqual(ipc, {
+          status: {
+            ok: true,
+            value: {
+              kind: 'needs-repair',
+              profile: 'linux-nvidia',
+              detail:
+                'An interrupted runtime installation requires recovery before image work can start.',
+            },
+          },
+          preview: {
+            ok: false,
+            error: {
+              code: 'RUNTIME_INSTALL_RECOVERY_REQUIRED',
+              message: 'Recover interrupted runtime setup before continuing.',
+            },
+          },
+          progress: { ok: true, value: { operation: null, revision: 0 } },
+        })
+        assert.deepEqual(requests, transferred)
+        after = await readInterruptedAssembly(runtime, cut)
+        assert.deepEqual(after, before)
+      } finally {
+        await closeNormally(restarted)
+      }
+      assert.deepEqual(requests, transferred)
+      assert.deepEqual(await readInterruptedAssembly(runtime, cut), before)
+      return { mode, review, initialStatus, initialProgress, cut, before, after, ipc, requests }
+    },
     async run(state) {
       const { page } = state
       const initialStatus = await getRuntimeSetupStatus(page)
@@ -552,14 +739,7 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
       }
       await absentSlots(runtime, seededPointer)
       const review = expectedReview(transport, manifest)
-      const noConsentWrites = async () => {
-        assert.deepEqual(requests, [])
-        assert.equal((await getRuntimeSetupProgress(page)).operation, null)
-        assert.deepEqual(await readdir(downloads), [])
-        await absentSlots(runtime, seededPointer)
-        await absence(journal)
-        await absence(lama)
-      }
+      const noConsentWrites = () => assertNoConsentWrites(page)
       if (mode === 'review-keyboard' || mode === 'review-repair-keyboard') {
         const { runPackagedRuntimeSetupKeyboard } =
           await import('./packaged-runtime-setup-keyboard.mjs')

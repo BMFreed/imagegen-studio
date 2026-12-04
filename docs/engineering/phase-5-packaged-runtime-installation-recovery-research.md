@@ -216,3 +216,72 @@ helper was unused in these runs and was pinned to the tracked bytes
 before its later workspace-specific fix. The higher sampled peak was
 1,442,402,304 bytes under the 4 GiB zero-swap limit. All 485 focused
 tests passed. The same LaMa and actual host preflight opt-ins were skipped.
+
+## Signed online Setup interrupted during preparation
+
+Studio base `b4078d58`. The current InvokeAI checkout at
+`64ff2c600f04d220e470fdaeec570bd402af42a7` was read again at
+`invokeai/app/services/model_install/install_staging_ledger.py`,
+`model_install_default.py::start` and `_restore_incomplete_installs`,
+`services/model_manager/model_manager_default.py`, `services/invoker.py`
+and `app/api/dependencies.py`. Its startup sweep provides stable admission,
+boot and process-start identity, and retention when ownership is uncertain.
+Invoke Launcher `c267bdb439519216b277a7a8c6ad408b9d79efce` was read at
+`src/main/index.ts`, `src/main/install-manager.ts`, `src/shared/pins.ts`,
+`src/lib/command-runner.ts` and `src/lib/pty-utils.ts`. It runs the selected
+lock with `uv sync --frozen`. Its live PTY cancellation supplies no durable
+proof of exit for a detached installer after the launcher dies. Invoke's
+model installer restores in-process jobs and supplies no equivalent proof
+for Studio's `uv` process group or CPU and CUDA qualification processes.
+
+Run `20261204-online-interruption-r1/interrupt-before-wheel-sync-r2` used a
+qualification AppImage on ext4 under private software-rendered KDE Wayland.
+Before confirmation, the existing signed review caused zero payload requests.
+After confirmation, the ordinary download and assembly owners verified the
+64,140,578-byte bootstrap and 205,669,692-byte LaMa asset, ran managed Python
+inspection and created the venv through the bundled `uv`. The test backend
+synced its cut receipt and terminated only its own Main at entry to the
+exact hash-locked online sync command, before spawning it. The two slot
+markers, claim, `preparing` journal and Python link were present. There was
+no active pointer. The wrapper independently checked Main's boot and start
+identity, abnormal exit and observed process exit.
+
+The next AppImage lifetime used the same profile. Runtime status was
+`needs-repair` and the public preview IPC returned
+`RUNTIME_INSTALL_RECOVERY_REQUIRED`. No new downloads or operation began.
+The journal, claim, markers and venv Python link kept their exact bytes and
+inode identities after restart and after normal physical exit. The first
+run reached the same refusal and failed on the test's internal-message
+expectation. The replay checked the exact UI-safe IPC message from the
+existing mapping. This qualifies preservation and refusal for the tested
+cut. Same-profile recovery and a successful retry after an interruption
+with live wheel sync remain open.
+
+Use the signed schema 2 test package and private launcher from the
+[release runbook](./phase-5-release-acceptance-runbook.md#upstream-wheel-delivery-feasibility).
+Set `IMAGEGEN_LINUX_PACKAGE_RUNTIME_SETUP_CONTROL=interrupt-before-wheel-sync`
+with a fresh case directory of that name under the package run, and hide
+CUDA for this cut. The report, cut receipt, transfer receipt and separate
+physical exit records are under the R2 case. The cut is restricted to that
+owned test package and profile.
+[Backend cut](../../scripts/fixtures/packaged-runtime-setup-backend.ts) · [Native scenario](../../scripts/fixtures/packaged-runtime-setup-controls.mjs) · [Public diagnostics](../../src/main/runtime/runtime-setup-ipc.ts)
+
+Independent review matched the AppImage, 17 native and three package source
+pins, the four live file witnesses and the untraversed Python link. It
+rechecked all 20 recorded process identities and the inactive outer scope.
+The focused fixture-enabled suite passed 416 tests with zero skips, using
+the 17 pinned configuration files, pinned LaMa and real host preflight.
+Typecheck, application build, scoped ESLint and format checks passed.
+The two interruption cases retain snapshots of the four witnesses and their
+assembly logs. Cleanup of their isolated profiles and short scratch paths
+reclaimed 1,258,840,064 allocated bytes.
+
+The current installation journal tracks Main alone. An automatic retry in
+the same profile needs proof that installer and qualification processes
+cannot still use the old slot. In particular, recording a detached process
+only after spawning it leaves a gap if Main stops first. Require a durable
+admission boundary before a process can act and preserve the current
+fail-closed behavior for legacy, unknown or mismatched ownership. Any
+pre-activation retry must also match the previous active pointer exactly.
+The retained slot and Project data remain outside recovery deletion.
+[Controller](../../src/main/runtime/runtime-installation.ts) · [Assembly scope](../../src/main/runtime/offline-runtime-assembly.ts)

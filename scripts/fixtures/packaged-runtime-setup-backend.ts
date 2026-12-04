@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash, createPublicKey } from 'node:crypto'
 import { constants } from 'node:fs'
-import { lstat, open, realpath, statfs } from 'node:fs/promises'
+import { lstat, open, readFile, readlink, realpath, statfs } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -20,9 +20,16 @@ import { InferenceAuxiliaryResources } from '../../src/main/runtime/inference-au
 import { LAMA_OUTPAINT_ARTIFACT } from '../../src/main/runtime/lama-manifest.js'
 import {
   assembleOfflineRuntime,
+  OFFLINE_RUNTIME_INCOMPLETE_MARKER,
+  type OfflineRuntimeCommandRunner,
   runOfflineRuntimeCommand,
 } from '../../src/main/runtime/offline-runtime-assembly.js'
 import { preflightRuntimeHost } from '../../src/main/runtime/runtime-host-preflight.js'
+import {
+  RUNTIME_INSTALLATION_CLAIM,
+  RUNTIME_INSTALLATION_JOURNAL,
+} from '../../src/main/runtime/runtime-installation.js'
+import { runtimeReleaseRequirements } from '../../src/main/runtime/runtime-release.js'
 
 const appVersion = 'qualification-0.1.0'
 const runtimeUrl = 'https://runtime-qualification.example.org/runtime.zip'
@@ -43,6 +50,7 @@ interface BytePin {
 
 interface SetupConfig {
   appVersion: typeof appVersion
+  interruptBeforeWheelSync?: true
   port: number
   postActivationCudaFault: boolean
   repairDataRoot?: string
@@ -102,6 +110,10 @@ export async function createPackagedRuntimeSetupManager(
   const repairFault = config.postActivationCudaFault
     ? createPostActivationCudaFault(roots, uid)
     : undefined
+  if (config.interruptBeforeWheelSync) {
+    assert.match(path.basename(run), /^interrupt-before-wheel-sync(?:-r(?:[2-9]|[1-9]\d+))?$/)
+    assert.equal((await lstat(run)).mode & 0o777, 0o700)
+  }
 
   const readPin = async (pin: BytePin, maxBytes: number) => {
     assertChild(artifacts, pin.path)
@@ -144,7 +156,11 @@ export async function createPackagedRuntimeSetupManager(
     assemble: async (input) => {
       const availableBytesBefore = await availableBytes(roots.runtimeDir)
       try {
-        const prepared = await assembleOfflineRuntime(input)
+        const prepared = await assembleOfflineRuntime(
+          config.interruptBeforeWheelSync
+            ? { ...input, commandRunner: await interruptBeforeWheelSync(input, run, uid) }
+            : input,
+        )
         await repairFault?.captureCandidate(prepared)
         return prepared
       } catch (error) {
@@ -194,6 +210,222 @@ export async function createPackagedRuntimeSetupManager(
     }
   }
   return new RuntimeManager(roots, undefined, repairFault?.start, backend, advisory)
+}
+
+/**
+ * Qualification cut at Studio's preparing claim between the offline venv and online sync. InvokeAI
+ * 64ff2c600f04d220e470fdaeec570bd402af42a7:
+ * invokeai/app/services/model_install/install_staging_ledger.py and model_install_default.py cover
+ * model staging recovery. Startup callers are
+ * invokeai/app/services/model_manager/model_manager_default.py, invokeai/app/services/invoker.py
+ * and invokeai/app/api/dependencies.py. Launcher c267bdb439519216b277a7a8c6ad408b9d79efce:
+ * src/main/install-manager.ts, src/shared/pins.ts and src/main/index.ts cover the frozen uv sync.
+ * Neither supplies Studio's runtime-slot claim or this application interruption point.
+ */
+async function interruptBeforeWheelSync(
+  input: Parameters<typeof assembleOfflineRuntime>[0],
+  run: string,
+  uid: number,
+): Promise<OfflineRuntimeCommandRunner> {
+  const { release, roots, runtimeId, signal } = input
+  assert.equal(release.manifest.schemaVersion, 2)
+  assert.equal(input.allowNetwork, true)
+  assert.ok(signal && !signal.aborted)
+  assert.equal(roots.appDataDir, path.join(run, 'data/imagegen-studio'))
+  assert.ok(runtimeId.startsWith('release-') && uuid.test(runtimeId.slice('release-'.length)))
+  const receiptPath = path.join(run, 'setup-v2-cut.json')
+  await assert.rejects(lstat(receiptPath), { code: 'ENOENT' })
+  const environmentRoot = path.join(roots.environmentsDir, runtimeId)
+  const pythonRoot = path.join(roots.pythonDir, runtimeId)
+  const venvPython = path.join(environmentRoot, 'bin/python')
+  const bootstrap = path.join(environmentRoot, 'bootstrap')
+  const uv = path.join(bootstrap, release.manifest.uv.executable)
+  assert.ok(release.manifest.python.executable.startsWith('python/'))
+  const python = path.join(pythonRoot, release.manifest.python.executable.slice('python/'.length))
+  for (const filename of [uv, python, venvPython, roots.pointerFile, roots.runtimeDir]) {
+    assertChild(run, filename)
+  }
+  const preparationCommands = [
+    { args: ['--version'], executable: uv },
+    { args: ['-I', '-B', '-c'], executable: python },
+    {
+      args: [
+        '--no-config',
+        '--offline',
+        'venv',
+        '--allow-existing',
+        '--no-python-downloads',
+        '--python',
+        python,
+        environmentRoot,
+      ],
+      executable: uv,
+    },
+  ]
+  let completedCommands = 0
+  return async (command) => {
+    assert.strictEqual(command.signal, signal)
+    assert.ok(!signal.aborted)
+    assert.equal(command.cwd, bootstrap)
+    const preparation = preparationCommands[completedCommands]
+    if (preparation) {
+      assert.equal(command.stdin, undefined)
+      assert.equal(command.environment.UV_OFFLINE, '1')
+      assert.equal(command.executable, preparation.executable)
+      if (preparation.executable === python) {
+        assert.deepEqual(command.args.slice(0, 3), preparation.args)
+        assert.ok(command.args.length === 4 && command.args[3].length > 0)
+      } else {
+        assert.deepEqual(command.args, preparation.args)
+      }
+      const result = await runOfflineRuntimeCommand(command)
+      // The assembler applies its ordinary exit and failure handling before the next command.
+      completedCommands += 1
+      return result
+    }
+
+    assert.equal(command.stdin, runtimeReleaseRequirements(release.manifest))
+    assert.equal(command.environment.UV_OFFLINE, '0')
+    assert.equal(command.executable, uv)
+    assert.deepEqual(command.args, [
+      '--no-config',
+      'pip',
+      'sync',
+      '--no-index',
+      '--no-build',
+      '--require-hashes',
+      '--link-mode',
+      'copy',
+      '--find-links',
+      path.join(bootstrap, 'wheels'),
+      '--python',
+      venvPython,
+      '-',
+    ])
+
+    const marker = { releaseId: release.manifest.releaseId, runtimeId, schemaVersion: 1 }
+    const [journal, claim, environmentMarker, pythonMarker] = await Promise.all([
+      cutJsonWitness(path.join(roots.runtimeDir, RUNTIME_INSTALLATION_JOURNAL), uid),
+      cutJsonWitness(path.join(roots.runtimeDir, RUNTIME_INSTALLATION_CLAIM), uid),
+      cutJsonWitness(path.join(environmentRoot, OFFLINE_RUNTIME_INCOMPLETE_MARKER), uid),
+      cutJsonWitness(path.join(pythonRoot, OFFLINE_RUNTIME_INCOMPLETE_MARKER), uid),
+    ])
+    const [bootIdBytes, procStat] = await Promise.all([
+      readFile('/proc/sys/kernel/random/boot_id', 'ascii'),
+      readFile('/proc/self/stat', 'ascii'),
+    ])
+    const bootId = bootIdBytes.trim()
+    const startTicks = procStat
+      .slice(procStat.lastIndexOf(')') + 1)
+      .trim()
+      .split(/\s+/)[19]
+    assert.match(bootId, uuid)
+    assert.match(startTicks, /^\d+$/)
+    const owner = { bootId, pid: process.pid, startTicks }
+    const { attemptId } = claim.value
+    assert.ok(typeof attemptId === 'string' && uuid.test(attemptId))
+    assert.deepEqual(claim.value, { attemptId, owner, schemaVersion: 1 })
+    assert.deepEqual(journal.value, {
+      ...claim.value,
+      candidatePointer: null,
+      mode: 'install',
+      phase: 'preparing',
+      prepared: null,
+      previousPointer: null,
+    })
+    assert.deepEqual(environmentMarker.value, marker)
+    assert.deepEqual(pythonMarker.value, marker)
+
+    assert.equal(await realpath(path.dirname(venvPython)), path.dirname(venvPython))
+    const link = await lstat(venvPython, { bigint: true })
+    assert.ok(link.isSymbolicLink() && link.uid === BigInt(uid) && link.nlink === 1n)
+    const target = await readlink(venvPython)
+    const resolvedPath = await realpath(venvPython)
+    assertChild(pythonRoot, resolvedPath)
+    assert.equal(resolvedPath, await realpath(python))
+    const interpreter = await lstat(resolvedPath)
+    assert.ok(interpreter.isFile() && interpreter.uid === uid && (interpreter.mode & 0o111) !== 0)
+    const linkAfter = await lstat(venvPython, { bigint: true })
+    assert.deepEqual(
+      [linkAfter.dev, linkAfter.ino, linkAfter.ctimeNs],
+      [link.dev, link.ino, link.ctimeNs],
+    )
+    await assert.rejects(lstat(roots.pointerFile), { code: 'ENOENT' })
+    assert.ok(!signal.aborted)
+    const receipt = {
+      attemptId,
+      claim: claim.witness,
+      environmentMarker: environmentMarker.witness,
+      journal: journal.witness,
+      owner,
+      phase: 'preparing',
+      pid: process.pid,
+      pointerAbsent: true,
+      pointerPath: roots.pointerFile,
+      pythonMarker: pythonMarker.witness,
+      pythonSymlink: {
+        device: String(link.dev),
+        inode: String(link.ino),
+        mode: Number(link.mode),
+        path: venvPython,
+        resolvedPath,
+        target,
+      },
+      releaseId: marker.releaseId,
+      runtimeId,
+      schemaVersion: 1,
+      wheelSyncStarted: false,
+    }
+    const directory = await open(
+      run,
+      constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+    )
+    try {
+      const current = await lstat(run, { bigint: true })
+      const opened = await directory.stat({ bigint: true })
+      assert.equal(await realpath(run), run)
+      assert.ok(
+        opened.isDirectory() && opened.uid === BigInt(uid) && (opened.mode & 0o777n) === 0o700n,
+      )
+      assert.deepEqual([opened.dev, opened.ino], [current.dev, current.ino])
+      const file = await open(receiptPath, 'wx', 0o600)
+      try {
+        await file.writeFile(`${JSON.stringify(receipt)}\n`)
+        await file.sync()
+      } finally {
+        await file.close()
+      }
+      await directory.sync()
+    } finally {
+      await directory.close()
+    }
+    process.kill(process.pid, 'SIGKILL')
+    return await new Promise<never>(() => {})
+  }
+}
+
+async function cutJsonWitness(filename: string, uid: number) {
+  const before = await lstat(filename, { bigint: true })
+  assert.ok(before.isFile() && before.nlink === 1n)
+  const bytes = await pinnedBytes(filename, uid, 16 * 1024)
+  const after = await lstat(filename, { bigint: true })
+  assert.deepEqual(
+    [before.dev, before.ino, before.size, before.ctimeNs],
+    [after.dev, after.ino, after.size, after.ctimeNs],
+  )
+  const value: unknown = JSON.parse(bytes.toString('utf8'))
+  assertRecord(value)
+  return {
+    value,
+    witness: {
+      device: String(before.dev),
+      inode: String(before.ino),
+      mode: Number(before.mode),
+      path: filename,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+      sizeBytes: bytes.length,
+    },
+  }
 }
 
 /** Reuse the actual client; mask CUDA solely for the published candidate on its second check. */
@@ -380,6 +612,7 @@ function readConfig(bytes: Buffer): SetupConfig {
     Object.keys(value).every((key) =>
       [
         'appVersion',
+        'interruptBeforeWheelSync',
         'port',
         'postActivationCudaFault',
         'repairDataRoot',
@@ -404,6 +637,13 @@ function readConfig(bytes: Buffer): SetupConfig {
   )
   assert.ok(!(value.unsupportedDriverProbe === true && value.postActivationCudaFault === true))
   assert.ok(
+    value.interruptBeforeWheelSync === undefined ||
+      (value.interruptBeforeWheelSync === true &&
+        value.repairDataRoot === undefined &&
+        value.unsupportedDriverProbe !== true &&
+        value.postActivationCudaFault !== true),
+  )
+  assert.ok(
     value.repairDataRoot === undefined ||
       (typeof value.repairDataRoot === 'string' &&
         value.unsupportedDriverProbe !== true &&
@@ -411,6 +651,7 @@ function readConfig(bytes: Buffer): SetupConfig {
   )
   return {
     appVersion,
+    interruptBeforeWheelSync: value.interruptBeforeWheelSync,
     port,
     postActivationCudaFault: value.postActivationCudaFault === true,
     repairDataRoot: value.repairDataRoot,
