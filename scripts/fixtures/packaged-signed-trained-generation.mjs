@@ -15,9 +15,12 @@ import {
   assertFrozen,
   assertPortableConfiguration,
   assertWorkerExited,
+  cancelTrainedSource,
   createAndAuthor,
   expectCatalog,
   inspectArchive,
+  queueSourceControl,
+  readRetryInput,
   retainGeneration,
   runningWorker,
   setInput,
@@ -131,19 +134,21 @@ async function runJob({
   projectFile,
   prior,
   historicalRow,
+  canceledBefore,
+  outputControl = trained.outputControl ?? control,
+  snapshot = () => snapshotDatabase(trained.databasePath),
   root,
   bindWorker,
   evidenceName = `trained-${state.version === '0.2.0' ? 'b' : 'c'}-generation`,
 }) {
   const { page } = state
-  const { fixture, databasePath } = trained
+  const { fixture } = trained
   const { project, tab } = requested
-  await expect(page.locator('input[aria-label="Images per click"]')).toHaveValue('1')
-  assert.ok(!(historicalRow && prior))
-  const priorRow = prior?.row ?? historicalRow
+  assert.ok([prior, historicalRow, canceledBefore].filter(Boolean).length <= 1)
+  const priorRow = prior?.row ?? historicalRow ?? canceledBefore?.source
   const priorRows = priorRow ? [priorRow] : []
   const priorReceipts = prior ? [prior.receipt] : []
-  const initial = snapshotDatabase(databasePath).tables
+  const initial = snapshot().tables
   assert.deepEqual(initial.generation_queue_item.rows, priorRows)
   assert.deepEqual(initial.generation_candidate_receipt.rows, priorReceipts)
   const initialResults = await call(page, 'projects', 'listGenerationResults', project.id)
@@ -157,9 +162,21 @@ async function runJob({
       globalThis.signedQualificationProgress.push(event),
     )
   })
-  const generate = page.getByRole('button', { name: 'Generate', exact: true })
-  await expect(generate).toBeEnabled({ timeout: 120_000 })
-  await generate.click()
+  let queueManager
+  if (canceledBefore) {
+    const { manager, row: source } = queueSourceControl(page, priorRow.id)
+    await page.getByRole('button', { name: 'Open Queue Manager', exact: true }).click()
+    await expect(source).toHaveAttribute('data-status', 'canceled')
+    const retry = source.getByRole('button', { name: 'Retry job', exact: true })
+    await expect(retry).toBeEnabled({ timeout: 90_000 })
+    await retry.click()
+    queueManager = manager
+  } else {
+    await expect(page.locator('input[aria-label="Images per click"]')).toHaveValue('1')
+    const generate = page.getByRole('button', { name: 'Generate', exact: true })
+    await expect(generate).toBeEnabled({ timeout: 120_000 })
+    await generate.click()
+  }
 
   let row
   let worker
@@ -168,21 +185,40 @@ async function runJob({
   await expect
     .poll(
       async () => {
-        const rows = snapshotDatabase(databasePath).tables.generation_queue_item.rows
-        assert.deepEqual(
-          rows.filter((item) => item.id === priorRow?.id),
-          priorRows,
-        )
+        const rows = snapshot().tables.generation_queue_item.rows
         const newRows = rows.filter((item) => item.id !== priorRow?.id)
-        assert.ok(newRows.length <= 1, 'Generate must admit exactly one new job.')
+        const source = rows.find((item) => item.id === priorRow?.id)
+        const consumedSource =
+          canceledBefore && newRows.length > 0
+            ? {
+                ...priorRow,
+                status_sequence: priorRow.status_sequence + 1,
+                updated_at: source?.updated_at,
+              }
+            : priorRow
+        assert.deepEqual(source, consumedSource)
+        assert.ok(newRows.length <= 1, 'The public action must admit exactly one new job.')
         row = newRows[0]
         if (!row) {
+          if (queueManager) {
+            const notices = await queueManager
+              .locator('.manager-feedback .n-alert--error-type')
+              .allTextContents()
+            const { error } = await call(page, 'projects', 'getGenerationState', project.id)
+            assert.ok(!error && notices.length === 0, JSON.stringify({ error, notices }))
+          }
           const error = page
             .locator('.project-notices .n-alert')
             .filter({ hasText: 'Project action failed' })
           if (await error.isVisible())
             throw new Error(`Packaged Generate was refused: ${await error.innerText()}`)
           return 'awaiting-admission'
+        }
+        if (queueManager) {
+          await queueManager
+            .getByRole('button', { name: 'Close Queue Manager', exact: true })
+            .click()
+          queueManager = undefined
         }
         if (row.status === 'pending') return row.status
         if (row.status !== 'running') return row.status
@@ -219,6 +255,17 @@ async function runJob({
   assert.equal(results.candidates.length, 1)
   const [candidate] = results.candidates
   const frozen = assertFrozen(row, requested, fixture, projectFile)
+  if (canceledBefore) {
+    assert.equal(row.frozen_payload_json, priorRow.frozen_payload_json)
+    assert.notEqual(row.id, priorRow.id)
+    assert.notEqual(row.batch_id, priorRow.batch_id)
+    assert.notEqual(row.staging_session_id, priorRow.staging_session_id)
+    assert.notDeepEqual(
+      [worker.pid, worker.startTicks],
+      [canceledBefore.worker.pid, canceledBefore.worker.startTicks],
+    )
+    assert.deepEqual((await readRetryInput(fixture.appData, row)).target, canceledBefore.target)
+  }
   if (prior) {
     assert.notEqual(row.id, prior.row.id)
     assert.notEqual(row.staging_session_id, prior.row.staging_session_id)
@@ -228,7 +275,7 @@ async function runJob({
       [prior.worker.pid, prior.worker.startTicks],
     )
   }
-  const receipts = snapshotDatabase(databasePath).tables.generation_candidate_receipt.rows
+  const receipts = snapshot().tables.generation_candidate_receipt.rows
   assert.deepEqual(
     receipts.filter((item) => item.queue_item_id === priorRow?.id),
     priorReceipts,
@@ -247,7 +294,7 @@ async function runJob({
     dataRoot: fixture.appData,
   })
   assert.equal(frozen.context.target.sha256, control.targetSha256)
-  assert.equal(receipt.image_sha256, (trained.outputControl ?? control).outputSha256)
+  if (outputControl) assert.equal(receipt.image_sha256, outputControl.outputSha256)
   if (prior) {
     // The same saved Project, draft, installed runtime and catalog survive the relaunch.
     const { originRequestId, ...execution } = frozen
@@ -280,11 +327,17 @@ async function runJob({
   return { row, candidate, receipt, progress, worker, gpuSamples, evidence }
 }
 
-async function createSavedProject(state, trained, root, savedName) {
+async function createSavedProject(
+  state,
+  trained,
+  root,
+  savedName,
+  { title, existingProjectCount = 1 } = {},
+) {
   const { page } = state
   const { fixture } = trained
   await page.getByRole('button', { name: 'Open Home', exact: true }).click()
-  const requested = await createAndAuthor(page, fixture, root, 1)
+  const requested = await createAndAuthor(page, fixture, root, existingProjectCount, title)
   const { project } = requested
   requested.tab = await saveProject(page, project, requested.tab.documentRevision)
   const projectRows = snapshotDatabase(trained.databasePath).tables.project_index.rows
@@ -389,6 +442,206 @@ export async function runSignedTrainedAfter({
   })
 }
 
+// InvokeAI 64ff2c600f04d220e470fdaeec570bd402af42a7
+// invokeai/app/services/session_queue/session_queue_default.py (cancel_queue_item, retry_items_by_id)
+// invokeai/app/api/routers/session_queue.py and
+// invokeai/app/services/session_processor/session_processor_default.py (callers)
+export async function runSignedTrainedCanceledBefore({ state, trained, root, bindWorker }) {
+  const { page } = state
+  const { fixture, databasePath } = trained
+  const status = await verifyEntry(state, fixture)
+  const existingProjects = await call(page, 'projects', 'list')
+  const authored = await createSavedProject(state, trained, root, 'trained-retry-authored.igs', {
+    title: 'Packaged signed frozen Retry',
+    existingProjectCount: existingProjects.length,
+  })
+  const { requested, projectFile } = authored
+  const { project } = requested
+  const allTables = snapshotDatabase(databasePath).tables
+  const priorHistory = outsideRetryProject(allTables, project.id)
+  const snapshot = () => snapshotRetryProject(databasePath, project.id, priorHistory)
+  assert.deepEqual(snapshot().tables.generation_queue_item.rows, [])
+  assert.deepEqual(snapshot().tables.generation_candidate_receipt.rows, [])
+  await expect(page.locator('input[aria-label="Images per click"]')).toHaveValue('1')
+  const generate = page.getByRole('button', { name: 'Generate', exact: true })
+  await expect(generate).toBeEnabled({ timeout: 120_000 })
+  await generate.click()
+  let admitted
+  await expect
+    .poll(
+      () => {
+        const rows = snapshot().tables.generation_queue_item.rows
+        assert.ok(rows.length <= 1)
+        admitted = rows[0]
+        return Boolean(admitted)
+      },
+      { timeout: 90_000, intervals: [100, 250, 500] },
+    )
+    .toBe(true)
+  assert.ok(['pending', 'running'].includes(admitted.status), JSON.stringify(admitted))
+  const canceled = await cancelTrainedSource({
+    first: { ...state, mainPid: state.pid },
+    trained,
+    snapshot,
+    admitted,
+    root,
+    project,
+    bindWorker: () => bindWorker(state),
+  })
+  const frozen = assertFrozen(canceled.source, requested, fixture, projectFile)
+  assert.equal(sha256(canceled.target), control.targetSha256)
+  assert.equal(frozen.context.target.sha256, control.targetSha256)
+  assert.deepEqual(await packageWitness(projectFile), authored.saved.original)
+  const unchanged = await readTab(page, project.id)
+  assert.equal(unchanged.documentRevision, requested.tab.documentRevision)
+  assert.equal(unchanged.dirty, false)
+  assert.deepEqual(unchanged.layers, [])
+
+  // Persist a deliberately different live seed before replacing the AppImage.
+  await setInput(page, 'Generation seed', 23)
+  await expect
+    .poll(async () => (await readTab(page, project.id)).generationDraft.seed)
+    .toEqual({ policy: 'fixed', value: 23 })
+  const modified = await readTab(page, project.id)
+  assert.equal(modified.dirty, true)
+  const savedTab = await saveProject(page, project, modified.documentRevision)
+  const saved = await retainPackage(projectFile, path.join(root, 'trained-after-b-save.igs'))
+  assert.notEqual(saved.original.sha256, authored.saved.original.sha256)
+  const { project: onDisk } = await readIgsPackage(saved.copy.path)
+  assert.equal(onDisk.documentId, requested.tab.documentId)
+  assert.equal(onDisk.documentRevision, savedTab.documentRevision)
+  assert.deepEqual(onDisk.generationDraft.seed, { policy: 'fixed', value: 23 })
+  assert.deepEqual(onDisk.layers, [])
+  await projectTab(page, project)
+    .getByRole('button', { name: `Close ${project.title}`, exact: true })
+    .click()
+  await expect(projectTab(page, project)).toBeHidden()
+  const inputs = await readRetryInput(fixture.appData, canceled.source)
+  assert.deepEqual(inputs.target, canceled.target)
+  const tables = snapshot().tables
+  assert.deepEqual(tables.generation_queue_item.rows, [canceled.source])
+  assert.deepEqual(tables.generation_candidate_receipt.rows, [])
+  assert.deepEqual(await packageWitness(projectFile), saved.original)
+  return {
+    row: canceled.source,
+    worker: canceled.worker,
+    transition: canceled.transition,
+    authoredPackage: authored.saved,
+    status,
+    requested,
+    projectId: project.id,
+    projectFile,
+    saved,
+    savedTab,
+    priorHistory,
+    releaseVersion: state.version,
+  }
+}
+
+export async function runSignedTrainedRetryAfter({
+  state,
+  trained,
+  root,
+  before,
+  bindWorker,
+  otherProjectTitle,
+  outputControl = null,
+}) {
+  const { page } = state
+  const { fixture, databasePath } = trained
+  const { requested, projectFile } = before
+  const { project } = requested
+  assert.notEqual(state.version, before.releaseVersion)
+  const status = await verifyEntry(state, fixture)
+  assert.deepEqual(status, before.status)
+  assert.deepEqual(await packageWitness(projectFile), before.saved.original)
+  const tab = await openFromHome(page, project)
+  assert.equal(tab.documentId, before.savedTab.documentId)
+  assert.equal(tab.documentRevision, before.savedTab.documentRevision)
+  assert.equal(tab.dirty, false)
+  assert.deepEqual(tab.layers, [])
+  assert.deepEqual(tab.generationDraft, before.savedTab.generationDraft)
+  assert.deepEqual(tab.generationDraft.seed, { policy: 'fixed', value: 23 })
+  assert.equal(before.row.status, 'canceled')
+  const snapshot = () => snapshotRetryProject(databasePath, project.id, before.priorHistory)
+  const retained = await readRetryInput(fixture.appData, before.row)
+  assert.deepEqual(retained.target, await readFile(path.join(root, 'canceled-target.png')))
+  assert.deepEqual(
+    retained.manifest,
+    await readFile(path.join(root, 'canceled-target-manifest.json')),
+  )
+  assert.equal(
+    before.row.frozen_payload_json,
+    await readFile(path.join(root, 'canceled-frozen-payload.json'), 'utf8'),
+  )
+
+  const job = await runJob({
+    state,
+    trained,
+    requested,
+    projectFile,
+    canceledBefore: { source: before.row, worker: before.worker, target: retained.target },
+    root,
+    bindWorker,
+    evidenceName: 'trained-after-signed-retry',
+    outputControl,
+    snapshot,
+  })
+  const accepted = await acceptAndReopen({
+    state,
+    trained,
+    root,
+    requested,
+    projectFile,
+    initialPackage: before.saved.original,
+    savedName: 'trained-after-c-save.igs',
+    status,
+    job,
+    otherProjectTitle,
+    liveDraft: tab.generationDraft,
+    outputControl,
+  })
+  const { tables } = snapshot()
+  const [acceptedIndex, ...others] = tables.project_accepted_result_index.rows
+  assert.equal(others.length, 0)
+  assert.ok(acceptedIndex)
+  assert.equal(acceptedIndex.document_revision, accepted.reopenedRevision)
+  assert.equal(acceptedIndex.model_file_sha256, fixture.model.ref.fileSha256)
+  return { ...accepted, acceptedIndex, releaseVersion: state.version }
+}
+
+const retryHistoryTables = [
+  'generation_queue_item',
+  'generation_candidate_receipt',
+  'generation_staging_discarded_session',
+  'project_accepted_result_index',
+]
+
+function outsideRetryProject(tables, projectId) {
+  return Object.fromEntries(
+    retryHistoryTables.map((name) => [
+      name,
+      tables[name].rows.filter(({ local_project_key: key }) => key !== projectId),
+    ]),
+  )
+}
+
+function snapshotRetryProject(databasePath, projectId, priorHistory) {
+  const { tables } = snapshotDatabase(databasePath)
+  assert.deepEqual(outsideRetryProject(tables, projectId), priorHistory)
+  return {
+    tables: Object.fromEntries(
+      retryHistoryTables.map((name) => [
+        name,
+        {
+          ...tables[name],
+          rows: tables[name].rows.filter(({ local_project_key: key }) => key === projectId),
+        },
+      ]),
+    ),
+  }
+}
+
 export async function runRepairedTrainedGeneration({
   state,
   trained,
@@ -458,6 +711,8 @@ async function acceptAndReopen({
   status,
   job,
   otherProjectTitle,
+  liveDraft = requested.tab.generationDraft,
+  outputControl = trained.outputControl ?? control,
 }) {
   const { page } = state
   const { fixture } = trained
@@ -486,7 +741,7 @@ async function acceptAndReopen({
     )
     .toEqual([])
   const savedTab = await saveProject(page, project, accepted.documentRevision)
-  assert.deepEqual(savedTab.generationDraft, tab.generationDraft)
+  assert.deepEqual(savedTab.generationDraft, liveDraft)
   const saved = await retainPackage(projectFile, path.join(root, savedName))
   assert.notEqual(saved.original.sha256, initialPackage.sha256)
   const { stdout } = await execute(
@@ -505,8 +760,8 @@ async function acceptAndReopen({
   )
   const { manifest, project: stored, ...images } = JSON.parse(stdout)
   assert.equal(images.outputSha256, job.receipt.image_sha256)
-  const outputControl = trained.outputControl ?? control
-  assert.equal(images.outputPixelSha256, outputControl.outputPixelSha256)
+  assert.notEqual(images.outputPixelSha256, images.sourcePixelSha256)
+  if (outputControl) assert.equal(images.outputPixelSha256, outputControl.outputPixelSha256)
   assert.equal(stored.documentRevision, savedTab.documentRevision)
   assert.equal(stored.documentId, tab.documentId)
   assert.equal(stored.lastActualSeedSnapshot, 0)
@@ -519,7 +774,7 @@ async function acceptAndReopen({
   assert.equal(provenance.layerSourceContext.sourceTargetSha256, control.targetSha256)
   assert.equal(provenance.executionResultContext.queueItemId, job.row.id)
   assert.equal(provenance.executionResultContext.candidateId, job.candidate.candidateId)
-  assert.equal(provenance.executionResultContext.output.sha256, outputControl.outputSha256)
+  assert.equal(provenance.executionResultContext.output.sha256, images.outputSha256)
   assert.equal(manifest.preview.status, 'rendered')
 
   await projectTab(page, project)
@@ -527,11 +782,13 @@ async function acceptAndReopen({
     .click()
   await expect(projectTab(page, project)).toBeHidden()
   // Close removes the tab before the asynchronous Home list refresh releases the action.
-  await expect(
-    page
-      .getByRole('tab', { name: otherProjectTitle, exact: true })
-      .getByRole('button', { name: `Close ${otherProjectTitle}`, exact: true }),
-  ).toBeEnabled({ timeout: 60_000 })
+  if (otherProjectTitle) {
+    await expect(
+      page
+        .getByRole('tab', { name: otherProjectTitle, exact: true })
+        .getByRole('button', { name: `Close ${otherProjectTitle}`, exact: true }),
+    ).toBeEnabled({ timeout: 60_000 })
+  }
   const reopened = await openFromHome(page, project)
   assert.equal(reopened.dirty, false)
   assert.equal(reopened.documentId, tab.documentId)
@@ -552,6 +809,8 @@ async function acceptAndReopen({
     status,
     projectId: project.id,
     projectFile,
+    documentId: tab.documentId,
+    layerId: layer.id,
     saved,
     images,
     provenance,

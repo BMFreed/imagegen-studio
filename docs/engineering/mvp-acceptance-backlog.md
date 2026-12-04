@@ -690,7 +690,12 @@ collect when the production delivery inputs and test hosts are available.
       actual post-upgrade generation with the installed worker and models.
       Local packaged online Setup and Repair passed on the reference RTX 4080.
       The same repaired slot generated and reopened one accepted NoobAI EPS
-      result. The packaged pre-wheel-sync cut passed an explicit Setup retry in
+      result. An ordinary local test-signed AppImage update reused that slot.
+      The successor ran frozen Retry with the original seed and target, then
+      reopened the explicitly accepted Raster and its provenance after a cold
+      start. The earlier saved Project and queue history were preserved.
+      [Native signed update and frozen Retry](./phase-5-signed-appimage-cuda-research.md#frozen-retry-on-the-online-installed-runtime)
+      The packaged pre-wheel-sync cut passed an explicit Setup retry in
       the same clean profile after verified exit. A legacy attempt without
       process ownership evidence still refuses. A real in-flight PyPI wheel
       sync survived the Main cut. The reopened AppImage refused Repair while

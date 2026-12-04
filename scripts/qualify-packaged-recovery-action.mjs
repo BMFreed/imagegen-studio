@@ -37,6 +37,7 @@ assert.ok(
       (rest.length === 1 &&
         [
           '--install-next',
+          '--online-frozen-retry',
           '--kde-interrupt-download',
           '--kde-install-next',
           '--kde-interrupted-install-next',
@@ -62,7 +63,8 @@ const kdeLateStage = rest[0] === '--kde-late-stage'
 const kdeInterruptedInstallNext = rest[0] === '--kde-interrupted-install-next'
 const kdeInstallNext =
   rest[0] === '--kde-install-next' || kdeRecoverNext || kdeInterruptedInstallNext
-const installNext = rest[0] === '--install-next' || kdeInstallNext
+const onlineFrozenRetry = rest[0] === '--online-frozen-retry'
+const installNext = rest[0] === '--install-next' || onlineFrozenRetry || kdeInstallNext
 const afterReplace = rest[0] === '--kde-save-after-replace'
 const kdeInterruptDownload = rest[0] === '--kde-interrupt-download'
 const kdeRetireMixed = rest[0] === '--kde-retire-mixed-current'
@@ -139,6 +141,7 @@ const releaseVersions = kdeSaveCurrentOffline ? ['0.1.0'] : ['0.1.0', '0.2.0']
 if (!kdeSave || kdeInstallNext) releaseVersions.push('0.3.0')
 if (kdeRecoverNext) releaseVersions.push('0.4.0')
 assert.deepEqual(Object.keys(manifest.releases).sort(), releaseVersions)
+if (onlineFrozenRetry) assert.ok(sourceBuilds && trainedOutputControl === undefined)
 const releases = releaseVersions.map((version) => {
   const release = manifest.releases[version]
   assert.equal(path.dirname(release.filename), path.join(root, 'build', version))
@@ -230,6 +233,34 @@ async function readScopeIdentity(group) {
   return { device: String(entry.dev), inode: String(entry.ino) }
 }
 
+async function readInstalledScope(ownerPid, trained) {
+  const owner = await proc(ownerPid)
+  const self = await proc(process.pid)
+  assert.match(self.group, /^\/[^\n]+\/igs-[\w-]+\.service$/)
+  assert.equal(path.posix.normalize(self.group), self.group)
+  assert.equal(owner.group, self.group)
+  const scope = path.join('/sys/fs/cgroup', self.group)
+  const memoryLimit = (trained ? 12n : 4n) * 1024n ** 3n
+  assert.equal(BigInt(await fs.readFile(path.join(scope, 'memory.max'), 'utf8')), memoryLimit)
+  assert.equal((await fs.readFile(path.join(scope, 'memory.swap.max'), 'utf8')).trim(), '0')
+  const x11Pid = Number(process.env.IMAGEGEN_CHOOSER_X11_PID)
+  assert.ok(Number.isSafeInteger(x11Pid) && x11Pid > 1)
+  assert.match(process.env.DISPLAY, /^:\d+$/)
+  assert.equal(process.env.WAYLAND_DISPLAY, undefined)
+  assert.equal(process.env.XDG_SESSION_TYPE, 'x11')
+  assert.equal((await proc(x11Pid)).group, self.group)
+  assert.equal(path.basename(await fs.readlink(`/proc/${x11Pid}/exe`)), 'Xvfb')
+  const xauthority = process.env.XAUTHORITY
+  assert.ok(xauthority && (await fs.realpath(xauthority)) === xauthority)
+  const authorization = await fs.lstat(xauthority)
+  assert.ok(
+    authorization.isFile() &&
+      authorization.uid === process.geteuid() &&
+      (authorization.mode & 0o077) === 0,
+  )
+  return { owner, scopeIdentity: await readScopeIdentity(self.group) }
+}
+
 async function readInstalledRuntime() {
   const filename = path.join(root, 'installed-runtime-fixture.json')
   try {
@@ -306,31 +337,6 @@ async function readInstalledRuntime() {
     path.join(path.dirname(fixture.appData), '.packaged-upgrade-qualification/owner.json'),
   )
   assert.deepEqual(claim, { appData: fixture.appData, pid: fixture.ownerPid, run: fixture.run })
-  const owner = await proc(fixture.ownerPid)
-  const self = await proc(process.pid)
-  assert.match(self.group, /^\/[^\n]+\/igs-[\w-]+\.service$/)
-  assert.equal(path.posix.normalize(self.group), self.group)
-  assert.equal(owner.group, self.group)
-  const scope = path.join('/sys/fs/cgroup', self.group)
-  const memoryLimit = (trained ? 12n : 4n) * 1024n ** 3n
-  assert.equal(BigInt(await fs.readFile(path.join(scope, 'memory.max'), 'utf8')), memoryLimit)
-  assert.equal((await fs.readFile(path.join(scope, 'memory.swap.max'), 'utf8')).trim(), '0')
-  const x11Pid = Number(process.env.IMAGEGEN_CHOOSER_X11_PID)
-  assert.ok(Number.isSafeInteger(x11Pid) && x11Pid > 1)
-  assert.match(process.env.DISPLAY, /^:\d+$/)
-  assert.equal(process.env.WAYLAND_DISPLAY, undefined)
-  assert.equal(process.env.XDG_SESSION_TYPE, 'x11')
-  assert.equal((await proc(x11Pid)).group, self.group)
-  assert.equal(path.basename(await fs.readlink(`/proc/${x11Pid}/exe`)), 'Xvfb')
-  const xauthority = process.env.XAUTHORITY
-  assert.ok(xauthority && (await fs.realpath(xauthority)) === xauthority)
-  const authorization = await fs.lstat(xauthority)
-  assert.ok(
-    authorization.isFile() &&
-      authorization.uid === process.geteuid() &&
-      (authorization.mode & 0o077) === 0,
-  )
-
   const baseline = fixture.baselineProject
   assert.equal(
     baseline.path,
@@ -342,13 +348,79 @@ async function readInstalledRuntime() {
   return {
     ...fixture,
     trained,
-    owner,
-    scopeIdentity: await readScopeIdentity(self.group),
+    ...(await readInstalledScope(fixture.ownerPid, trained)),
     baselineWitness,
   }
 }
 
-const installedRuntime = await readInstalledRuntime()
+async function readOnlineRuntime() {
+  const fixture = await readOwnedRecord(path.join(root, 'online-profile.json'))
+  assert.equal(fixture.schemaVersion, 1)
+  const { appData, trained, runtimeId, baselineProject, setupReport, escrow } = fixture
+  const setup = path.join(
+    path.dirname(outputRoot),
+    'packaged-runtime-setup/20261204-online-interruption-r1/success-r2',
+  )
+  assert.equal(setupReport.path, path.join(setup, 'report.json'))
+  assert.equal(appData, path.join(setup, 'data/imagegen-studio'))
+  assert.equal(await fs.realpath(appData), appData)
+  const appDataStat = await fs.lstat(appData, { bigint: true })
+  assert.ok(appDataStat.isDirectory() && appDataStat.uid === BigInt(process.geteuid()))
+  assert.equal(escrow.run, run)
+  assert.equal(
+    escrow.claim,
+    path.join(path.dirname(appData), '.packaged-upgrade-qualification/owner.json'),
+  )
+  assert.equal(escrow.transaction, path.join(root, 'online-escrow-transaction.json'))
+  assert.deepEqual(escrow.appDataIdentity, {
+    device: String(appDataStat.dev),
+    inode: String(appDataStat.ino),
+  })
+  const claim = await readOwnedRecord(escrow.claim)
+  const transaction = await readOwnedRecord(escrow.transaction, 64 * 1024)
+  assert.equal(transaction.schemaVersion, 1)
+  assert.equal(transaction.phase, 'active')
+  assert.equal(transaction.run, run)
+  assert.equal(transaction.appData, appData)
+  assert.deepEqual(transaction.appDataIdentity, escrow.appDataIdentity)
+  assert.equal(transaction.owner.pid, process.ppid)
+  assert.deepEqual(await proc(process.ppid), transaction.owner)
+  assert.deepEqual(claim, { schemaVersion: 1, run, appData, owner: transaction.owner })
+  assert.equal((await fs.stat('/usr/bin')).uid, 0)
+  assert.equal((await fs.stat('/usr/bin/flock')).uid, 0)
+  const receiptWitness = await fileWitness(setupReport.path)
+  assert.equal(receiptWitness.sizeBytes, setupReport.sizeBytes)
+  assert.equal(receiptWitness.sha256, setupReport.sha256)
+  const receipt = JSON.parse(await fs.readFile(setupReport.path, 'utf8'))
+  assert.equal(receipt.outcome, 'PASS')
+  assert.equal(receipt.appData, appData)
+  assert.equal(receipt.runtimeSetup.repair.pointer.runtimeId, runtimeId)
+  assert.match(runtimeId, /^release-[0-9a-f-]{36}$/)
+  assert.equal(trained.fixture.appData, appData)
+  assert.equal(trained.fixture.runtimeId, runtimeId)
+  assert.equal(trained.databasePath, path.join(appData, 'database/app.sqlite'))
+  assert.equal(trained.python, path.join(appData, 'runtime/environments', runtimeId, 'bin/python'))
+  assert.equal(
+    trained.pythonPath,
+    path.join(appData, 'runtime/python', runtimeId, 'bin/python3.12'),
+  )
+  assert.equal(await fs.realpath(trained.python), trained.pythonPath)
+  assert.equal(path.dirname(baselineProject.path), path.join(appData, 'workspaces/Uncategorized'))
+  const baselineWitness = await fileWitness(baselineProject.path)
+  assert.equal(baselineWitness.sizeBytes, baselineProject.sizeBytes)
+  assert.equal(baselineWitness.sha256, baselineProject.sha256)
+  const scope = await readInstalledScope(process.pid, trained)
+  const { pid, start } = scope.owner
+  await fs.writeFile(path.join(root, 'online-owner.json'), JSON.stringify({ pid, start }), {
+    flag: 'wx',
+    mode: 0o600,
+  })
+  return { ...fixture, baselineWitness, ...scope }
+}
+
+const installedRuntime = onlineFrozenRetry
+  ? await readOnlineRuntime()
+  : await readInstalledRuntime()
 assert.ok(!kdeSave || !installedRuntime)
 const kdeUpdateScope = kdeInstallNext ? (await proc(process.pid)).group : null
 const trained = trainedOutputControl
@@ -457,7 +529,7 @@ async function inspectInstalledProject(filename) {
 }
 
 let installedProject
-if (installedRuntime) {
+if (installedRuntime && !onlineFrozenRetry) {
   await fs.mkdir(path.dirname(workspace), { mode: 0o700 })
   await fs.mkdir(workspace, { mode: 0o700 })
   assert.equal(await fs.realpath(workspace), workspace)
@@ -478,7 +550,10 @@ predecessor.writeUInt16LE(3, 16)
 predecessor.writeUInt16LE(62, 18)
 predecessor.writeUInt32LE(1, 20)
 predecessor.writeUInt16LE(64, 52)
-if (kdeLateStage || kdeInterruptedInstallNext) {
+if (onlineFrozenRetry) {
+  await fs.copyFile(b.filename, newPath, constants.COPYFILE_EXCL)
+  assert.equal(await hash(newPath), b.sha256)
+} else if (kdeLateStage || kdeInterruptedInstallNext) {
   await fs.copyFile(a.filename, original, constants.COPYFILE_EXCL)
 } else {
   await fs.writeFile(original, predecessor, { flag: 'wx', mode: 0o755 })
@@ -642,10 +717,11 @@ async function prepareInterruptedStage() {
 }
 
 const interruption = afterReplace ? await prepareInterruptedStage() : null
-if (!afterReplace && !kdeLateStage && !kdeInterruptedInstallNext) {
+if (!onlineFrozenRetry && !afterReplace && !kdeLateStage && !kdeInterruptedInstallNext) {
   await prepareRetainedStage(a, packaged[0], true)
 }
-let retained = kdeLateStage || kdeInterruptedInstallNext ? null : await retainedState()
+let retained =
+  onlineFrozenRetry || kdeLateStage || kdeInterruptedInstallNext ? null : await retainedState()
 
 const requests = []
 const sockets = new Set()
@@ -759,13 +835,17 @@ for (const key of [
   'IMAGEGEN_TEST_IMAGE_WORKER',
   'IGS_RECOVERY_QUALIFICATION_INSTALLED_RUNTIME',
   'IGS_RECOVERY_QUALIFICATION_INTERRUPT',
+  'IGS_RECOVERY_QUALIFICATION_ONLINE_REOPEN',
   'IGS_RECOVERY_QUALIFICATION_OWNER_START',
   'NODE_OPTIONS',
   'NO_CLEANUP',
 ])
   delete env[key]
 if (!kdeSave) delete env.WAYLAND_DISPLAY
-if (installedRuntime) {
+if (onlineFrozenRetry) {
+  env.IGS_RECOVERY_QUALIFICATION_INSTALLED_RUNTIME = 'online'
+  env.IGS_RECOVERY_QUALIFICATION_OWNER_START = installedRuntime.owner.start
+} else if (installedRuntime) {
   env.IGS_RECOVERY_QUALIFICATION_INSTALLED_RUNTIME = '1'
   env.IGS_RECOVERY_QUALIFICATION_OWNER_START = installedRuntime.owner.start
 }
@@ -1062,9 +1142,15 @@ async function launch(filename, version, suffix = '', interrupt = false) {
       kdeSaveCurrentStale || kdeSaveCurrentFeedError || kdeSaveCurrentOffline
         ? ['--disable-gpu']
         : []
+    const coldOnlineReopen = onlineFrozenRetry && suffix === '-cold-reopen'
+    assert.ok(!coldOnlineReopen || (version === '0.3.0' && filename === newPath && !interrupt))
     state.child = spawn(filename, args, {
       cwd,
-      env: interrupt ? { ...env, IGS_RECOVERY_QUALIFICATION_INTERRUPT: '1' } : env,
+      env: interrupt
+        ? { ...env, IGS_RECOVERY_QUALIFICATION_INTERRUPT: '1' }
+        : coldOnlineReopen
+          ? { ...env, IGS_RECOVERY_QUALIFICATION_ONLINE_REOPEN: '1' }
+          : env,
       stdio: ['ignore', stdout.fd, stderr.fd],
     })
     state.exit = once(state.child, 'close')
@@ -1500,7 +1586,9 @@ async function openUpdates(page, expected = 'download') {
     await expect(modal.getByRole('button', { name: 'Download', exact: true })).toBeHidden()
   } else {
     await expect(modal.getByText('Update available', { exact: true })).toBeVisible()
-    await modal.getByRole('button', { name: 'Download', exact: true }).click()
+    if (expected !== 'available') {
+      await modal.getByRole('button', { name: 'Download', exact: true }).click()
+    }
   }
   return modal
 }
@@ -2109,22 +2197,37 @@ async function refuseAndRefreshUncertainInstall(recovered, modal, project, downl
   }
 }
 
-async function installFromRecoveredPath(recovered, modal, project, trainedBefore) {
+async function installAndRelaunch(recovered, modal, expectSave, retainDatabaseName) {
   const prior = await proc(recovered.pid)
   assert.equal(prior.start, recovered.start)
   await removePortFile()
   const requestCount = requests.length
   offered = null
   await modal.getByRole('button', { name: 'Install and restart', exact: true }).click()
-  const handoff = await nativeEvent('relaunch', '0.2.0', 90_000)
+  const handoff = onlineFrozenRetry
+    ? await until(
+        async () => {
+          const observed = (await events()).filter(({ pid }) => pid === recovered.pid)
+          const refusal = observed.find(
+            ({ name, result }) => name === 'online-install-response' && result?.ok === false,
+          )
+          assert.equal(refusal, undefined, JSON.stringify(refusal?.result))
+          return observed.find(({ name, version }) => name === 'relaunch' && version === '0.2.0')
+        },
+        'Missing native relaunch event for 0.2.0.',
+        90_000,
+      )
+    : await nativeEvent('relaunch', '0.2.0', 90_000)
   assert.equal(handoff.pid, recovered.pid)
   assert.equal(handoff.result, true)
   assert.equal(handoff.databaseCloseCount, 1)
   assert.deepEqual(handoff.args, [{ args: ['--appimage-extract-and-run'], execPath: newPath }])
-  const saveChoice = await nativeEvent('selected-project-save', '0.2.0')
-  assert.equal(saveChoice.pid, recovered.pid)
-  assert.deepEqual(saveChoice.options.buttons, ['Save', 'Discard Changes', 'Cancel'])
-  assert.match(saveChoice.options.detail, /1 Project has unsaved changes\./)
+  if (expectSave) {
+    const saveChoice = await nativeEvent('selected-project-save', '0.2.0')
+    assert.equal(saveChoice.pid, recovered.pid)
+    assert.deepEqual(saveChoice.options.buttons, ['Save', 'Discard Changes', 'Cancel'])
+    assert.match(saveChoice.options.detail, /1 Project has unsaved changes\./)
+  }
 
   const held = await nativeEvent('handoff-close-held', '0.2.0')
   assert.equal(held.group, prior.group)
@@ -2223,11 +2326,7 @@ async function installFromRecoveredPath(recovered, modal, project, trainedBefore
   const scopeIdentity = await readScopeIdentity(successorIdentity.group)
   if (successorIdentity.group === prior.group) assert.deepEqual(scopeIdentity, scopeIdentityBefore)
   else assert.ok(admittedGroup.ownedScope)
-  const beforeDatabase = trainedBefore
-    ? await retainClosedDatabase('trained-after-b-close.sqlite')
-    : kdeInstallNext
-      ? await retainClosedDatabase('recovered-closed.sqlite')
-      : null
+  const beforeDatabase = retainDatabaseName ? await retainClosedDatabase(retainDatabaseName) : null
   await writeFlag('admit-c-startup', { ...successorIdentity, scopeIdentity })
   const released = await nativeEvent('successor-ready-released', successor.version)
   assert.deepEqual(released.scopeIdentity, scopeIdentity)
@@ -2267,6 +2366,30 @@ async function installFromRecoveredPath(recovered, modal, project, trainedBefore
   assert.equal(
     await fs.readFile(path.join(stage, 'release-notes.json'), 'utf8'),
     c.authority.releaseNotesJson,
+  )
+  return {
+    successor,
+    beforeDatabase,
+    backup,
+    current: changed,
+    handoff,
+    observedHelpers: helpers,
+    stage,
+    startup: state,
+    startupScope: { ...successorIdentity, scopeIdentity },
+  }
+}
+
+async function installFromRecoveredPath(recovered, modal, project, trainedBefore) {
+  const { successor, beforeDatabase, ...installation } = await installAndRelaunch(
+    recovered,
+    modal,
+    true,
+    trainedBefore
+      ? 'trained-after-b-close.sqlite'
+      : kdeInstallNext
+        ? 'recovered-closed.sqlite'
+        : null,
   )
 
   const savedSha = await hash(project.filename)
@@ -2357,14 +2480,8 @@ async function installFromRecoveredPath(recovered, modal, project, trainedBefore
     kdeProof = { beforeDatabase, afterDatabase }
   }
   return {
-    backup,
-    current: changed,
-    handoff,
-    observedHelpers: helpers,
+    ...installation,
     projectSha: savedSha,
-    stage,
-    startup: state,
-    startupScope: { ...successorIdentity, scopeIdentity },
     ...(cpuSave ? { cpuSave } : {}),
     ...(trainedEvidence ? { signedTrained: trainedEvidence } : {}),
     ...(kdeProof ? { kdeProof } : {}),
@@ -2384,6 +2501,198 @@ const report = {
   ...(installedRuntime ? { installedRuntime } : {}),
   ...(sourceBuilds ? { sourceBuilds } : {}),
   ...(trainedOutputControl ? { trainedOutputControl } : {}),
+}
+
+async function exerciseOnlineFrozenRetry() {
+  const baseline = installedRuntime.baselineProject
+  const originalDocument = await readIgsPackage(baseline.path)
+  const { project: preserved } = originalDocument
+  const [preservedLayer] = preserved.layers
+  assert.equal(preserved.layers.length, 1)
+  assert.equal(preservedLayer.kind, 'raster')
+  assert.ok(preservedLayer.generationProvenance)
+  const reopenPreserved = async (state) => {
+    const { page } = state
+    await page.getByRole('button', { name: 'Open Home', exact: true }).click()
+    const entries = await call(page, 'projects', 'list')
+    const entry = entries.find(({ title }) => title === preserved.title)
+    assert.ok(entry)
+    await page.getByRole('button', { name: `Open ${preserved.title}`, exact: true }).click()
+    const { tab } = await call(page, 'projects', 'open', entry.id)
+    assert.equal(tab.dirty, false)
+    assert.equal(tab.documentId, preserved.documentId)
+    assert.equal(tab.documentRevision, preserved.documentRevision)
+    assert.deepEqual(
+      tab.layers.map(({ id }) => id),
+      [preservedLayer.id],
+    )
+    const restored = await call(
+      page,
+      'projects',
+      'getRasterGenerationData',
+      entry.id,
+      tab.documentId,
+      preservedLayer.id,
+    )
+    assert.deepEqual(
+      restored.generationConfiguration,
+      preservedLayer.generationProvenance.generationConfiguration,
+    )
+    assert.deepEqual(await fileWitness(baseline.path), installedRuntime.baselineWitness)
+    return { id: entry.id, documentId: tab.documentId, documentRevision: tab.documentRevision }
+  }
+  const retainedBefore = await retainClosedDatabase('online-before-b.sqlite')
+  const state = await launch(newPath, '0.2.0')
+  assert.deepEqual(await call(state.page, 'applicationUpdates', 'getRecoveryStatus'), {
+    status: 'clear',
+  })
+  const initialRuntime = await readInstalledReady(state.page)
+  const preservedBefore = await reopenPreserved(state)
+  const before = await signedTrained.runSignedTrainedCanceledBefore({
+    state,
+    trained,
+    root: run,
+    bindWorker: bindTrainedWorker,
+  })
+  report.onlineFrozenRetry = {
+    retainedBefore,
+    initialRuntime,
+    preservedBefore,
+    before,
+    predecessorMemory: await readTrainedMemory(state),
+  }
+
+  offered = c
+  const updates = await openUpdates(state.page, 'available')
+  const available = await call(state.page, 'applicationUpdates', 'getStatus')
+  assert.equal(available.status, 'available')
+  assert.equal(available.currentVersion, '0.2.0')
+  assert.equal(available.availableVersion, '0.3.0')
+  assert.equal(available.verification, 'signed-release')
+  assert.equal(available.releaseNotes, JSON.parse(c.authority.releaseNotesJson))
+  await expect(updates.getByText('Publisher signature verified.', { exact: true })).toBeVisible()
+  await expect(updates.getByRole('region', { name: 'Release notes', exact: true })).toHaveText(
+    available.releaseNotes,
+  )
+  assert.deepEqual(requests, [
+    { method: 'GET', range: null, route: '/latest-linux.yml', status: 200 },
+  ])
+  await state.page.screenshot({ path: path.join(run, 'online-signed-check.png') })
+  await updates.getByRole('button', { name: 'Download', exact: true }).click()
+  const review = updates.getByRole('button', { name: 'Review installation', exact: true })
+  await expect(review).toBeEnabled({ timeout: 120_000 })
+  const downloaded = await call(state.page, 'applicationUpdates', 'getStatus')
+  assert.equal(downloaded.status, 'downloaded')
+  assert.equal(downloaded.availableVersion, available.availableVersion)
+  assert.equal(downloaded.verification, 'signed-release')
+  assert.equal(downloaded.releaseNotes, available.releaseNotes)
+  assert.ok(
+    requests.some(
+      ({ route, status }) => route === '/' + path.basename(c.filename) && status === 200,
+    ),
+  )
+  await review.click()
+  await expect(
+    updates.getByRole('button', { name: 'Install and restart', exact: true }),
+  ).toBeEnabled({
+    timeout: 90_000,
+  })
+  Object.assign(report.onlineFrozenRetry, { available, downloaded })
+  const { successor, beforeDatabase, ...installation } = await installAndRelaunch(
+    state,
+    updates,
+    false,
+    'online-after-b-close.sqlite',
+  )
+  const successorRuntime = await readInstalledReady(successor.page)
+  assert.deepEqual(successorRuntime, initialRuntime)
+  assert.deepEqual(await reopenPreserved(successor), preservedBefore)
+  Object.assign(report.onlineFrozenRetry, {
+    installation,
+    beforeDatabase,
+    successorRuntime,
+  })
+  const after = await signedTrained.runSignedTrainedRetryAfter({
+    state: successor,
+    trained,
+    root: run,
+    before,
+    bindWorker: bindTrainedWorker,
+    otherProjectTitle: preserved.title,
+  })
+  assert.notDeepEqual(
+    [before.worker.pid, before.worker.startTicks],
+    [after.worker.pid, after.worker.startTicks],
+  )
+  Object.assign(report.onlineFrozenRetry, {
+    after,
+    successorMemory: await readTrainedMemory(successor),
+  })
+  await closeNormally(successor)
+  await confirmNormalExit(state)
+  const afterDatabase = await retainClosedDatabase('online-after-c-close.sqlite')
+
+  const cold = await launch(newPath, '0.3.0', '-cold-reopen')
+  const coldRuntime = await readInstalledReady(cold.page)
+  assert.deepEqual(coldRuntime, initialRuntime)
+  assert.deepEqual(await reopenPreserved(cold), preservedBefore)
+  await cold.page.getByRole('button', { name: 'Open Home', exact: true }).click()
+  await cold.page
+    .getByRole('button', { name: `Open ${before.requested.project.title}`, exact: true })
+    .click()
+  const reopened = await call(cold.page, 'projects', 'open', after.projectId)
+  assert.equal(reopened.tab.dirty, false)
+  assert.equal(reopened.tab.documentId, after.documentId)
+  assert.equal(reopened.tab.documentRevision, after.reopenedRevision)
+  assert.deepEqual(
+    reopened.tab.layers.map(({ id }) => id),
+    [after.layerId],
+  )
+  const coldGeneration = await call(
+    cold.page,
+    'projects',
+    'getRasterGenerationData',
+    after.projectId,
+    after.documentId,
+    after.layerId,
+  )
+  assert.deepEqual(coldGeneration.generationConfiguration, after.provenance.generationConfiguration)
+  const reopenedArchive = await fileWitness(after.projectFile)
+  assert.equal(reopenedArchive.sha256, after.saved.original.sha256)
+  assert.equal(reopenedArchive.sizeBytes, after.saved.original.sizeBytes)
+  await closeNormally(cold)
+  assert.deepEqual(await fileWitness(baseline.path), installedRuntime.baselineWitness)
+  assert.deepEqual(await fileWitness(after.projectFile), reopenedArchive)
+  assert.deepEqual(await fileWitness(newPath), installation.current)
+  assert.deepEqual(
+    await fileWitness(path.join(installation.stage, 'previous.AppImage')),
+    installation.backup,
+  )
+  assert.deepEqual(
+    (await events()).filter(({ name }) => name === 'relaunch'),
+    [installation.handoff],
+  )
+  assert.ok(!(await events()).some(({ name }) => name === 'selected-project-save'))
+  for (let index = 0; index < packaged.length; index++) {
+    assert.deepEqual(await fileWitness(releases[index].filename), packaged[index])
+  }
+  assert.deepEqual(
+    lifetimes.map(({ version }) => version),
+    ['0.2.0', '0.3.0', '0.3.0'],
+  )
+  assert.ok(
+    lifetimes.every(({ normalCode, scopeExit }) => normalCode === 0 && scopeExit?.confirmed),
+  )
+  Object.assign(report.onlineFrozenRetry, {
+    afterDatabase,
+    coldDatabase: await retainClosedDatabase('online-after-c-cold-close.sqlite'),
+    coldReopen: {
+      runtime: coldRuntime,
+      revision: reopened.tab.documentRevision,
+      archive: reopenedArchive,
+    },
+  })
+  report.outcome = 'PASS'
 }
 
 async function readRecoveryFocus(page) {
@@ -3732,7 +4041,9 @@ async function exerciseRecoveryAction() {
   })
 }
 try {
-  if (kdeLateStage) {
+  if (onlineFrozenRetry) {
+    await exerciseOnlineFrozenRetry()
+  } else if (kdeLateStage) {
     report.lateStage = await exerciseLateRetainedStage()
     report.outcome = 'PASS'
   } else if (kdeInterruptDownload) {
@@ -3806,6 +4117,7 @@ try {
       pid,
       scopeExit,
       ...(kdeRetireCurrent ||
+      onlineFrozenRetry ||
       kdeLateStage ||
       kdeSaveCurrentStale ||
       kdeSaveCurrentFeedError ||

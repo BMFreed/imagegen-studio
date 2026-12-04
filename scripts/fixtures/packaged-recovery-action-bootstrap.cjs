@@ -22,7 +22,11 @@ const version = app.getVersion()
 assert.ok(['0.1.0', '0.2.0', '0.3.0', '0.4.0'].includes(version))
 const installNext = process.env.IGS_RECOVERY_QUALIFICATION_INSTALL_NEXT === '1'
 const installedMode = process.env.IGS_RECOVERY_QUALIFICATION_INSTALLED_RUNTIME
-assert.ok(installedMode === undefined || installedMode === '1')
+const online = installedMode === 'online'
+assert.ok(installedMode === undefined || installedMode === '1' || online)
+const coldReopen = process.env.IGS_RECOVERY_QUALIFICATION_ONLINE_REOPEN
+assert.ok(coldReopen === undefined || (online && version === '0.3.0' && coldReopen === '1'))
+if (online) assert.ok(installNext && ['0.2.0', '0.3.0'].includes(version))
 if (version === '0.4.0') assert.ok(kdeSave && installNext && installedMode === undefined)
 if (kdeSave) {
   assert.ok(installedMode === undefined && (installNext || version !== '0.3.0'))
@@ -33,13 +37,41 @@ if (kdeSave) {
 const group = () => fs.readFileSync('/proc/self/cgroup', 'utf8').trim().slice(3)
 let memoryLimitGiB = 4n
 
-function readPrivateRecord(file) {
+function readPrivateRecord(file, maximumBytes = 16 * 1024) {
   assert.equal(fs.realpathSync(file), file)
   const info = fs.lstatSync(file)
   assert.ok(info.isFile() && info.uid === process.geteuid() && info.nlink === 1)
   assert.equal(info.mode & 0o077, 0)
-  assert.ok(info.size > 0 && info.size <= 16 * 1024)
+  assert.ok(info.size > 0 && info.size <= maximumBytes)
   return JSON.parse(fs.readFileSync(file, 'utf8'))
+}
+
+function verifyInstalledOwner(
+  pid,
+  expectedStart = process.env.IGS_RECOVERY_QUALIFICATION_OWNER_START,
+) {
+  assert.ok(Number.isSafeInteger(pid) && pid > 1)
+  const proc = `/proc/${pid}`
+  assert.equal(fs.statSync(proc).uid, process.geteuid())
+  const ownerStart = fs
+    .readFileSync(path.join(proc, 'stat'), 'utf8')
+    .split(') ')
+    .at(-1)
+    .split(' ')[19]
+  assert.match(ownerStart, /^[1-9]\d*$/)
+  assert.equal(ownerStart, expectedStart)
+  const ownerGroup = fs.readFileSync(path.join(proc, 'cgroup'), 'utf8').trim()
+  const inherited = group()
+  assert.match(inherited, /^\/[^\n]+\/igs-[\w-]+\.service$/)
+  assert.equal(path.posix.normalize(inherited), inherited)
+  assert.equal(ownerGroup, `0::${inherited}`)
+  const scope = path.join('/sys/fs/cgroup', inherited)
+  assert.equal(
+    BigInt(fs.readFileSync(path.join(scope, 'memory.max'), 'utf8')),
+    memoryLimitGiB * 1024n ** 3n,
+  )
+  assert.equal(fs.readFileSync(path.join(scope, 'memory.swap.max'), 'utf8').trim(), '0')
+  return ownerStart
 }
 
 function installedAppData() {
@@ -71,36 +103,62 @@ function installedAppData() {
   const claimed = readPrivateRecord(
     path.join(path.dirname(fixture.appData), '.packaged-upgrade-qualification/owner.json'),
   )
-  assert.ok(Number.isSafeInteger(fixture.ownerPid) && fixture.ownerPid > 1)
   assert.deepEqual(claimed, {
     appData: fixture.appData,
     pid: fixture.ownerPid,
     run: fixture.run,
   })
-  const proc = `/proc/${fixture.ownerPid}`
-  assert.equal(fs.statSync(proc).uid, process.geteuid())
-  const ownerStart = fs
-    .readFileSync(path.join(proc, 'stat'), 'utf8')
-    .split(') ')
-    .at(-1)
-    .split(' ')[19]
-  assert.match(ownerStart, /^[1-9]\d*$/)
-  assert.equal(ownerStart, process.env.IGS_RECOVERY_QUALIFICATION_OWNER_START)
-  const ownerGroup = fs.readFileSync(path.join(proc, 'cgroup'), 'utf8').trim()
-  const inherited = group()
-  assert.match(inherited, /^\/[^\n]+\/igs-[\w-]+\.service$/)
-  assert.equal(path.posix.normalize(inherited), inherited)
-  assert.equal(ownerGroup, `0::${inherited}`)
-  const scope = path.join('/sys/fs/cgroup', inherited)
-  assert.equal(
-    BigInt(fs.readFileSync(path.join(scope, 'memory.max'), 'utf8')),
-    memoryLimitGiB * 1024n ** 3n,
-  )
-  assert.equal(fs.readFileSync(path.join(scope, 'memory.swap.max'), 'utf8').trim(), '0')
+  verifyInstalledOwner(fixture.ownerPid)
   return fixture.appData
 }
 
-const appData = installedMode ? installedAppData() : path.join(root, 'data/imagegen-studio')
+function onlineAppData() {
+  const fixture = readPrivateRecord(path.join(root, 'online-profile.json'))
+  const claimed = readPrivateRecord(path.join(root, 'online-owner.json'))
+  const setups = path.join(path.dirname(expected), 'packaged-runtime-setup')
+  const setup = path.join(setups, '20261204-online-interruption-r1/success-r2')
+  const source = path.join(setup, 'data/imagegen-studio')
+  assert.equal(fixture.schemaVersion, 1)
+  assert.equal(fixture.appData, source)
+  assert.equal(fixture.setupReport.path, path.join(setup, 'report.json'))
+  assert.equal(fs.realpathSync(source), source)
+  assert.equal(fs.statSync('/usr/bin').uid, 0)
+  assert.equal(fs.statSync('/usr/bin/flock').uid, 0)
+  memoryLimitGiB = 12n
+  assert.equal(verifyInstalledOwner(claimed.pid), claimed.start)
+  const entry = fs.lstatSync(source, { bigint: true })
+  assert.ok(entry.isDirectory() && entry.uid === BigInt(process.geteuid()))
+  const escrow = fixture.escrow
+  assert.equal(escrow.run, path.dirname(root))
+  assert.equal(
+    escrow.claim,
+    path.join(path.dirname(source), '.packaged-upgrade-qualification/owner.json'),
+  )
+  assert.equal(escrow.transaction, path.join(root, 'online-escrow-transaction.json'))
+  assert.deepEqual(escrow.appDataIdentity, { device: String(entry.dev), inode: String(entry.ino) })
+  const owner = readPrivateRecord(escrow.claim)
+  const transaction = readPrivateRecord(escrow.transaction, 64 * 1024)
+  assert.equal(transaction.schemaVersion, 1)
+  assert.equal(transaction.phase, 'active')
+  assert.equal(transaction.run, escrow.run)
+  assert.equal(transaction.appData, source)
+  assert.deepEqual(transaction.appDataIdentity, escrow.appDataIdentity)
+  assert.deepEqual(owner, {
+    schemaVersion: 1,
+    run: escrow.run,
+    appData: source,
+    owner: transaction.owner,
+  })
+  assert.equal(owner.owner.group, group())
+  verifyInstalledOwner(owner.owner.pid, owner.owner.start)
+  return source
+}
+
+const appData = online
+  ? onlineAppData()
+  : installedMode
+    ? installedAppData()
+    : path.join(root, 'data/imagegen-studio')
 assert.equal(process.env.XDG_DATA_HOME, path.dirname(appData))
 app.setPath('userData', path.join(root, 'profile'))
 app.commandLine.appendSwitch('remote-debugging-address', '127.0.0.1')
@@ -169,14 +227,16 @@ if (!kdeSave) {
 }
 const nativeHandle = ipcMain.handle
 ipcMain.handle = function (channel, listener) {
-  if (channel !== 'application-updates:save-recovery') {
+  const save = channel === 'application-updates:save-recovery'
+  const install = online && channel === 'application-updates:install'
+  if (!save && !install) {
     return Reflect.apply(nativeHandle, this, [channel, listener])
   }
   return Reflect.apply(nativeHandle, this, [
     channel,
     async function (...args) {
       const result = await Reflect.apply(listener, this, args)
-      event('recovery-response', { result })
+      event(save ? 'recovery-response' : 'online-install-response', { result })
       return result
     },
   ])
@@ -200,14 +260,16 @@ if (installNext && version === '0.2.0') {
     }
     return result
   }
-  const nativeMessageBox = dialog.showMessageBoxSync
-  dialog.showMessageBoxSync = function (...args) {
-    const options = args.at(-1)
-    if (options?.message !== 'Close ImageGen Studio?' || options.buttons?.[0] !== 'Save') {
-      return Reflect.apply(nativeMessageBox, this, args)
+  if (!online) {
+    const nativeMessageBox = dialog.showMessageBoxSync
+    dialog.showMessageBoxSync = function (...args) {
+      const options = args.at(-1)
+      if (options?.message !== 'Close ImageGen Studio?' || options.buttons?.[0] !== 'Save') {
+        return Reflect.apply(nativeMessageBox, this, args)
+      }
+      event('selected-project-save', { options })
+      return 0
     }
-    event('selected-project-save', { options })
-    return 0
   }
   let held = false
   let released = false
@@ -236,7 +298,7 @@ if (installNext && version === '0.2.0') {
     })
   })
 }
-if (installNext && version === '0.3.0') {
+if (installNext && version === '0.3.0' && !coldReopen) {
   const nativeWhenReady = app.whenReady
   let gate
   app.whenReady = function (...args) {

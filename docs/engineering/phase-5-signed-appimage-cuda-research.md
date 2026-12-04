@@ -227,3 +227,107 @@ The compact evidence includes both failed B controls, the R4 closed stores,
 frozen jobs and PNGs, stage journals, signed envelopes and package pins.
 The temporary AppImages, worktree and test-profile copies were removed
 after independent exit and restoration checks.
+
+## Frozen Retry on the online-installed runtime
+
+The fixture uses the repaired slot from the [online Setup and Repair
+run](./phase-5-release-acceptance-runbook.md#trained-generation-from-the-online-installed-slot).
+The worker and checkpoint stay on their original absolute paths.
+The fixture parks the closed originals under a recorded claim and gives
+both AppImages working copies of SQLite, the saved `.igs` and its companions
+at the expected paths. The old accepted Project is reopened in both versions
+and after a cold start. The fixture restores the original stores after proving
+physical exit.
+
+The predecessor admits a 256×256 TXT job with seed 0. Queue Manager cancels it
+after the installed worker starts. The fixture retains the frozen queue JSON,
+PNG target and target manifest. It then sets the saved draft to seed 23.
+The successor must run the visible Retry action on the canceled item.
+The clone keeps the exact frozen JSON and target, has a new queue identity
+and completes in a different CUDA worker. Explicit Add and Save must store
+the candidate PNG and its provenance. A cold start checks the saved revision,
+layer and generation configuration again.
+
+InvokeAI `64ff2c600f04d220e470fdaeec570bd402af42a7` was consulted at
+`invokeai/app/services/session_queue/session_queue_default.py`,
+`invokeai/app/api/routers/session_queue.py`,
+`invokeai/frontend/webv1/src/features/queue/hooks/useRetryQueueItem.ts`
+and its Queue List and Detail callers. The predecessor snapshot supplies
+the clone's graph and field values. `invokeai/app/api/dependencies.py` and
+`invokeai/app/services/invoker.py` start the processor after its dependencies
+and stop it before disposing the database. Invoke Launcher
+`c267bdb439519216b277a7a8c6ad408b9d79efce` routes explicit Check, Download and
+install through `src/main/main-process-manager.ts` and `src/main/updater.ts`.
+The Launcher applies frozen dependencies in `src/main/install-manager.ts`.
+The reviewed donor paths provide no combined AppImage replacement and
+frozen-queue test. Studio's fixture joins the existing public actions.
+
+Use the cross-revision builder and an owned detached `predecessor` worktree.
+Build both revisions against identical dependency locks, migrations, Project
+schema and worker protocols. The fixture allows `desktopName` to differ in
+package metadata and pins the rest. The test starts from a copy of B directly.
+It uses the ordinary install edge B `0.2.0` → C `0.3.0`.
+Use `node --import tsx` with
+the [retained profile fixture](../../scripts/fixtures/packaged-online-upgrade-retained-profile.mjs)
+and `prepare <run>` to verify the source and build the working copy.
+In a 12 GiB, zero-swap service with a 600-second ceiling, use the private
+[X11 session](../../scripts/fixtures/packaged-project-chooser-x11.py).
+Pass `--xvfb <pinned Xvfb executable> --`, then execute the retained profile
+fixture with `run <run> --` and
+`node --import tsx scripts/qualify-packaged-recovery-action.mjs <run> --online-frozen-retry`
+as its child.
+
+The first attempt under `runs/packaged-recovery-action/20261204-online-frozen-r1`
+stopped at Xvfb process verification before launching an AppImage. The second
+kept Xvfb in the same private namespace and reached real Cancel and the signed
+Check, Download and Review. Install's trusted-tool owner check then refused
+the rootless namespace view of `/usr/bin` and `flock`, where both UIDs were
+65534. B closed normally, its exact bytes and the original profile were
+preserved, and there was no stage or relaunch. R2 retains the C download pin,
+canceled inputs, closed SQLite, saved seed-23 `.igs` and source archive.
+Cleanup recovered 2,397,818,880 allocated bytes from R1 and R2.
+
+A separate clean Setup attempt at
+`runs/packaged-runtime-setup/20261204-frozen-upgrade-setup-r3` received both
+verified loopback bodies, then exceeded the 280-second installation observer
+deadline during assembly. Normal close canceled the attempt before runtime
+publication. The receipt and journal are retained. Cleanup reclaimed
+3,637,608,448 allocated bytes.
+
+Run `runs/packaged-recovery-action/20261204-online-frozen-r4` passed on the
+reference RTX 4080 with NVIDIA driver 615.71.09 and ext4. B `0.2.0` from
+`8554ec1f` closed once through ordinary Install. It launched the signed
+C `0.3.0` from `933b2162` at the same path. The native driver verified
+the AppImage and previous image backup, reopened the unchanged accepted
+Project and checked the same online-installed slot Ready. The loopback server
+served one signed check and one full AppImage download. The additional cold
+start also closed normally. All 30 recorded process identities exited.
+
+The canceled job and Retry clone have identical frozen JSON and PNG target.
+The saved draft kept seed 23. Retry completed with seed 0 in a distinct
+worker. Its 35 CUDA samples peaked at 7,820 MiB. The result PNG matched
+the explicitly accepted Raster and the decoded archive previews. The
+independent audit verified four closed SQLite copies, preservation of the
+previous accepted Project and its queue history, the new accepted index and
+the same saved revision after cold reopen. The result's decoded RGBA digest
+was `b0a7f2626f8c2f262a8252ce2926df706d3618a62cf43de3c9f8aff8e9cb39ef`.
+The escrow restored the original profile before closing the outer service
+with code 0. Service wall time was about 188 seconds, peak RAM was 8.9 GiB,
+and swap usage was zero.
+
+The independent readback verified all 9,623 original entries, the runtime and
+model pins, the exact installed C and previous B, and all 30 process exits.
+R4 retains the package, native and frozen Retry audit receipts, four SQLite
+stores, the Project and PNG evidence, source archive and signed stage records.
+Cleanup recovered 2,125,697,024 allocated bytes after these checks.
+
+The focused suites recorded 840 passes and 53 skips, then 78 passes and zero
+skips with the runtime fixtures enabled. The latter run covered 52 of the
+formerly skipped titles. The remaining platform test is inapplicable on the
+reference host. Full typecheck, both desktop builds and changed-script ESLint
+passed.
+
+This case uses the test publisher and unchanged SQLite migration bytes.
+The shipping endpoints, signed runtime declaration for the published
+AppImage and an actual historical migration still have their own acceptance
+rows.

@@ -368,8 +368,13 @@ async function selectOption(page, input, option) {
   await page.getByText(option, { exact: true }).last().click()
 }
 
-export async function createAndAuthor(page, fixture, root, existingProjectCount = 0) {
-  const title = 'Packaged trained ' + (fixture.profile ?? fixture.family)
+export async function createAndAuthor(
+  page,
+  fixture,
+  root,
+  existingProjectCount = 0,
+  title = 'Packaged trained ' + (fixture.profile ?? fixture.family),
+) {
   await page.getByRole('button', { name: 'New Project', exact: true }).first().click()
   const dialog = page.getByRole('dialog', { name: 'New Project', exact: true })
   await dialog.locator('input[aria-label="Project name"]').fill(title)
@@ -704,13 +709,21 @@ export async function assertWorkerExited({ pid, startTicks }) {
     .toBe(false)
 }
 
-function queueSourceControl(page, jobId) {
+export function queueSourceControl(page, jobId) {
   const manager = page.getByRole('dialog', { name: 'Queue Manager', exact: true })
   const row = manager.getByTestId('queue-job-row').and(manager.locator(`[data-job-id="${jobId}"]`))
   return { manager, row }
 }
 
-async function cancelTrainedSource({ first, trained, snapshot, admitted, root, project }) {
+export async function cancelTrainedSource({
+  first,
+  trained,
+  snapshot,
+  admitted,
+  root,
+  project,
+  bindWorker,
+}) {
   const { page } = first
   const { manager, row } = queueSourceControl(page, admitted.id)
   await page.getByRole('button', { name: 'Open Queue Manager', exact: true }).click()
@@ -727,6 +740,15 @@ async function cancelTrainedSource({ first, trained, snapshot, admitted, root, p
       { timeout: 90_000, intervals: [100, 250, 500] },
     )
     .toBe(true)
+  if (bindWorker) {
+    const check = await bindWorker()
+    assert.ok(
+      check.processIdentities.some(
+        ({ pid, start }) => pid === worker.pid && start === worker.startTicks,
+      ),
+      'Enroll the exact owned inference worker before Cancel.',
+    )
+  }
   const transitionWatch = await page.evaluateHandle((jobId) => {
     const selector = `[data-testid="queue-job-row"][data-job-id="${CSS.escape(jobId)}"]`
     const start = performance.now()
@@ -807,7 +829,7 @@ async function cancelTrainedSource({ first, trained, snapshot, admitted, root, p
   return { source, worker, target, transition }
 }
 
-async function readRetryInput(appData, source) {
+export async function readRetryInput(appData, source) {
   const input = path.join(appData, 'generation-inputs', source.id)
   const target = await readOwned(path.join(input, 'target.png'), 8 * 1024 * 1024)
   const manifest = await readOwned(path.join(input, 'manifest.json'), 64 * 1024)

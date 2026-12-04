@@ -134,6 +134,9 @@ if (crossRevision) {
       '--',
       ':!scripts/prepare-packaged-recovery-action.mjs',
       ':!scripts/qualify-packaged-recovery-action.mjs',
+      ':!scripts/fixtures/packaged-recovery-action-bootstrap.cjs',
+      ':!scripts/fixtures/packaged-signed-trained-generation.mjs',
+      ':!scripts/fixtures/packaged-installed-trained-generation.mjs',
       ':!docs/engineering',
     )
     assert.equal(
@@ -156,6 +159,14 @@ if (crossRevision) {
       '',
     )
   }
+  // The desktop identity can differ across revisions. Dependency and package
+  // layout fields still have to match for the shared installed dependencies.
+  const packageInputs = (projectDir) => {
+    const metadata = JSON.parse(git(projectDir, 'show', 'HEAD:package.json'))
+    delete metadata.desktopName
+    return metadata
+  }
+  assert.deepEqual(packageInputs(predecessorDir), packageInputs(repo))
   // This fixture isolates app revisions while holding the signed compatibility and runtime fixed.
   git(
     repo,
@@ -164,7 +175,6 @@ if (crossRevision) {
     previous,
     current,
     '--',
-    'package.json',
     'pnpm-lock.yaml',
     'pnpm-workspace.yaml',
     'src/main/db/migrations',
