@@ -680,7 +680,9 @@ collect when the production delivery inputs and test hosts are available.
       AppImage update channel. The opt-in shipping profile, signed channel
       producer and Setup/Repair metadata wiring have local controls. The
       production channel, runtime URLs and publisher keys are still pending.
-      [Packaged configuration](./phase-5-release-acceptance-runbook.md#packaged-configuration) · [Delivery gates](#scope-and-delivery-gates)
+      An upstream-wheel control covers the network acquisition option for
+      packages that make the single runtime ZIP exceed GitHub's asset limit.
+      [Packaged configuration](./phase-5-release-acceptance-runbook.md#packaged-configuration) · [Upstream wheel delivery](./phase-5-release-acceptance-runbook.md#upstream-wheel-delivery-feasibility) · [Delivery gates](#scope-and-delivery-gates)
 - [ ] **6. Qualify delivery on supported Linux/NVIDIA hosts.** Pin the
       driver, CUDA and VRAM matrix. Exercise clean installation, upgrade with
       existing data, damaged download and interrupted update recovery. Verify

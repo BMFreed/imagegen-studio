@@ -21,9 +21,77 @@ The installed Python runtime and its worker have separate release and readiness
 receipts. [Application runtime declaration](../features/application-updates.md#signed-publisher-declaration-of-runtime-files)
 
 The checked runtime ZIP is 3,218,614,866 bytes. Plan an HTTPS archive host with
-room for that object. GitHub Releases limits each individual asset to under
-2 GiB. Both runtime metadata URLs must return the signed bytes directly.
+room for that object if shipping the current archive layout. GitHub Releases
+limits each individual asset to under 2 GiB. Both runtime metadata URLs must
+return the signed bytes directly. Upstream wheel delivery has a separate local
+feasibility check below.
 [GitHub asset limit](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases#storage-and-bandwidth-quotas)
+
+### Upstream wheel delivery feasibility
+
+On `57f5c8df`, the wheel plan matched the current worker lock and project and
+the wheel identities in the qualification runtime manifest. All 66 external
+wheels resolve to exact `files.pythonhosted.org` URLs. The cold wheel transfer
+is 3,154,463,513 bytes. In the retained ZIP, deleting those members would leave
+63,386,457 compressed member bytes, including our worker wheel. Keeping the
+original compression and counting even the original ZIP overhead gives an
+upper estimate of 64,151,353 bytes. This is measured from the old ZIP's central
+directory. A bootstrap has yet to be built and signed.
+
+Fresh source review used InvokeAI `64ff2c600f04d220e470fdaeec570bd402af42a7`
+and Invoke Launcher `c267bdb439519216b277a7a8c6ad408b9d79efce`. InvokeAI's
+`docs/src/content/docs/start-here/installation.mdx` routes desktop installs to
+Launcher. Launcher's `src/main/index.ts` calls `src/main/install-manager.ts`.
+That manager reads the selected release files via `src/shared/pins.ts`, uses
+managed Python and calls `uv sync --frozen` with the selected accelerator extra.
+It then installs InvokeAI's own wheel separately. Studio can reuse online `uv`
+installation with the existing precise wheel selections. The donor has no
+equivalent of Studio's signed pre-consent byte plan or inactive-slot activation.
+[Launcher sync](https://github.com/invoke-ai/launcher/blob/c267bdb439519216b277a7a8c6ad408b9d79efce/src/main/install-manager.ts#L743-L779) · [Studio wheel selection](../../scripts/runtime_wheelhouse_plan.py)
+
+Run `20261204-uv-network-r1` checked 66 direct HTTPS HEAD responses and matched
+all lengths to the plan. On ext4, a fresh Python 3.12.13 venv and the exact
+qualification `uv 0.11.11` binary installed all 67 selected distributions in
+102.473 seconds with a cold cache. The test supplied exact URL or local wheel
+references to `uv --no-config pip sync --no-index --no-build --require-hashes`
+and checked all installed names and versions. The installed worker's dependency
+policy passed and its CPU `self-test` completed before normal exit. PyTorch
+`2.7.1+cu126`, torchvision `0.22.1+cu126` and diffusers `0.40.0` imported with
+CUDA devices hidden. A neighboring four-package control failed on a single
+wrong wheel hash with either an empty or populated cache. Both refused venvs
+stayed empty. The restored hash installed the same four packages again.
+
+Receipts live under `runs/release-preflight/20261204-uv-network-r1` in the
+artifact root. Start with `full-proof.json`, `uv-proof.json`, `cpu-proof.json`,
+`https-head.json` and `bootstrap-size.json`. `replay-full.py` records the exact
+command, pin assertions and bounded fresh-install diagnostic. The process
+scope was capped at 4 GiB and zero swap. To replay, set `IGS_NET_RUN` to a new
+sibling run with an empty `payload/` and copy in the worker wheel pinned by the
+shared plan. The cache and environment occupied about 11 GiB together and were
+removed after exit. These receipts exercise the
+package installer and CPU worker outside Main. They cannot qualify Setup,
+Repair, CUDA generation, public signatures or the release host matrix.
+
+The public GitHub repository served a tracked file directly through
+`raw.githubusercontent.com`. Signed runtime JSON can use a pinned Git ref
+there. The AppImage and small bootstrap can be release assets. The generic
+app updater resolves the signed AppImage basename against the feed base. A
+`releases/latest/download/` base needs a controlled rollover check because
+publishing N+1 between Check and Download can make N unavailable at that alias.
+Qualify the chosen channel and its artifact routing through the actual AppImage.
+[Runtime metadata URLs](../../src/main/runtime/packaged-runtime-release-source.ts) · [Signed feed producer](../../scripts/sign-application-release.mjs)
+
+The production consumer still expects the complete ZIP. To use network
+installation, the signed release must cover the bootstrap and exact external
+wheel URLs, sizes and hashes. Setup Review must include cold external wheel
+bytes before consent. The fixed worker wheel, managed Python and inference
+configuration must still verify locally. Keep `uv` isolated in the newly
+claimed slot and require hashes for every package, refuse source builds, and
+use the existing cancellation, worker probes and activation barrier. A failed
+or canceled download must preserve the previous active slot. The existing
+300-second assembly command limit would require over 84 Mb/s for the external
+bytes alone. Qualify a separate network-stage deadline and the cache footprint
+through Setup/Repair on a slower connection. [Assembly and inspection](../../src/main/runtime/offline-runtime-assembly.ts) · [Metadata-first engine](../../src/main/runtime/engine-metadata-installation.ts)
 
 ### Packaged configuration
 
