@@ -181,6 +181,14 @@ through the trained continuation.
 The repaired interpreter then computed a CUDA tensor after cache cleanup and
 reported PyTorch `2.7.1+cu126`, CUDA `12.6`, and cuDNN `9.5.1`.
 
+The `20261204-live-sync-recovery-r4` control cut Main during real upstream
+wheel sync and verified the recorded UV group stayed alive after Main. A
+test supervisor stopped that exact leader. After the group exited, a new
+explicit Setup in the same profile reused the verified bootstrap and LaMa,
+passed both qualification passes in a distinct slot and reopened Ready.
+Both later AppImage lifetimes closed normally. This is a local recovery
+receipt with a controlled group exit. [Live sync recovery](./phase-5-packaged-runtime-installation-recovery-research.md#cut-during-live-upstream-wheel-sync)
+
 ### Trained generation from the online-installed slot
 
 Run `20261204-online-interruption-r1/trained-noobai-eps` continued the exact

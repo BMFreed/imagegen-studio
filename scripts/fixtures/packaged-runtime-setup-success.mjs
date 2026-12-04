@@ -97,7 +97,13 @@ function assertTransfer(request, route, input) {
   })
 }
 
-async function observeSetup(page, mode, rollback = false, downloadBootstrap = mode === 'install') {
+async function observeSetup(
+  page,
+  mode,
+  rollback = false,
+  downloadBootstrap = mode === 'install',
+  timeout = operationTimeout,
+) {
   await page.evaluate(() => {
     const stages = []
     const stop = globalThis.api.runtime.onInstallationProgressChanged(({ operation }) => {
@@ -121,7 +127,7 @@ async function observeSetup(page, mode, rollback = false, downloadBootstrap = mo
         }
         return false
       },
-      { timeout: operationTimeout },
+      { timeout },
     )
     .toBe(true)
   assert.equal(terminal.state, rollback ? 'failed' : 'succeeded', JSON.stringify(terminal))

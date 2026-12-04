@@ -308,7 +308,7 @@ async function readInterruptedAssembly(runtime, cut) {
     previousPointer: null,
   })
   let processRecord
-  if (cut.recoverBeforeWheelSync) {
+  if (cut.recoverBeforeWheelSync || cut.recoverDuringWheelSync) {
     assert.ok(cut.processRecord)
     processRecord = await readRuntimeWitness(
       runtimeProcessRecord(runtime, attemptId),
@@ -317,9 +317,23 @@ async function readInterruptedAssembly(runtime, cut) {
     const value = JSON.parse(processRecord.contents)
     assert.deepEqual(value, cut.processRecordValue)
     assert.match(value.namespace, /^pid:\[\d+\]$/)
+    const group = value.group
+    if (cut.recoverDuringWheelSync) {
+      assert.ok(group && Number.isSafeInteger(group.pid) && group.pid > 1)
+      assert.notEqual(group.pid, owner.pid)
+      assert.match(group.startTicks, /^[1-9]\d*$/)
+      assert.deepEqual(group, {
+        bootId: owner.bootId,
+        namespace: value.namespace,
+        pid: group.pid,
+        startTicks: group.startTicks,
+      })
+    } else {
+      assert.equal(group, null)
+    }
     assert.deepEqual(value, {
       ...claimValue,
-      group: null,
+      group,
       namespace: value.namespace,
       previousPointer: null,
       runtimeId,
@@ -340,6 +354,75 @@ async function assertNoRuntimeClaims(runtime, attemptIds) {
     absence(path.join(runtime, '.igs-runtime-install-recovery.claim.json')),
     ...attemptIds.map((attempt) => absence(runtimeProcessRecord(runtime, attempt))),
   ])
+}
+
+async function assertLiveWheelSyncWitness({ dataRoot, runtime, cut, manifest }) {
+  const { group } = cut.processRecordValue
+  const sync = cut.wheelSyncWitness
+  assert.ok(group && sync)
+  const slot = path.join(runtime, 'environments', cut.runtimeId)
+  const bootstrap = path.join(slot, 'bootstrap')
+  const uv = path.join(bootstrap, manifest.uv.executable)
+  assert.equal(sync.pid, group.pid)
+  assert.equal(sync.startTicks, group.startTicks)
+  assert.equal(sync.parentPid, cut.owner.pid)
+  assert.equal(sync.processGroupId, group.pid)
+  assert.equal(sync.sessionId, group.pid)
+  assert.equal(sync.executable, uv)
+  assert.equal(sync.cwd, bootstrap)
+  assert.deepEqual(sync.argv, [
+    uv,
+    '--no-config',
+    'pip',
+    'sync',
+    '--no-index',
+    '--no-build',
+    '--require-hashes',
+    '--link-mode',
+    'copy',
+    '--find-links',
+    path.join(bootstrap, 'wheels'),
+    '--python',
+    path.join(slot, 'bin/python'),
+    '-',
+  ])
+
+  const log = path.join(dataRoot, 'logs/worker', `runtime-assembly-${cut.runtimeId}.log`)
+  assert.equal(sync.log.path, log)
+  assert.equal(await realpath(log), log)
+  const { bytesBefore, bytesObserved, downloadedWheelNames } = sync.log
+  assert.ok(Number.isSafeInteger(bytesBefore) && bytesBefore >= 0)
+  assert.ok(Number.isSafeInteger(bytesObserved) && bytesObserved > bytesBefore)
+  assert.ok(bytesObserved <= 8 * 1024 ** 2)
+  const file = await open(log, fileFlags)
+  try {
+    const info = await file.stat({ bigint: true })
+    assert.ok(info.isFile() && info.nlink === 1n && info.uid === BigInt(process.getuid()))
+    assert.equal(String(info.dev), sync.log.device)
+    assert.equal(String(info.ino), sync.log.inode)
+    assert.ok(info.size >= BigInt(bytesObserved))
+    const prefix = Buffer.alloc(bytesObserved)
+    let offset = 0
+    while (offset < bytesObserved) {
+      const { bytesRead } = await file.read(prefix, offset, bytesObserved - offset, offset)
+      assert.ok(bytesRead > 0)
+      offset += bytesRead
+    }
+    assert.equal(sha(prefix), sync.log.sha256)
+    const expanded = prefix.subarray(bytesBefore).toString('utf8')
+    const downloaded = [...expanded.matchAll(/^\s*Downloaded ([a-z0-9._-]+)\s*$/gim)].map(
+      (match) => match[1],
+    )
+    const names = new Set(
+      manifest.wheels.filter(({ url }) => url).map(({ distribution }) => distribution),
+    )
+    assert.ok(Array.isArray(downloadedWheelNames) && downloadedWheelNames.length > 0)
+    for (const name of downloadedWheelNames) {
+      assert.ok(names.has(name) && downloaded.includes(name), name)
+    }
+  } finally {
+    await file.close()
+  }
 }
 
 function expectedReview(transport, manifest) {
@@ -424,6 +507,7 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
       'disk',
       'interrupt-before-wheel-sync',
       'recover-before-wheel-sync',
+      'recover-during-wheel-sync',
       'success',
       'rollback',
       'protocol-repair',
@@ -437,6 +521,8 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
   const cancelTransfer = mode === 'cancel' || cancelKeyboard || cancelReload
   const interruptBeforeWheelSync = mode === 'interrupt-before-wheel-sync'
   const recoverBeforeWheelSync = mode === 'recover-before-wheel-sync'
+  const recoverDuringWheelSync = mode === 'recover-during-wheel-sync'
+  const recoverInterruptedSetup = recoverBeforeWheelSync || recoverDuringWheelSync
   const runs = path.join(
     os.userInfo().homedir,
     '.codex/artifacts/imagegen-studio/runs/packaged-runtime-setup',
@@ -466,6 +552,7 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
         'incompatible',
         'interrupt-before-wheel-sync',
         'recover-before-wheel-sync',
+        'recover-during-wheel-sync',
         'success',
         'rollback',
       ].includes(mode),
@@ -475,7 +562,7 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
   } else {
     assert.equal(manifest.schemaVersion, 1)
     assert.equal(
-      interruptBeforeWheelSync || recoverBeforeWheelSync,
+      interruptBeforeWheelSync || recoverInterruptedSetup,
       false,
       'The interruption control requires a bootstrap release.',
     )
@@ -519,6 +606,7 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
     disk: ['/runtime.zip', '/big-lama.pt'],
     'interrupt-before-wheel-sync': ['/runtime.zip', '/big-lama.pt'],
     'recover-before-wheel-sync': ['/runtime.zip', '/big-lama.pt'],
+    'recover-during-wheel-sync': ['/runtime.zip', '/big-lama.pt'],
     success: ['/runtime.zip', '/big-lama.pt', '/big-lama.pt'],
     rollback: ['/runtime.zip', '/big-lama.pt', '/big-lama.pt'],
     'protocol-repair': ['/runtime.zip', '/big-lama.pt'],
@@ -639,6 +727,7 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
           unsupportedDriverProbe: mode === 'incompatible',
           ...(interruptBeforeWheelSync ? { interruptBeforeWheelSync: true } : {}),
           ...(recoverBeforeWheelSync ? { recoverBeforeWheelSync: true } : {}),
+          ...(recoverDuringWheelSync ? { recoverDuringWheelSync: true } : {}),
           ...(mode === 'rollback' ? { postActivationCudaFault: true } : {}),
           ...(protocolRepair ? { repairDataRoot: dataRoot } : {}),
         },
@@ -703,7 +792,7 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
       })
     },
     async runInterruptedAssembly({ launch, closeNormally, confirmCut }) {
-      assert.ok(interruptBeforeWheelSync || recoverBeforeWheelSync)
+      assert.ok(interruptBeforeWheelSync || recoverInterruptedSetup)
       const installed = await launch('setup-v2-interrupted')
       const { page } = installed
       const initialStatus = await getRuntimeSetupStatus(page)
@@ -724,8 +813,9 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
       assert.match(cut.attemptId, /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/)
       assert.match(cut.runtimeId, /^release-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/)
       assert.equal(cut.pointerAbsent, true)
-      assert.equal(cut.wheelSyncStarted, false)
+      assert.equal(cut.wheelSyncStarted, recoverDuringWheelSync)
       assert.equal(cut.recoverBeforeWheelSync === true, recoverBeforeWheelSync)
+      assert.equal(cut.recoverDuringWheelSync === true, recoverDuringWheelSync)
 
       await waitClosed([...tasks, ...closes])
       const transferred = expectedRoutes.map((route) => {
@@ -753,9 +843,12 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
         assert.equal(await hashFile(filename), source.sha256)
       }
       const before = await readInterruptedAssembly(runtime, cut)
+      if (recoverDuringWheelSync) {
+        await assertLiveWheelSyncWitness({ dataRoot, runtime, cut, manifest })
+      }
 
       const restarted = await launch('setup-v2-restarted')
-      if (recoverBeforeWheelSync) {
+      if (recoverInterruptedSetup) {
         const {
           claim: _claim,
           journal: _journal,
@@ -834,7 +927,13 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
           recovered = await assertUninstalled()
           await openRuntimeSetupReview(restarted.page, 'install', retryReview)
           assert.deepEqual(await assertUninstalled(), recovered)
-          retry = await observeSetup(restarted.page, 'install', false, false)
+          retry = await observeSetup(
+            restarted.page,
+            'install',
+            false,
+            false,
+            recoverDuringWheelSync ? 420_000 : undefined,
+          )
           await waitClosed([...tasks, ...closes])
           assert.deepEqual(requests, transferred)
           publication = await readPublication()

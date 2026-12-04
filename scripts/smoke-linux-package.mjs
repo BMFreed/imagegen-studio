@@ -17,6 +17,7 @@ import {
   open,
   readFile,
   readdir,
+  readlink,
   realpath,
   unlink,
   writeFile,
@@ -54,9 +55,11 @@ const runtimeSetupKeyboard = runtimeSetupReviewKeyboard || runtimeSetupCancelKey
 const runtimeSetupReload = runtimeSetupControl === 'cancel-reload'
 const runtimeSetupCancelRestart = runtimeSetupCancelKeyboard || runtimeSetupReload
 const runtimeSetupLifecycle = ['success', 'rollback'].includes(runtimeSetupControl)
-const runtimeSetupRecoverBeforeSync = runtimeSetupControl === 'recover-before-wheel-sync'
+const runtimeSetupRecoverDuringSync = runtimeSetupControl === 'recover-during-wheel-sync'
+const runtimeSetupRecover =
+  runtimeSetupRecoverDuringSync || runtimeSetupControl === 'recover-before-wheel-sync'
 const runtimeSetupInterruptedAssembly =
-  runtimeSetupRecoverBeforeSync || runtimeSetupControl === 'interrupt-before-wheel-sync'
+  runtimeSetupRecover || runtimeSetupControl === 'interrupt-before-wheel-sync'
 const protocolRepair = runtimeSetupControl === 'protocol-repair'
 const protocolRepairTrainedFlag = process.env.IMAGEGEN_LINUX_PACKAGE_PROTOCOL_REPAIR_TRAINED
 const protocolRepairTrained = protocolRepairTrainedFlag === '1'
@@ -269,20 +272,22 @@ const nativeMemoryGiB = boundedTrained ? 12 : 4
 const nativeDeadlineSeconds =
   trainedFixture || onlineTrainedReport
     ? 420
-    : runtimeSetupControl &&
-        (!runtimeSetupObserved || runtimeSetupLifecycle || runtimeSetupInterruptedAssembly)
-      ? 360
-      : noobaiInstall
-        ? noobaiComponentInstall
-          ? 180
-          : 900
-        : noobaiMatrix
-          ? 360
-          : noobaiPreviewMode
+    : runtimeSetupRecoverDuringSync
+      ? 480
+      : runtimeSetupControl &&
+          (!runtimeSetupObserved || runtimeSetupLifecycle || runtimeSetupInterruptedAssembly)
+        ? 360
+        : noobaiInstall
+          ? noobaiComponentInstall
             ? 180
-            : largeLayeredHomeScale
+            : 900
+          : noobaiMatrix
+            ? 360
+            : noobaiPreviewMode
               ? 180
-              : 120
+              : largeLayeredHomeScale
+                ? 180
+                : 120
 const boundedExecute = (command, args, options) =>
   execute(
     command,
@@ -504,6 +509,7 @@ assert.ok(
       'protocol-repair',
       'interrupt-before-wheel-sync',
       'recover-before-wheel-sync',
+      'recover-during-wheel-sync',
     ].includes(runtimeSetupControl) &&
       (!runtimeSetupInterruptedAssembly || kdeChooser) &&
       !trainedFixture &&
@@ -1458,7 +1464,7 @@ if (runtimeSetupObserved) {
     ].map((file) => path.join(repo, file)),
   )
 }
-if (runtimeSetupRecoverBeforeSync) {
+if (runtimeSetupRecover) {
   sourcePaths.push(
     ...[
       'src/main/runtime/offline-runtime-assembly.ts',
@@ -2159,6 +2165,40 @@ async function crashForRecovery(state, beforeSignal) {
   return evidence
 }
 
+async function observeInterruptedWheelGroup(receipt, bootId) {
+  const { group, namespace } = receipt.processRecordValue
+  assert.equal(group.bootId, bootId)
+  assert.equal(group.namespace, namespace)
+  assert.equal(namespace, await readlink('/proc/self/ns/pid'))
+  assert.ok(Number.isSafeInteger(group.pid) && group.pid > 1 && group.pid !== receipt.pid)
+  assert.match(group.startTicks, /^[1-9]\d*$/)
+
+  const absent = () => {
+    try {
+      process.kill(-group.pid, 0)
+      return false
+    } catch (error) {
+      if (error.code === 'ESRCH') return true
+      throw error
+    }
+  }
+  const start = performance.now()
+  const absentOnFirstProbe = absent()
+  if (!absentOnFirstProbe) {
+    const deadline = start + 180_000
+    while (!absent()) {
+      assert.ok(performance.now() < deadline, 'Interrupted wheel sync group remains present.')
+      await delay(50)
+    }
+  }
+  return {
+    group,
+    absentOnFirstProbe,
+    absentBeforeRestart: true,
+    waitedMs: Math.round(performance.now() - start),
+  }
+}
+
 async function confirmRuntimeAssemblyCut(state) {
   assert.ok(runtimeSetupInterruptedAssembly && lifetimes.length === 1 && lifetimes[0] === state)
   const closed = await bounded(state.closePromise, 300_000, 'Interrupted assembly Main exit')
@@ -2186,12 +2226,15 @@ async function confirmRuntimeAssemblyCut(state) {
   })
   assert.equal(receipt.pid, state.mainPid)
   assert.equal(receipt.phase, 'preparing')
-  assert.equal(receipt.wheelSyncStarted, false)
+  assert.equal(receipt.wheelSyncStarted, runtimeSetupRecoverDuringSync)
   state.crashIntent = {
     expectedSignal: 'SIGKILL',
     mainOnly: true,
     nativeIdentity: original.nativeIdentity,
   }
+  const wheelGroupExit = runtimeSetupRecoverDuringSync
+    ? await observeInterruptedWheelGroup(receipt, bootId)
+    : undefined
   state.scopeExit = await confirmQualificationProcessExit(state.checks, { execute: boundedExecute })
   assert.ok(state.scopeExit.confirmed)
   assert.deepEqual(state.pageErrors, [])
@@ -2202,6 +2245,7 @@ async function confirmRuntimeAssemblyCut(state) {
     intent: state.crashIntent,
     wrapperExit: closed,
     scopeExit: state.scopeExit,
+    ...(wheelGroupExit && { wheelGroupExit }),
   })
   return receipt
 }
@@ -2894,7 +2938,7 @@ try {
               closeNormally,
               confirmCut: confirmRuntimeAssemblyCut,
             })
-            assert.equal(lifetimes.length, runtimeSetupRecoverBeforeSync ? 3 : 2)
+            assert.equal(lifetimes.length, runtimeSetupRecover ? 3 : 2)
             assert.ok(lifetimes[0].crashPhysicalExit && !lifetimes[0].normalPhysicalExit)
             assert.ok(lifetimes.slice(1).every((state) => state.normalPhysicalExit))
             assert.ok(lifetimes.every((state) => !state.forcedCleanup))
@@ -3228,7 +3272,7 @@ try {
                     : runtimeSetupReload
                       ? 'Qualification AppImage reloads the renderer during a signed Setup transfer, cancels the same operation, and reopens without an installed runtime.'
                       : runtimeSetupInterruptedAssembly
-                        ? runtimeSetupRecoverBeforeSync
+                        ? runtimeSetupRecover
                           ? 'Qualification AppImage reconciles an interrupted attempt and installs a distinct slot in the same profile.'
                           : 'Qualification AppImage interrupts Main before online wheel sync and reopens with the preparing attempt retained.'
                         : runtimeSetupControl
@@ -3494,7 +3538,7 @@ console.log(
               : noobaiPreviewMode
                 ? `PASS packaged NoobAI ${noobaiPreviewMode} Preview and Cancel with normal physical close`
                 : runtimeSetupInterruptedAssembly
-                  ? runtimeSetupRecoverBeforeSync
+                  ? runtimeSetupRecover
                     ? 'PASS packaged interrupted Setup retries in the same profile and reopens Ready'
                     : 'PASS packaged runtime interruption preserves state, refuses Setup on restart, and closes normally'
                   : runtimeSetupControl

@@ -429,3 +429,88 @@ snapshots remain available. The retained trained profile was untouched.
 These runs exercise the clean-profile cut before wheel sync. Interruption
 during live sync, a fault in either qualification phase, repeated recovery
 interruption and publication through the shipping channel remain separate.
+
+### Cut during live upstream wheel sync
+
+The source check for this control used InvokeAI
+`64ff2c600f04d220e470fdaeec570bd402af42a7`.
+`invokeai/app/services/model_install/install_staging_ledger.py` retains claims
+whose owners cannot be proven gone.
+`invokeai/app/services/model_install/model_install_default.py`,
+`invokeai/app/services/model_manager/model_manager_default.py`,
+`invokeai/app/services/invoker.py` and `invokeai/app/api/dependencies.py` wire
+that decision into startup. Launcher
+`c267bdb439519216b277a7a8c6ad408b9d79efce` uses a frozen `uv sync` in
+`src/main/install-manager.ts`, called from `src/main/index.ts`, and cancels
+the current command through `src/lib/command-runner.ts` and
+`src/lib/pty-utils.ts`. Neither donor provides a native restart test with an
+admitted, detached `uv` group surviving Main.
+
+`recover-during-wheel-sync` uses the shipped assembly and ownership code
+inside a separate qualification AppImage. The fault point waits for the exact
+`uv pip sync` process and a downloaded wheel listed in the signed manifest.
+It binds the process and command log to the durable sidecar before terminating
+its own Main. The outer runner verifies disappearance of the recorded process
+group in the same boot and namespace before restarting. The retry requires
+explicit Setup consent, verifies the retained incomplete slot and separate
+new slot, and closes and reopens the same profile.
+
+The first native attempt, `20261204-live-sync-recovery-r2`, reached PyPI and
+logged downloads from the signed manifest. The observer failed before its
+cut receipt and the AppImage closed normally after reporting a failed Setup.
+The assembler normalized the observer error, so the exact failing assertion
+is unavailable. The next build reads the executable before collecting the
+rest of `/proc`, repeats the executable check after that sample and records
+any observer error before the assembler normalizes it.
+
+In `20261204-live-sync-recovery-r3`, the cut occurred once the genuine gated
+`uv` reported `Downloaded nvidia-cufile-cu12`. The process was still alive
+after its Main had exited. The qualification operator sent `SIGTERM` by
+pidfd to the exact test-owned UV leader after verifying its executable,
+arguments, start time, boot, namespace and scope. The native runner observed
+group absence before starting AppImage again. Keep the separately recorded
+signal and post-Main process witness when using this receipt. This control
+exercises recovery after a controlled group exit. Automatic drain time and
+an AppImage opened while this particular group was live remain unmeasured.
+
+R3 reopened the same profile, kept the first slot and admitted a different
+candidate after explicit consent. The fixture's 280-second terminal observer
+expired during retry wheel sync. The app closed normally and canceled that
+attempt. The R4 replay uses the same AppImage with a 420-second retry
+observer and a 480-second per-lifetime limit for this control. The outer
+scope stays at 600 seconds with a 4 GiB memory ceiling and zero swap. The
+test supervisor observes the live child after Main has exited, then releases
+the exact owned group without waiting for its full network transfer.
+
+Run `20261204-live-sync-recovery-r4` passed on Ubuntu 26.04.1, kernel
+`7.0.0-44-generic`, ext4 and the reference RTX 4080 with NVIDIA driver
+`615.71.09`. The 147,910,795-byte AppImage had SHA-256
+`d5af5ebf27705af473f530ad89e7e6e3c9b55846f69afd48ceb1c97b2e3bd91b`.
+The observed wheel was again `nvidia-cufile-cu12`. The supervisor verified
+that UV outlived Main and sent the targeted signal five seconds after that
+observation. The runner saw the group gone before the restart. Main settled
+the old journal as failed and retained the slot's markers and interpreter
+link. An explicit Setup reviewed 3,154,463,513 bytes of signed upstream
+wheels. The bootstrap and LaMa from the two original fixture transfers were
+reused. The new slot installed 67 packages, including the local worker wheel,
+passed the CPU and CUDA qualification passes and reopened Ready. The two
+AppImage lifetimes after the cut closed normally.
+
+Independent readback matched the embedded ASAR, 42 production members, 22
+native source pins, the two signed runtime envelopes and the raw cut record.
+It independently verified 30 recorded process identities had exited. The
+live proof is in `recover-during-wheel-sync/report.json`,
+`live-group-after-main.json`, `controlled-uv-exit-signal.json` and
+`independent-live-audit.json` within the R4 run. The test uses a qualification
+key and loopback for the signed bootstrap and LaMa, with actual upstream
+wheel downloads. A native refusal while the UV group remains alive, a cut
+inside either worker qualification pass and the production host replay are
+separate cases.
+
+On the same AppImage, `interrupt-before-wheel-sync` still refused a legacy
+attempt with `RUNTIME_INSTALL_RECOVERY_REQUIRED` and retained its original
+claim, journal and slot. The reopened lifetime closed normally. Independent
+readback confirmed another 20 recorded process identities had exited. Both
+native wrappers returned zero. The earlier fixture-enabled regression run
+passed 303 tests with zero skips, and typecheck, app build, scoped ESLint and
+Prettier passed. Cleanup kept the exact AppImage and compact state receipts.

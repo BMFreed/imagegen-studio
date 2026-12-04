@@ -692,8 +692,11 @@ collect when the production delivery inputs and test hosts are available.
       The same repaired slot generated and reopened one accepted NoobAI EPS
       result. The packaged pre-wheel-sync cut passed an explicit Setup retry in
       the same clean profile after verified exit. A legacy attempt without
-      process ownership evidence still refuses. In-flight sync and qualification
-      interruption remain open.
+      process ownership evidence still refuses. A real in-flight PyPI wheel
+      sync survived the Main cut. After the test supervisor stopped that exact
+      UV leader and the group exited, a fresh explicit Setup in the same profile
+      passed CPU and CUDA qualification and reopened Ready. Interruption inside
+      either worker qualification pass remains open.
       [Release criteria](../specs/01-implementation-roadmap.md#фаза-5-первый-linuxnvidia-релиз) · [Local trained control](./phase-5-release-acceptance-runbook.md#trained-generation-from-the-online-installed-slot) · [Native recovery](./phase-5-packaged-runtime-installation-recovery-research.md#runtime-process-admission-and-recovery)
 - [ ] **7. Record release acceptance.** Save the AppImage, runtime and model
       identities and the results for supported scenarios. Update each promise
