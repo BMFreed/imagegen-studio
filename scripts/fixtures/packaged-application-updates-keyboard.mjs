@@ -1,7 +1,7 @@
 /** Exercise the stock Updates dialog through trusted native keyboard input. */
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { appendFile, lstat, readFile, realpath, writeFile } from 'node:fs/promises'
+import { appendFile, lstat, readFile, readdir, realpath, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
@@ -126,6 +126,7 @@ export async function runPackagedApplicationUpdatesKeyboard({
   launch,
   closeNormally,
   identity,
+  signed = false,
 }) {
   const strict = process.env.IMAGEGEN_APPLICATION_UPDATES_KEYBOARD_STRICT
   assert.ok(strict === undefined || strict === '1')
@@ -153,6 +154,17 @@ export async function runPackagedApplicationUpdatesKeyboard({
   const tracePath = path.join(root, 'application-updates-keyboard.ndjson')
   await writeFile(tracePath, '', { flag: 'wx', mode: 0o600 })
   const record = async (entry) => await appendFile(tracePath, JSON.stringify(entry) + '\n')
+  if (signed) {
+    assert.equal(atspi, 'orca')
+    return await runSignedUpdatesKeyboard({
+      root,
+      packageBefore,
+      launch,
+      closeNormally,
+      identity,
+      record,
+    })
+  }
   const capturesAudio = atspi === 'orca-audio'
   const usesOrca = capturesAudio || atspi === 'orca' || atspi === 'orca-forced'
   const speechLog = path.join(path.dirname(root), 'orca-debug.log')
@@ -479,5 +491,216 @@ export async function runPackagedApplicationUpdatesKeyboard({
   )
   assert.equal(failure, undefined, 'Updates observation could not finish. See the native trace.')
   if (strict) assert.deepEqual(issues, [])
+  return result
+}
+
+async function runSignedUpdatesKeyboard({
+  root,
+  packageBefore,
+  launch,
+  closeNormally,
+  identity,
+  record,
+}) {
+  const run = path.dirname(root)
+  const readJson = async (name) => JSON.parse(await readFile(path.join(run, name), 'utf8'))
+  const signed = await readJson('signed-keyboard.json')
+  const { availableVersion, releaseNotes, releaseAssetPath, successor } = signed
+  assert.equal(signed.schemaVersion, 1)
+  assert.match(availableVersion, /^\d+\.\d+\.\d+$/)
+  assert.ok(releaseNotes.trim())
+  assert.match(releaseAssetPath, /^\/[\w.-]+\.AppImage$/)
+  assert.match(successor.sha256, /^[0-9a-f]{64}$/)
+  assert.ok(Number.isSafeInteger(successor.size) && successor.size > 0)
+  const packageDir = path.dirname(packageBefore.path)
+  const installationEntries = async () =>
+    (await readdir(packageDir)).filter((name) => name.startsWith('.igs-app-update-')).sort()
+  assert.deepEqual(await installationEntries(), [])
+  const allowTransfer = path.join(run, 'release-download')
+  await assert.rejects(lstat(allowTransfer), { code: 'ENOENT' })
+  const speechLog = path.join(run, 'orca-debug.log')
+  const orca = await readJson('orca-ready.json')
+  assert.equal(orca.capture, null)
+  const readWire = async () =>
+    (await readFile(path.join(run, 'signed-wire.ndjson'), 'utf8'))
+      .split('\n')
+      .filter(Boolean)
+      .map(JSON.parse)
+  const assetEntries = (entries) => entries.filter(({ pathname }) => pathname === releaseAssetPath)
+  const cachePath = path.join(
+    root,
+    'cache/imagegen-studio-updater/pending',
+    path.basename(releaseAssetPath),
+  )
+  const state = await launch('application-updates-keyboard-signed')
+  const { page } = state
+  const dialogName = 'Application Updates'
+  const dialog = page.getByRole('dialog', { name: dialogName, exact: true })
+  const help = page.getByRole('button', { name: 'Help menu', exact: true })
+  const releaseRegion = dialog.getByRole('region', { name: 'Release notes', exact: true })
+  const button = (name) => dialog.getByRole('button', { name, exact: true })
+  const observations = []
+  const issues = []
+  let downloaded
+  let failure
+
+  async function observe(phase, expectedDialog, options = {}) {
+    const { phrases, offset, focusName } = options
+    let speech = null
+    if (phrases) {
+      await expect
+        .poll(
+          async () => {
+            const log = (await readFile(speechLog)).subarray(offset).toString('utf8')
+            const lines = log
+              .split('\n')
+              .slice(0, -1)
+              .filter((line) => line.includes('SPEECH OUTPUT:'))
+            speech = phrases.map((phrase) => lines.find((line) => line.includes(phrase)) ?? null)
+            return speech.every(Boolean)
+          },
+          { timeout: 3_000 },
+        )
+        .toBe(true)
+        .catch(() => {})
+      if (!speech?.every(Boolean)) issues.push(`Orca did not announce ${phase}.`)
+    }
+    const focus = await readFocus(page)
+    if (
+      focus.dialog !== expectedDialog ||
+      !focus.visible ||
+      (focusName && focus.name !== focusName)
+    ) {
+      issues.push(`Visible keyboard focus was lost at ${phase}.`)
+    }
+    const observation = { phase, focus, speech, speechOffset: offset ?? null }
+    observations.push(observation)
+    await record(observation)
+    await page.screenshot({ path: path.join(root, `${phase}.png`), animations: 'disabled' })
+  }
+
+  try {
+    assert.ok(state.appImageMount, 'The signed keyboard case requires the stock FUSE mount.')
+    const input = await connectNativeInput(state, record, root)
+    await input.resize(900, 620)
+    async function tabTo(target, phase, limit = 12) {
+      for (let count = 0; count < limit; count++) {
+        if (await target.evaluate((element) => element === document.activeElement)) break
+        await input.press('Tab', phase)
+      }
+      await expect(target).toBeFocused()
+    }
+    const speechOffset = async () => (await lstat(speechLog)).size
+    await tabTo(help, 'reach-help', 60)
+    await input.press('Return', 'open-help')
+    await expect(page.getByText('Check for Updates…', { exact: true })).toBeVisible()
+    await input.press('Down', 'select-updates-menu-option')
+    const openingOffset = await speechOffset()
+    await input.press('Return', 'open-signed-updates')
+    await expect(dialog.getByText(availableVersion, { exact: true })).toBeVisible()
+    await expect(dialog.getByText('Publisher signature verified.', { exact: true })).toBeVisible()
+    assert.equal(await dialog.getAttribute('aria-modal'), 'true')
+    assert.equal((await releaseRegion.textContent()).trim(), releaseNotes)
+    const beforeConsent = await readWire()
+    assert.equal(
+      beforeConsent.filter(
+        ({ phase, pathname }) => phase === 'request' && pathname === '/latest-linux.yml',
+      ).length,
+      1,
+    )
+    assert.deepEqual(assetEntries(beforeConsent), [])
+    await assert.rejects(lstat(cachePath), { code: 'ENOENT' })
+    await observe('signed-update-available', dialogName, {
+      phrases: ['Update available'],
+      offset: openingOffset,
+    })
+
+    await tabTo(button('Close'), 'move-before-authenticated-release-notes')
+    const notesOffset = await speechOffset()
+    await tabTo(releaseRegion, 'reach-authenticated-release-notes')
+    await observe('signed-release-notes', dialogName, {
+      phrases: ['Release notes', releaseNotes],
+      offset: notesOffset,
+      focusName: 'Release notes',
+    })
+    await tabTo(button('Download'), 'reach-download')
+    assert.deepEqual(assetEntries(await readWire()), [])
+    const downloadingOffset = await speechOffset()
+    await input.press('Return', 'consent-to-signed-download')
+    await expect(dialog.getByText('Downloading and verifying…', { exact: true })).toBeVisible()
+    await expect
+      .poll(async () => assetEntries(await readWire()).some(({ phase }) => phase === 'held'))
+      .toBe(true)
+    await observe('signed-download-held', dialogName, {
+      phrases: ['Application update download status. Downloading and verifying'],
+      offset: downloadingOffset,
+      focusName: 'Close',
+    })
+    assert.ok(!assetEntries(await readWire()).some(({ phase }) => phase === 'sent'))
+    const completionOffset = await speechOffset()
+    await writeFile(allowTransfer, '', { flag: 'wx', mode: 0o600 })
+
+    await expect(dialog.getByText('Download completed', { exact: true })).toBeVisible({
+      timeout: 20_000,
+    })
+    const cached = await identity(cachePath)
+    assert.deepEqual({ size: cached.sizeBytes, sha256: cached.sha256 }, successor)
+    downloaded = cached
+    await observe('signed-download-completed', dialogName, {
+      phrases: ['Download completed'],
+      offset: completionOffset,
+      focusName: 'Close',
+    })
+    await tabTo(button('Review installation'), 'reach-installation-review')
+    await input.press('Return', 'open-installation-review')
+    await expect(
+      dialog.getByRole('heading', { name: 'Installation preview', exact: true }),
+    ).toBeVisible()
+    await observe('signed-installation-review-open', dialogName, { focusName: 'Install later' })
+    await expect(button('Install and restart')).toBeEnabled({ timeout: 25_000 })
+    await observe('signed-installation-review', dialogName, { focusName: 'Install later' })
+    await tabTo(button('Install later'), 'reach-install-later')
+    await input.press('Return', 'dismiss-signed-installation-review')
+    await expect(dialog).toBeHidden()
+    await expect(help).toBeFocused()
+    await observe('signed-review-dismissed', null)
+    const transfer = assetEntries(await readWire())
+    assert.equal(transfer.filter(({ phase }) => phase === 'request').length, 1)
+    assert.equal(transfer.filter(({ phase }) => phase === 'sent').length, 1)
+  } catch (error) {
+    failure = String(error)
+    await page.screenshot({ path: path.join(root, 'signed-case-stopped.png') }).catch(() => {})
+  } finally {
+    await closeNormally(state)
+  }
+  assert.deepEqual(await identity(packageBefore.path), packageBefore)
+  const installEntriesAfter = await installationEntries()
+  const result = {
+    ...signed,
+    orca,
+    issues,
+    observations,
+    downloaded,
+    failure: failure ?? null,
+    installEntriesAfter,
+    package: packageBefore,
+    nativePhysicalExit: state.normalPhysicalExit,
+    appImageUnmount: state.appImageUnmount,
+  }
+  await writeFile(
+    path.join(root, 'signed-updates-keyboard.json'),
+    JSON.stringify(result, null, 2) + '\n',
+    {
+      flag: 'wx',
+      mode: 0o600,
+    },
+  )
+  assert.equal(
+    failure,
+    undefined,
+    'Signed Updates observation could not finish. See the native trace.',
+  )
+  assert.deepEqual(installEntriesAfter, [], 'Review dismissal must not stage installation.')
+  assert.deepEqual(issues, [])
   return result
 }

@@ -739,8 +739,15 @@ test('Download is explicit, captures the displayed version and shows polled tran
   expect(await calls(page)).toMatchObject({ checkCalls: 0, downloadVersions: [], statusCalls: 0 })
   await openUpdates(page)
   expect(await calls(page)).toMatchObject({ checkCalls: 1, downloadVersions: [] })
-  await dialog(page).getByRole('button', { exact: true, name: 'Download' }).click()
-  await expect(dialog(page).getByRole('status')).toContainText('Downloading and verifying…')
+  const download = dialog(page).getByRole('button', { exact: true, name: 'Download' })
+  const close = dialog(page).getByRole('button', { exact: true, name: 'Close' })
+  const liveRegion = dialog(page).getByRole('group', { name: 'Application update download status' })
+  await expect(liveRegion).toHaveAttribute('aria-live', 'polite')
+  await page.keyboard.press('Tab')
+  await download.focus()
+  await page.keyboard.press('Enter')
+  await expect(liveRegion).toContainText('Downloading and verifying…')
+  await expect(close).toBeFocused()
   await expect(dialog(page)).toContainText('Closing this dialog leaves the download running.')
   await expect(dialog(page).getByRole('button', { exact: true, name: 'Close' })).toBeEnabled()
   await expect(
@@ -750,7 +757,7 @@ test('Download is explicit, captures the displayed version and shows polled tran
     (progress) => (globalThis as UpdatesGlobal).applicationUpdatesFixture.setStatus(progress),
     downloadStatus('downloading', 1024, 4096),
   )
-  await expect(dialog(page).getByRole('status')).toContainText('1.0 KiB of 4.0 KiB')
+  await expect(dialog(page)).toContainText('1.0 KiB of 4.0 KiB')
   await expect(dialog(page).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '25')
   expect(await calls(page)).toMatchObject({
     checkCalls: 1,
@@ -763,6 +770,7 @@ test('Download is explicit, captures the displayed version and shows polled tran
     (globalThis as UpdatesGlobal).applicationUpdatesFixture.releaseDownload(1),
   )
   await expect(dialog(page)).toContainText('Download completed')
+  await expect(close).toBeFocused()
   await expect(dialog(page)).toContainText('The saved file matches the update metadata checksum.')
   await expect(dialog(page)).toContainText(
     'Publisher authenticity and installation have not been verified.',
@@ -818,7 +826,8 @@ test('Close and reopen recovers a running download through read-only status with
     downloadStatus('downloading', 2048, 4096),
   )
   await openUpdates(page)
-  await expect(dialog(page).getByRole('status')).toContainText('2.0 KiB of 4.0 KiB')
+  await expect(dialog(page)).toContainText('2.0 KiB of 4.0 KiB')
+  await expect(dialog(page).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '50')
   expect(await calls(page)).toMatchObject({ checkCalls: 1, downloadVersions: ['0.2.0'] })
   await page.evaluate(() =>
     (globalThis as UpdatesGlobal).applicationUpdatesFixture.releaseDownload(1),

@@ -230,3 +230,77 @@ The two native failures, two browser failures and final result are under
 `runs/packaged-application-updates-keyboard/20261130-r5` through
 `20261130-r8`. The final run retains `updates-announcement.wav`, the
 raw speech and keyboard traces and the exact source and package pins.
+
+## Signed Update and installation review from the keyboard
+
+The positive case starts the stock AppImage in a private KDE Wayland
+session, mounts it through FUSE and verifies the mounted ASAR. A private
+NSS database trusts the local HTTPS fixture. The app trusts the disposable
+application release key. Trusted Wayland keys open Help, trigger Check,
+reach the signed notes, start Download, open Review and select Install
+later. The browser connection reads the rendered state and captures the
+screenshots. It leaves Chromium accessibility at its defaults.
+
+The HTTPS fixture holds the full AppImage GET after writing 8 MiB until
+the keyboard and Orca observation is recorded, then releases the exact
+signed payload. The case checks the cache digest, the unchanged original
+executable and the absence of an update stage beside it.
+Check and navigation to Download create no AppImage request. The signed
+target is a test release and the case ends at Install later.
+
+Baseline `5359229b` lost focus to `body` after Download removed its
+trigger and after Review replaced the footer. Orca recorded the download
+text as `UI_UPDATE`. It announced the available result and read the notes
+as the modal changed. The baseline trace has two observation errors here.
+It asked for the opening title in the signed result and recorded a new
+speech offset while the notes already had focus. The replay checks the
+available announcement and uses a separate keyboard move to the notes.
+
+InvokeAI `64ff2c600f04d220e470fdaeec570bd402af42a7` uses
+`invokeai/frontend/webv2/src/workbench/palette/CommandPaletteDialog.tsx`
+for dialog dismissal with a final focus target. Invoke Launcher
+`c267bdb439519216b277a7a8c6ad408b9d79efce` uses successive native dialogs
+in `src/main/updater.ts`, called by `src/main/main-process-manager.ts`.
+Studio's footer changes in place, so it reuses its Setup dialog's
+mounted polite group for the download announcement. It keeps one
+Close/Install later control mounted. After a focused keyboard action
+leaves the DOM, that control receives visible focus if focus would
+otherwise be left on `body`.
+
+In the final 900×620 run, Orca generated the signed update announcement,
+the exact notes after navigating to their region, the held-download
+announcement and the completion announcement. Close kept visible
+focus across download and verification. Install later had visible focus
+while Review loaded and after Install and restart became available.
+Trusted Enter on Install later returned focus to Help. One metadata GET
+and one 147,025,025-byte AppImage GET completed. The cache and server
+payload matched SHA-256
+`1d498ac2c97d8f789b31d1a2ed3c2ab1a26b21a5b8e823b6609c3ce84f9e670a`.
+The running AppImage identity was
+`54a30142db8bddc2304f8fb0b5502256da411f06d3c7bfa049e7d0bb114a2608`.
+There was no installation stage. AppImage, Orca and HTTPS exited
+normally, and the FUSE mount cleared.
+
+The first corrected run stopped at the five-second fixture timeout with
+visible focus already on Install later and the review still pending.
+The successful replay used the same AppImage and successor, a fresh
+profile and a separate 25-second bounded wait for Review to settle.
+The logs and captures are under
+`runs/packaged-application-updates-keyboard/20261204-r1` through
+`20261204-r5`. The final case checks the named live-region announcement
+in Orca's generated text. The prior
+unavailable case covers synthesized audio. The signed case checked focus
+and layout during Review. Speech for its impact details, activating
+Install and restart and public delivery remain separate cases.
+
+The focused Chromium suite passed 67 cases. The application-updates and
+hosted-review suite passed 642 cases with one platform-specific skip.
+Typecheck and the desktop build passed.
+
+Independent R3 readback matched the embedded and mounted ASAR, ten source
+pins, the signed feed, the served and cached bytes, 19 trusted key events,
+four Orca utterances and nine exited AppImage process identities. A separate
+R5 readback verified the final harness and its native receipts. After
+both readbacks, cleanup released 2,376,880,128 allocated bytes. The compact
+receipts, screenshots, logs and public test metadata remain in the run
+directories.

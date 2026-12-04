@@ -698,6 +698,11 @@ collect when the production delivery inputs and test hosts are available.
       reopened the explicitly accepted Raster and its provenance after a cold
       start. The earlier saved Project and queue history were preserved.
       [Native signed update and frozen Retry](./phase-5-signed-appimage-cuda-research.md#frozen-retry-on-the-online-installed-runtime)
+      The local test-signed AppImage also passed Check, Download and Review
+      with trusted keyboard input and Orca in KDE Wayland. Orca generated
+      the exact notes and the download announcements. Visible focus stayed
+      in the modal until Install later returned it to Help.
+      [Native signed Updates accessibility](./phase-5-application-updates-keyboard-research.md#signed-update-and-installation-review-from-the-keyboard)
       The packaged pre-wheel-sync cut passed an explicit Setup retry in
       the same clean profile after verified exit. A legacy attempt without
       process ownership evidence still refuses. A real in-flight PyPI wheel

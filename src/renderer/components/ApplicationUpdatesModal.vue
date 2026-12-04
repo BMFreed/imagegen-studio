@@ -7,7 +7,7 @@ import type {
 import { applicationUpdateRecoverySaveVersion } from '../../shared/application-updates.js'
 
 import { NAlert, NButton, NCard, NModal, NProgress, NSpin } from 'naive-ui'
-import { computed, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, useTemplateRef, watch } from 'vue'
 
 import { AppLayer } from '../../../docs/prototype-app/src/theme/app-layers.js'
 
@@ -85,6 +85,7 @@ const previewView = computed(
       props.installError !== null ||
       props.installPreview !== null),
 )
+const downloadVisible = computed(() => !previewView.value && activeDownload.value && !props.error)
 const installationEligible = computed(
   () =>
     recoveryAllowsInstallation.value &&
@@ -150,17 +151,42 @@ const transferPercent = computed(() => {
     : null
 })
 
-function download() {
+function keepKeyboardFocus(event: MouseEvent) {
+  const trigger = event.currentTarget
+  if (
+    !(trigger instanceof HTMLButtonElement) ||
+    trigger !== document.activeElement ||
+    !trigger.matches(':focus-visible')
+  ) {
+    return
+  }
+  void nextTick(() => {
+    const button = closeButton.value?.$el
+    if (
+      show.value &&
+      document.activeElement === document.body &&
+      button instanceof HTMLButtonElement &&
+      button.isConnected &&
+      !button.disabled
+    ) {
+      button.focus({ preventScroll: true })
+    }
+  })
+}
+
+function download(event: MouseEvent) {
   const version = props.snapshot?.availableVersion
   if (canDownload.value && version) {
     emit('download', version)
+    keepKeyboardFocus(event)
   }
 }
 
-function reviewInstallation() {
+function reviewInstallation(event: MouseEvent) {
   const version = props.snapshot?.availableVersion
   if (canReview.value && version) {
     emit('reviewInstallation', version)
+    keepKeyboardFocus(event)
   }
 }
 
@@ -304,6 +330,17 @@ function close() {
       >
         Close ImageGen Studio, then open the AppImage you saved.
       </NAlert>
+      <!-- Keep the polite region mounted before Download so it can announce the state change. -->
+      <div
+        aria-atomic="true"
+        aria-label="Application update download status"
+        aria-live="polite"
+        class="updates-pending"
+        role="group"
+      >
+        <NSpin v-if="downloadVisible" size="small" />
+        <span>{{ downloadVisible ? 'Downloading and verifying…' : '' }}</span>
+      </div>
       <section v-if="previewView" aria-label="Installation preview" class="updates-preview">
         <h3>Installation preview</h3>
         <p v-if="installationEligible" class="updates-detail">
@@ -375,16 +412,7 @@ function close() {
           canceled.
         </p>
       </section>
-      <div
-        v-else-if="activeDownload && !error"
-        aria-live="polite"
-        class="updates-download"
-        role="status"
-      >
-        <div class="updates-pending">
-          <NSpin size="small" />
-          <span>Downloading and verifying…</span>
-        </div>
+      <div v-else-if="downloadVisible" class="updates-download">
         <NProgress
           v-if="transferPercent !== null"
           aria-label="Application update download"
@@ -518,8 +546,14 @@ function close() {
       <p v-else class="updates-result">Check for updates when you are ready.</p>
       <template v-slot:footer>
         <div class="modal-actions">
+          <NButton
+            ref="closeButton"
+            :disabled="previewView ? installPending : closeBlocked"
+            @click="close"
+          >
+            {{ previewView ? 'Install later' : 'Close' }}
+          </NButton>
           <template v-if="previewView">
-            <NButton :disabled="installPending" @click="close">Install later</NButton>
             <NButton
               aria-label="Refresh preview"
               :disabled="!canReview"
@@ -540,7 +574,6 @@ function close() {
             </NButton>
           </template>
           <template v-else>
-            <NButton ref="closeButton" :disabled="closeBlocked" @click="close">Close</NButton>
             <NButton :disabled="pending || activeDownload || closeBlocked" @click="$emit('check')">
               Check again
             </NButton>
@@ -630,6 +663,7 @@ function close() {
 
 .updates-download {
   display: grid;
+  margin-block-start: 12px;
   gap: 12px;
 }
 

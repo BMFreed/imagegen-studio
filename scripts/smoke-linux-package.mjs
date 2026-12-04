@@ -156,6 +156,16 @@ assert.ok(
 const homeScale = offlineProject === 'home-scale'
 const homeCpuPhases = process.env.IMAGEGEN_HOME_SCALE_CPU_PHASES
 const updatesKeyboard = offlineProject === 'application-updates-keyboard'
+const signedUpdatesKeyboard = process.env.IMAGEGEN_APPLICATION_UPDATES_KEYBOARD_SIGNED
+assert.ok(
+  signedUpdatesKeyboard === undefined ||
+    (signedUpdatesKeyboard === '1' &&
+      updatesKeyboard &&
+      kdeChooser &&
+      process.env.IMAGEGEN_APPLICATION_UPDATES_KEYBOARD_STRICT === '1' &&
+      process.env.IMAGEGEN_APPLICATION_UPDATES_ATSPI === 'orca'),
+  'Use the signed Updates keyboard case with strict assertions and unforced Orca.',
+)
 const forceUpdatesAccessibility = ['forced', 'orca-forced'].includes(
   process.env.IMAGEGEN_APPLICATION_UPDATES_ATSPI,
 )
@@ -219,6 +229,7 @@ assert.ok(
 const projectLaunch = offlineProject === 'project-launch'
 const fuseMode = process.env.IMAGEGEN_LINUX_PACKAGE_FUSE
 const appImageFuse = fuseMode === '1'
+assert.ok(!signedUpdatesKeyboard || appImageFuse)
 const modelInstallCrash = offlineProject === 'model-install-interruption'
 const modelInstallHistory = offlineProject === 'model-install-history'
 const modelInstallRetry = offlineProject === 'model-install-retry'
@@ -272,7 +283,11 @@ assert.ok(
   fuseMode === undefined ||
     (appImageFuse &&
       kdeChooser &&
-      (workspaceChooser || savedResults || projectLaunch || hostedReviewFile !== undefined)),
+      (workspaceChooser ||
+        savedResults ||
+        projectLaunch ||
+        hostedReviewFile !== undefined ||
+        signedUpdatesKeyboard)),
   'Use IMAGEGEN_LINUX_PACKAGE_FUSE=1 with a supported private KDE case.',
 )
 assert.equal(process.env.IMAGEGEN_WAYLAND_KEYBOARD_HELPER !== undefined, nativeWaylandKeyboard)
@@ -839,8 +854,9 @@ const offlineProjectScope = {
           : homeRecoveryDiscard
             ? 'Stock AppImage discards only the selected Project recovery through native keyboard input and reopens the exact saved Project.'
             : 'Packaged Home opens by keyboard and Recovery contains and returns focus at the native minimum window size.',
-  'application-updates-keyboard':
-    'Stock AppImage exercises the application Updates dialog with native keyboard input on its unavailable publisher path.',
+  'application-updates-keyboard': signedUpdatesKeyboard
+    ? 'Stock FUSE AppImage exercises test-signed Updates Check, Download and Review with native keyboard input and Orca.'
+    : 'Stock AppImage exercises the application Updates dialog with native keyboard input on its unavailable publisher path.',
   'home-scale':
     'Stock AppImage measures rendering and Home interactions over an owned indexed Project catalog.',
   'workspace-chooser':
@@ -1373,6 +1389,14 @@ if (updatesKeyboard)
       'src/renderer/App.vue',
       'src/renderer/components/AppChrome.vue',
       'src/renderer/components/ApplicationUpdatesModal.vue',
+    ].map((file) => path.join(repo, file)),
+  )
+if (signedUpdatesKeyboard)
+  sourcePaths.push(
+    ...[
+      'src/main/application-updates/application-release.ts',
+      'src/main/application-updates/electron-update-checker.ts',
+      'src/main/application-updates/application-update-service.ts',
     ].map((file) => path.join(repo, file)),
   )
 if (modelInstallHistory)
@@ -2707,7 +2731,12 @@ async function runOwnedProjectProfile() {
       })
     }
     if (updatesKeyboard) {
-      return { offlineProjectResult: await fixture.runPackagedApplicationUpdatesKeyboard(args) }
+      return {
+        offlineProjectResult: await fixture.runPackagedApplicationUpdatesKeyboard({
+          ...args,
+          signed: signedUpdatesKeyboard === '1',
+        }),
+      }
     }
     if (homeScale) {
       return { offlineProjectResult: await fixture.runPackagedHomeScale(args) }

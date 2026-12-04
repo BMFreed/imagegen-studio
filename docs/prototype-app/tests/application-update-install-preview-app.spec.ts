@@ -380,8 +380,11 @@ for (const viewport of [
       previewVersions: [],
       statusCalls: 1,
     })
-    await review(page).click()
+    await page.keyboard.press('Tab')
+    await review(page).focus()
+    await page.keyboard.press('Enter')
     await expect(impact(page)).toBeVisible()
+    await expect(later(page)).toBeFocused()
     await expect(refresh(page)).toBeEnabled()
     expect(await count(page, 'Open Projects')).toBe('3')
     expect(await count(page, 'Projects with unsaved changes')).toBe('2')
