@@ -101,6 +101,7 @@ const main = path.join(repo, 'src/main/index.ts')
 const backend = path.join(repo, 'scripts/fixtures/packaged-runtime-setup-backend.ts')
 const workerCut = path.join(repo, 'scripts/fixtures/packaged-runtime-worker-cut.ts')
 const runtimeOwner = path.join(repo, 'src/main/runtime/index.ts')
+const packagedSource = path.join(repo, 'src/main/runtime/packaged-runtime-release-source.ts')
 const needle = 'new RuntimeManager(runtimeRoots, undefined, undefined, backend, {'
 const standardMain = path.join(repo, 'dist/main/main.cjs')
 assert.doesNotMatch(
@@ -122,6 +123,27 @@ await bundle({
     {
       name: 'setup-qualification-collaborator',
       setup(builder) {
+        builder.onLoad(
+          { filter: /[\\/]packaged-runtime-release-source\.ts$/ },
+          async ({ path: file }) => {
+            if (file !== packagedSource) return undefined
+            const contents = await readFile(file, 'utf8')
+            const constructor = 'const downloader = new ModelDownloader()'
+            assert.equal(
+              contents.split(constructor).length,
+              2,
+              'One exact shipping transport seam.',
+            )
+            return {
+              loader: 'ts',
+              resolveDir: path.dirname(file),
+              contents: contents.replace(
+                constructor,
+                'const downloader = (input as typeof input & { qualificationDownloader?: ModelDownloader }).qualificationDownloader ?? new ModelDownloader()',
+              ),
+            }
+          },
+        )
         builder.onLoad({ filter: /[\\/]src[\\/]main[\\/]index\.ts$/ }, async ({ path: file }) => {
           if (file !== main) return undefined
           const contents = await readFile(file, 'utf8')
@@ -146,6 +168,7 @@ const qualifier = await readFile(variant, 'utf8')
 assert.match(qualifier, /IMAGEGEN_PACKAGED_RUNTIME_SETUP_CONFIG/)
 assert.match(qualifier, /IGS_SETUP_QUALIFICATION_REPAIR_FAULT/)
 assert.match(qualifier, /setup-worker-cut\.json/)
+assert.match(qualifier, /qualificationDownloader/)
 
 const dist = {}
 async function readDist(directory) {
@@ -201,7 +224,9 @@ const report = {
   scope: 'Qualification-only AppImage; unmodified ordinary production build is separate.',
   head: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim(),
   source: await Promise.all(
-    [main, backend, workerCut, runtimeOwner, import.meta.filename].map((file) => pin(file)),
+    [main, backend, workerCut, runtimeOwner, packagedSource, import.meta.filename].map((file) =>
+      pin(file),
+    ),
   ),
   productionDist: dist,
   qualifier: outputPin,

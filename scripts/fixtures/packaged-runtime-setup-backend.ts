@@ -29,6 +29,7 @@ import {
   type OfflineRuntimeCommandRunner,
   runOfflineRuntimeCommand,
 } from '../../src/main/runtime/offline-runtime-assembly.js'
+import { createPackagedRuntimeReleaseBackend } from '../../src/main/runtime/packaged-runtime-release-source.js'
 import { preflightRuntimeHost } from '../../src/main/runtime/runtime-host-preflight.js'
 import {
   RUNTIME_INSTALLATION_CLAIM,
@@ -42,6 +43,8 @@ import { installPackagedRuntimeWorkerCut } from './packaged-runtime-worker-cut.j
 const appVersion = 'qualification-0.1.0'
 const runtimeUrl = 'https://runtime-qualification.example.org/runtime.zip'
 const routes = new Map([
+  ['https://runtime-qualification.example.org/runtime-release.json', '/runtime-release.json'],
+  ['https://runtime-qualification.example.org/runtime-transport.json', '/runtime-transport.json'],
   [LAMA_OUTPAINT_ARTIFACT.url, '/big-lama.pt'],
   [runtimeUrl, '/runtime.zip'],
 ])
@@ -64,6 +67,7 @@ interface SetupConfig {
   recoverBeforeWheelSync?: true
   recoverDuringWheelSync?: true
   repairDataRoot?: string
+  retryCorruptDownload?: true
   runtimeEnvelope: BytePin
   schemaVersion: 1
   transportEnvelope: BytePin
@@ -137,6 +141,10 @@ export async function createPackagedRuntimeSetupManager(
     assert.match(path.basename(run), /^recover-during-wheel-sync(?:-r(?:[2-9]|[1-9]\d+))?$/)
     assert.equal((await lstat(run)).mode & 0o777, 0o700)
   }
+  if (config.retryCorruptDownload) {
+    assert.match(path.basename(run), /^retry-corrupt(?:-r[1-9]\d*)?$/)
+    assert.equal((await lstat(run)).mode & 0o777, 0o700)
+  }
   const recoveryCut = config.recoverDuringWheelSync
     ? 'during'
     : config.recoverBeforeWheelSync
@@ -177,6 +185,21 @@ export async function createPackagedRuntimeSetupManager(
   })
   const resourcesDirectory = path.join(dataRoot, 'inference-resources')
   const resources = new InferenceAuxiliaryResources(resourcesDirectory)
+  const ensureAuxiliaryReady = async () => {
+    await resources.resolveVerifiedOutpaintInfill()
+  }
+  const shippingInput = {
+    appVersion,
+    ensureAuxiliaryReady,
+    qualificationDownloader: download,
+    resourcesDirectory: path.join(run, 'runtime-release-source'),
+    roots,
+  }
+  // The package-only constructor seam supplies transport. The shipping owner still
+  // reads its source, verifies both envelopes, and selects the cache on each Review.
+  const shippingMetadata = config.retryCorruptDownload
+    ? createPackagedRuntimeReleaseBackend(shippingInput).metadata
+    : undefined
   const selection = {
     appVersion,
     cacheDirectory: path.join(roots.downloadsDir, 'qualification-runtime-transport'),
@@ -220,11 +243,11 @@ export async function createPackagedRuntimeSetupManager(
     ...((recoveryCut || config.workerQualificationCut) && {
       assembleWithOwnedProcesses: true as const,
     }),
-    ensureAuxiliaryReady: async () => {
-      await resources.resolveVerifiedOutpaintInfill()
-    },
+    ensureAuxiliaryReady,
     metadata: {
-      auxiliaryInstaller: createLamaAuxiliaryInstaller(resourcesDirectory, download),
+      auxiliaryInstaller:
+        shippingMetadata?.auxiliaryInstaller ??
+        createLamaAuxiliaryInstaller(resourcesDirectory, download),
       downloader: {
         downloadRuntimeArtifact: async (input) => {
           try {
@@ -236,6 +259,9 @@ export async function createPackagedRuntimeSetupManager(
         },
       },
       loadMetadata: async () => {
+        if (shippingMetadata) {
+          return await shippingMetadata.loadMetadata()
+        }
         if (recordedCut && recoveryCut) {
           // Main reaches the signed metadata provider only after production journal recovery.
           resumeApproved = false
@@ -1057,6 +1083,7 @@ function readConfig(bytes: Buffer): SetupConfig {
         'recoverBeforeWheelSync',
         'recoverDuringWheelSync',
         'repairDataRoot',
+        'retryCorruptDownload',
         'runtimeEnvelope',
         'schemaVersion',
         'transportEnvelope',
@@ -1113,6 +1140,17 @@ function readConfig(bytes: Buffer): SetupConfig {
       ((value.workerQualificationCut === 'cpu' || value.workerQualificationCut === 'cuda') &&
         typeof value.repairDataRoot === 'string'),
   )
+  assert.ok(
+    value.retryCorruptDownload === undefined ||
+      (value.retryCorruptDownload === true &&
+        value.repairDataRoot === undefined &&
+        value.interruptBeforeWheelSync === undefined &&
+        value.recoverBeforeWheelSync === undefined &&
+        value.recoverDuringWheelSync === undefined &&
+        value.workerQualificationCut === undefined &&
+        value.unsupportedDriverProbe !== true &&
+        value.postActivationCudaFault !== true),
+  )
   return {
     appVersion,
     interruptBeforeWheelSync: value.interruptBeforeWheelSync,
@@ -1121,6 +1159,7 @@ function readConfig(bytes: Buffer): SetupConfig {
     recoverBeforeWheelSync: value.recoverBeforeWheelSync,
     recoverDuringWheelSync: value.recoverDuringWheelSync,
     repairDataRoot: value.repairDataRoot,
+    retryCorruptDownload: value.retryCorruptDownload,
     runtimeEnvelope: readPin(value.runtimeEnvelope),
     schemaVersion: 1,
     transportEnvelope: readPin(value.transportEnvelope),

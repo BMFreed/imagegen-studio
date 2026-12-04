@@ -18,8 +18,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { pipeline } from 'node:stream/promises'
 
+import { expect } from '@playwright/test'
+
 import {
   assertReady,
+  assertTransfer,
   observeSetup,
   runPackagedRuntimeSetupSuccess,
   snapshotSlot,
@@ -595,6 +598,7 @@ export async function preparePackagedRuntimeSetupControl({
       'cancel-keyboard',
       'cancel-repair-keyboard',
       'corrupt',
+      'retry-corrupt',
       'disk',
       'interrupt-before-wheel-sync',
       'recover-before-wheel-sync',
@@ -614,6 +618,7 @@ export async function preparePackagedRuntimeSetupControl({
   const cancelKeyboard = mode === 'cancel-keyboard' || cancelRepairKeyboard
   const cancelReload = mode === 'cancel-reload'
   const cancelTransfer = mode === 'cancel' || cancelKeyboard || cancelReload
+  const retryCorrupt = mode === 'retry-corrupt'
   const interruptBeforeWheelSync = mode === 'interrupt-before-wheel-sync'
   const recoverBeforeWheelSync = mode === 'recover-before-wheel-sync'
   const recoverDuringWheelSync = mode === 'recover-during-wheel-sync'
@@ -630,7 +635,12 @@ export async function preparePackagedRuntimeSetupControl({
   if (!protocolRepair && !workerCut) await absence(dataRoot)
   const runtime = path.join(dataRoot, 'runtime')
   const downloads = path.join(dataRoot, 'cache/runtime-downloads')
-  const cache = path.join(downloads, 'qualification-runtime-transport')
+  const cache = path.join(
+    downloads,
+    retryCorrupt
+      ? `transport-${inputs.transportEnvelope.sha256}`
+      : 'qualification-runtime-transport',
+  )
   const journal = path.join(runtime, 'runtime-installation.json')
   const lama = path.join(dataRoot, 'inference-resources/big-lama.pt')
   const config = path.join(root, 'setup-config.json')
@@ -644,6 +654,7 @@ export async function preparePackagedRuntimeSetupControl({
       [
         'review-keyboard',
         'corrupt',
+        'retry-corrupt',
         'cancel-keyboard',
         'incompatible',
         'interrupt-before-wheel-sync',
@@ -659,7 +670,10 @@ export async function preparePackagedRuntimeSetupControl({
   } else {
     assert.equal(manifest.schemaVersion, 1)
     assert.equal(
-      interruptBeforeWheelSync || recoverInterruptedSetup || mode === 'install-only',
+      interruptBeforeWheelSync ||
+        recoverInterruptedSetup ||
+        mode === 'install-only' ||
+        retryCorrupt,
       false,
       'The interruption control requires a bootstrap release.',
     )
@@ -700,6 +714,7 @@ export async function preparePackagedRuntimeSetupControl({
     'cancel-keyboard': ['/runtime.zip'],
     'cancel-repair-keyboard': ['/runtime.zip'],
     corrupt: ['/runtime.zip'],
+    'retry-corrupt': ['/runtime.zip', '/runtime.zip', '/big-lama.pt'],
     disk: ['/runtime.zip', '/big-lama.pt'],
     'interrupt-before-wheel-sync': ['/runtime.zip', '/big-lama.pt'],
     'recover-before-wheel-sync': ['/runtime.zip', '/big-lama.pt'],
@@ -714,8 +729,16 @@ export async function preparePackagedRuntimeSetupControl({
   const sources = new Map([
     ['/runtime.zip', inputs.archive],
     ['/big-lama.pt', inputs.lama],
+    ...(retryCorrupt
+      ? [
+          ['/runtime-release.json', inputs.runtimeEnvelope],
+          ['/runtime-transport.json', inputs.transportEnvelope],
+        ]
+      : []),
   ])
   const requests = []
+  const metadataRequests = []
+  const retryRequests = []
   const assertNoConsentWrites = async (page) => {
     assert.deepEqual(requests, [])
     assert.equal((await getRuntimeSetupProgress(page)).operation, null)
@@ -727,7 +750,11 @@ export async function preparePackagedRuntimeSetupControl({
   const tasks = []
   const closes = []
   const server = http.createServer((request, response) => {
-    const supported = request.method === 'GET' && request.url === expectedRoutes[requests.length]
+    const metadata =
+      retryCorrupt && ['/runtime-release.json', '/runtime-transport.json'].includes(request.url)
+    const supported =
+      request.method === 'GET' && (metadata || request.url === expectedRoutes[requests.length])
+    const corrupt = mode === 'corrupt' || (retryCorrupt && !metadata && requests.length === 0)
     const entry = {
       method: request.method,
       route: request.url,
@@ -738,7 +765,11 @@ export async function preparePackagedRuntimeSetupControl({
       closed: false,
       failure: null,
     }
-    requests.push(entry)
+    if (metadata) metadataRequests.push(entry)
+    else {
+      requests.push(entry)
+      if (retryCorrupt && !corrupt) retryRequests.push(entry)
+    }
     response.once('finish', () => {
       entry.finished = true
     })
@@ -768,7 +799,6 @@ export async function preparePackagedRuntimeSetupControl({
         entry.responseSha256 = digest.digest('hex')
         return
       }
-      const corrupt = mode === 'corrupt'
       async function* body() {
         for await (const bytes of stream(source.path)) {
           if (corrupt && entry.sentBytes === 0) bytes[0] ^= 1
@@ -805,7 +835,8 @@ export async function preparePackagedRuntimeSetupControl({
       await waitClosed([...tasks, ...closes])
       await writeFile(
         path.join(root, 'setup-control-transfer.json'),
-        JSON.stringify({ mode, requests }, null, 2) + '\n',
+        JSON.stringify({ mode, requests, ...(retryCorrupt && { metadataRequests }) }, null, 2) +
+          '\n',
         {
           flag: 'wx',
           mode: 0o600,
@@ -814,6 +845,25 @@ export async function preparePackagedRuntimeSetupControl({
     })())
   try {
     const metadataPin = ({ path, sha256 }) => ({ path, sha256 })
+    if (retryCorrupt) {
+      const sourceDirectory = path.join(root, 'runtime-release-source')
+      const keyBytes = await readFile(inputs.trustedKeys.path)
+      assert.equal(sha(keyBytes), inputs.trustedKeys.sha256)
+      await mkdir(sourceDirectory, { mode: 0o700 })
+      await writeFile(
+        path.join(sourceDirectory, 'runtime-release-source.json'),
+        JSON.stringify({
+          schemaVersion: 1,
+          releaseId: transport.releaseId,
+          runtimeEnvelopeUrl: 'https://runtime-qualification.example.org/runtime-release.json',
+          transportEnvelopeUrl: 'https://runtime-qualification.example.org/runtime-transport.json',
+          artifactUrl: 'https://runtime-qualification.example.org/runtime.zip',
+          artifactRedirectOrigins: [],
+          trustedKeys: JSON.parse(keyBytes),
+        }) + '\n',
+        { flag: 'wx', mode: 0o600 },
+      )
+    }
     await writeFile(
       config,
       JSON.stringify(
@@ -825,6 +875,7 @@ export async function preparePackagedRuntimeSetupControl({
           transportEnvelope: metadataPin(inputs.transportEnvelope),
           trustedKeys: metadataPin(inputs.trustedKeys),
           unsupportedDriverProbe: mode === 'incompatible',
+          ...(retryCorrupt ? { retryCorruptDownload: true } : {}),
           ...(interruptBeforeWheelSync ? { interruptBeforeWheelSync: true } : {}),
           ...(recoverBeforeWheelSync ? { recoverBeforeWheelSync: true } : {}),
           ...(recoverDuringWheelSync ? { recoverDuringWheelSync: true } : {}),
@@ -870,14 +921,14 @@ export async function preparePackagedRuntimeSetupControl({
         ...(cancelReload ? { main: await readMainIdentity(mainPid) } : {}),
       }
     },
-    async runSuccess({ launch, closeNormally, confirmCut }) {
+    async runSuccess({ launch, closeNormally, confirmCut, previousIncompleteCache }) {
       const context = {
         root,
         dataRoot,
         inputs,
         manifest,
         transport,
-        requests,
+        requests: retryCorrupt ? retryRequests : requests,
         waitForTransfers: () => waitClosed([...tasks, ...closes]),
         verifyExpanded,
         launch,
@@ -898,12 +949,124 @@ export async function preparePackagedRuntimeSetupControl({
           confirmCut,
         })
       }
-      assert.ok(mode === 'install-only' || mode === 'success' || mode === 'rollback')
+      assert.ok(
+        retryCorrupt || mode === 'install-only' || mode === 'success' || mode === 'rollback',
+      )
       return await runPackagedRuntimeSetupSuccess({
         ...context,
-        installOnly: mode === 'install-only',
+        installOnly: mode === 'install-only' || retryCorrupt,
         rollback: mode === 'rollback',
+        previousIncompleteCache,
       })
+    },
+    async runCorruptRetry({ launch, closeNormally }) {
+      assert.ok(retryCorrupt)
+      const { snapshotDatabase } = await import('./application-state-upgrade-fixture.mjs')
+      const initial = await launch('setup-corrupt')
+      const title = 'Saved Project before Setup retry'
+      await initial.page.getByRole('button', { name: 'New Project', exact: true }).first().click()
+      const dialog = initial.page.getByRole('dialog', { name: 'New Project', exact: true })
+      await dialog.locator('input[aria-label="Project name"]').fill(title)
+      await dialog.getByRole('button', { name: 'Create Project', exact: true }).click()
+      await expect(initial.page.getByRole('tab', { name: title, exact: true })).toBeVisible()
+      await initial.page.getByRole('button', { name: 'Open Home', exact: true }).click()
+      const workspace = path.join(dataRoot, 'workspaces/Uncategorized')
+      const archives = await readdir(workspace)
+      assert.equal(archives.length, 1)
+      assert.equal(path.extname(archives[0]), '.igs')
+      const archive = path.join(workspace, archives[0])
+      const projectSha256 = await hashFile(archive)
+      const database = path.join(dataRoot, 'database/app.sqlite')
+      const beforeProject = snapshotDatabase(database).tables.project_index.rows
+      assert.equal(beforeProject.length, 1)
+      assert.equal(beforeProject[0].canonical_path, archive)
+
+      const failure = structuredClone(await this.run(initial))
+      assert.equal(metadataRequests.length, 4)
+      const rejectedCache = async () => {
+        await assertIncomplete(cache)
+        const info = await lstat(cache)
+        return {
+          inode: info.ino,
+          device: info.dev,
+          marker: await readRuntimeWitness(path.join(cache, '.incomplete')),
+        }
+      }
+      const rejected = await rejectedCache()
+      await closeNormally(initial)
+      assert.equal(await hashFile(archive), projectSha256)
+      await writeFile(path.join(root, 'retained-project.igs'), await readFile(archive), {
+        flag: 'wx',
+        mode: 0o600,
+      })
+      const failedDatabase = snapshotDatabase(database, { closed: true })
+      assert.deepEqual(failedDatabase.tables.project_index.rows, beforeProject)
+      await writeFile(path.join(root, 'after-damaged-download.sqlite'), await readFile(database), {
+        flag: 'wx',
+        mode: 0o600,
+      })
+
+      const retry = await this.runSuccess({
+        launch: async (name) => {
+          const state = await launch(name)
+          assert.equal(await hashFile(archive), projectSha256)
+          assert.deepEqual(await rejectedCache(), rejected)
+          if (name === 'setup-reopen') {
+            await state.page.getByRole('button', { name: `Open ${title}`, exact: true }).click()
+            await expect(state.page.getByRole('tab', { name: title, exact: true })).toBeVisible()
+          }
+          return state
+        },
+        closeNormally,
+        previousIncompleteCache: cache,
+      })
+      assert.notEqual(failure.terminal.operationId, retry.install.terminal.operationId)
+      assert.deepEqual(await rejectedCache(), rejected)
+      assert.equal(await hashFile(archive), projectSha256)
+      const coldDatabase = snapshotDatabase(database, { closed: true })
+      assert.equal(coldDatabase.integrityCheck, 'ok')
+      assert.deepEqual(coldDatabase.foreignKeyCheck, [])
+      assert.deepEqual(coldDatabase.schemaMigrations, failedDatabase.schemaMigrations)
+      const omitOpenTimes = ({ indexed_at, last_opened_at, ...row }) => row
+      assert.deepEqual(
+        coldDatabase.tables.project_index.rows.map(omitOpenTimes),
+        beforeProject.map(omitOpenTimes),
+      )
+      for (const [table, contents] of Object.entries(failedDatabase.tables)) {
+        if (table !== 'project_index') assert.deepEqual(coldDatabase.tables[table], contents, table)
+      }
+      await writeFile(path.join(root, 'after-healthy-retry.sqlite'), await readFile(database), {
+        flag: 'wx',
+        mode: 0o600,
+      })
+      assert.deepEqual(
+        await readdir(downloads).then((entries) => entries.sort()),
+        [
+          `engine-${retry.install.terminal.operationId}`,
+          path.basename(cache),
+          `${path.basename(cache)}-1`,
+        ].sort(),
+      )
+      assert.equal(metadataRequests.length, 8)
+      for (let index = 0; index < metadataRequests.length; index += 2) {
+        const batch = metadataRequests.slice(index, index + 2)
+        for (const [route, input] of [
+          ['/runtime-release.json', inputs.runtimeEnvelope],
+          ['/runtime-transport.json', inputs.transportEnvelope],
+        ])
+          assertTransfer(
+            batch.find((request) => request.route === route),
+            route,
+            input,
+          )
+      }
+      return {
+        failure,
+        retry,
+        rejectedCache: rejected,
+        project: { title, archive, sha256: projectSha256 },
+        metadataRequests,
+      }
     },
     async runInterruptedAssembly({
       launch,
@@ -1277,7 +1440,7 @@ export async function preparePackagedRuntimeSetupControl({
       assert.ok(!stages.includes('assembling-runtime') && !stages.includes('checking-runtime'))
       assert.deepEqual(
         requests.map(({ route }) => route),
-        expectedRoutes,
+        retryCorrupt ? ['/runtime.zip'] : expectedRoutes,
       )
       for (const request of requests) {
         assert.equal(request.failure, null)

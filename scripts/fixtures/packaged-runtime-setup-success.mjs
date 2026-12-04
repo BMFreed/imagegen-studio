@@ -28,6 +28,8 @@ import {
 
 const operationTimeout = 280_000
 const singleOnlineInstallTimeout = 420_000
+// The corrupt-body retry starts with a cold wheel sync that took over six minutes in R1.
+const healthyRetryInstallTimeout = 540_000
 const archiveName = 'runtime-payload.zip'
 const flag = constants.O_RDONLY | constants.O_NOFOLLOW
 const failureMessage =
@@ -225,6 +227,7 @@ export async function runPackagedRuntimeSetupSuccess({
   closeNormally,
   installOnly = false,
   rollback = false,
+  previousIncompleteCache,
 }) {
   assert.equal(dataRoot, path.join(root, 'data/imagegen-studio'))
   assert.ok(!installOnly || (manifest.schemaVersion === 2 && !rollback))
@@ -236,7 +239,15 @@ export async function runPackagedRuntimeSetupSuccess({
     '.igs-runtime-install-recovery.claim.json',
   ].map((name) => path.join(runtime, name))
   const downloads = path.join(dataRoot, 'cache/runtime-downloads')
-  const cache = path.join(downloads, 'qualification-runtime-transport/transport')
+  if (previousIncompleteCache) {
+    assert.ok(installOnly)
+    assert.equal(path.dirname(previousIncompleteCache), downloads)
+    assert.match(path.basename(previousIncompleteCache), /^transport-[a-f0-9]{64}$/)
+  }
+  // This is the expected output path for the receipt. Main selects the actual cache.
+  const cache = previousIncompleteCache
+    ? path.join(`${previousIncompleteCache}-1`, 'transport')
+    : path.join(downloads, 'qualification-runtime-transport/transport')
   const outpaint = path.join(dataRoot, 'inference-resources/big-lama.pt')
   const parked = path.join(root, 'outpaint-before-repair.pt')
   const installed = await launch('setup-install')
@@ -260,11 +271,11 @@ export async function runPackagedRuntimeSetupSuccess({
     await absent(journalFile)
     await absent(outpaint)
     await verifyFence()
-    for (const folder of [
-      downloads,
-      path.join(runtime, 'environments'),
-      path.join(runtime, 'python'),
-    ]) {
+    assert.deepEqual(
+      await readdir(downloads),
+      previousIncompleteCache ? [path.basename(previousIncompleteCache)] : [],
+    )
+    for (const folder of [path.join(runtime, 'environments'), path.join(runtime, 'python')]) {
       assert.deepEqual(await readdir(folder), [])
     }
   }
@@ -321,7 +332,11 @@ export async function runPackagedRuntimeSetupSuccess({
       'install',
       false,
       true,
-      installOnly ? singleOnlineInstallTimeout : operationTimeout,
+      previousIncompleteCache
+        ? healthyRetryInstallTimeout
+        : installOnly
+          ? singleOnlineInstallTimeout
+          : operationTimeout,
     )
   } catch (error) {
     if (installOnly && !installed.page.isClosed()) {

@@ -63,6 +63,7 @@ const runtimeSetupKeyboard = runtimeSetupReviewKeyboard || runtimeSetupCancelKey
 const runtimeSetupReload = runtimeSetupControl === 'cancel-reload'
 const runtimeSetupCancelRestart = runtimeSetupCancelKeyboard || runtimeSetupReload
 const runtimeSetupInstallOnly = runtimeSetupControl === 'install-only'
+const runtimeSetupRetryCorrupt = runtimeSetupControl === 'retry-corrupt'
 const runtimeSetupLifecycle = ['install-only', 'success', 'rollback'].includes(runtimeSetupControl)
 const runtimeSetupRecoverDuringSync = runtimeSetupControl === 'recover-during-wheel-sync'
 const liveWheelRefusalFlag = process.env.IMAGEGEN_LINUX_PACKAGE_RUNTIME_SETUP_LIVE_REFUSAL
@@ -292,38 +293,41 @@ assert.ok(
 assert.ok(
   fuseMode === undefined ||
     (appImageFuse &&
-      kdeChooser &&
-      (workspaceChooser ||
-        savedResults ||
-        projectLaunch ||
-        hostedReviewFile !== undefined ||
-        signedUpdatesKeyboard)),
-  'Use IMAGEGEN_LINUX_PACKAGE_FUSE=1 with a supported private KDE case.',
+      ((kdeChooser &&
+        (workspaceChooser ||
+          savedResults ||
+          projectLaunch ||
+          hostedReviewFile !== undefined ||
+          signedUpdatesKeyboard)) ||
+        (runtimeSetupRetryCorrupt && !kdeChooser && process.env.DISPLAY))),
+  'Use IMAGEGEN_LINUX_PACKAGE_FUSE=1 with a supported native case.',
 )
 assert.equal(process.env.IMAGEGEN_WAYLAND_KEYBOARD_HELPER !== undefined, nativeWaylandKeyboard)
 const nativeMemoryGiB = boundedTrained ? 12 : 4
 const nativeDeadlineSeconds =
   trainedFixture || onlineTrainedReport || onlinePortableV
     ? 420
-    : runtimeSetupRecoverDuringSync || runtimeSetupInstallOnly
-      ? 480
-      : runtimeSetupControl &&
-          (!runtimeSetupObserved ||
-            runtimeSetupLifecycle ||
-            runtimeSetupInterruptedAssembly ||
-            runtimeWorkerCut)
-        ? 360
-        : noobaiInstall
-          ? noobaiComponentInstall
-            ? 180
-            : 900
-          : noobaiMatrix
-            ? 360
-            : noobaiPreviewMode
+    : runtimeSetupRetryCorrupt
+      ? 570
+      : runtimeSetupRecoverDuringSync || runtimeSetupInstallOnly
+        ? 480
+        : runtimeSetupControl &&
+            (!runtimeSetupObserved ||
+              runtimeSetupLifecycle ||
+              runtimeSetupInterruptedAssembly ||
+              runtimeWorkerCut)
+          ? 360
+          : noobaiInstall
+            ? noobaiComponentInstall
               ? 180
-              : largeLayeredHomeScale
+              : 900
+            : noobaiMatrix
+              ? 360
+              : noobaiPreviewMode
                 ? 180
-                : 120
+                : largeLayeredHomeScale
+                  ? 180
+                  : 120
 const boundedExecute = (command, args, options) =>
   execute(
     command,
@@ -569,6 +573,7 @@ assert.ok(
       'cancel-keyboard',
       'cancel-repair-keyboard',
       'corrupt',
+      'retry-corrupt',
       'disk',
       'install-only',
       'success',
@@ -3213,7 +3218,14 @@ try {
       ? await (async () => {
           let result
           const fullLifecycle = runtimeSetupLifecycle || protocolRepair || runtimeWorkerCut
-          if (runtimeSetupInterruptedAssembly) {
+          if (runtimeSetupRetryCorrupt) {
+            result = await setupControl.runCorruptRetry({ launch, closeNormally })
+            assert.deepEqual(
+              lifetimes.map(({ name }) => name),
+              ['setup-corrupt', 'setup-install', 'setup-reopen'],
+            )
+            assert.ok(lifetimes.every((state) => state.normalPhysicalExit && !state.forcedCleanup))
+          } else if (runtimeSetupInterruptedAssembly) {
             result = await setupControl.runInterruptedAssembly({
               launch: async (name) => {
                 const state = await launch(name)
@@ -3332,6 +3344,11 @@ try {
           }
           if (runtimeSetupControl === 'corrupt') {
             assert.ok(leafDiagnostics.some(({ code }) => code === 'DOWNLOAD_HASH_MISMATCH'))
+          }
+          if (runtimeSetupRetryCorrupt) {
+            assert.equal(leafDiagnostics.length, 1)
+            assert.equal(leafDiagnostics[0].code, 'DOWNLOAD_HASH_MISMATCH')
+            assert.equal(leafDiagnostics[0].stage, 'download')
           }
           assert.ok(
             lifetimes.every((state) =>
@@ -3621,7 +3638,9 @@ try {
                                     ? 'Actual fused Linux AppImage with exact installed runtime, real Main status qualification and Project create/restart/persistence.'
                                     : 'Actual fused Linux AppImage outside checkout, real packaged Main/preload/SQLite/migrations/own Project create/restart/persistence. No source worker or service mocks.',
     mode: appImageFuse
-      ? 'Direct FUSE AppImage; native Wayland on private virtual KWin; Chromium CDP loopback.'
+      ? kdeChooser
+        ? 'Direct FUSE AppImage; native Wayland on private virtual KWin; Chromium CDP loopback.'
+        : 'Direct FUSE AppImage; X11; Chromium CDP loopback.'
       : kdeChooser
         ? 'APPIMAGE_EXTRACT_AND_RUN=1; native Wayland on private virtual KWin; Chromium CDP loopback.'
         : 'APPIMAGE_EXTRACT_AND_RUN=1; X11; Chromium CDP loopback. FUSE installation and Main Node inspector are not used.',

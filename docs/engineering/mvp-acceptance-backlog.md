@@ -726,6 +726,11 @@ collect when the production delivery inputs and test hosts are available.
       that exact UV group was live and closed normally with the original
       attempt intact. After verified group exit, explicit Setup in the same
       profile passed CPU and CUDA qualification and reopened Ready.
+      A separate direct FUSE case rejected a corrupt signed runtime archive
+      and then completed explicit Setup in the same profile. The shipping
+      cache owner selected a new entry, preserved the incomplete marker and
+      reopened both the Ready runtime and the original saved Project.
+      [Same-profile Setup retry](./phase-5-release-acceptance-runbook.md#same-profile-setup-retry-after-a-corrupt-bootstrap)
       The two worker cuts also passed locally. The CPU cut preserved the
       original pointer and marked the attempt failed. The CUDA cut after
       activation restored the prior pointer and marked the attempt rolled

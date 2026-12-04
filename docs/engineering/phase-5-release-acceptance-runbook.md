@@ -377,6 +377,76 @@ allocated bytes. The compact evidence and cleanup receipt live under
 `runs/packaged-runtime-setup/20261204-online-clean-install-r2`.
 [Online-trained driver](../../scripts/fixtures/packaged-online-runtime-trained.mjs) · [Live model installation](../../scripts/fixtures/packaged-noobai-install-ui.mjs)
 
+### Same-profile Setup retry after a corrupt bootstrap
+
+This qualification starts with a saved `.igs` and a fresh ext4 runtime
+profile. The `retry-corrupt` case gives the packaged AppImage both signed
+metadata envelopes, then returns one changed archive byte at the signed
+length. Main must report `DOWNLOAD_HASH_MISMATCH` before extraction, LaMa,
+runtime assembly or publication. After a normal close, the next AppImage
+opens the same profile. A new review and explicit confirmation must make
+the shipping provider choose the `transport-<digest>-1` cache. The test
+checks the retained `.incomplete` marker by inode and contents. The
+qualification bundle substitutes the transport constructor. It runs the
+shipping source reader, signature verification, cache selection and setup
+owners with the existing signed inputs. [Native driver](../../scripts/fixtures/packaged-runtime-setup-controls.mjs) · [Shipping cache selection](../../src/main/runtime/packaged-runtime-release-source.ts)
+
+Fresh donor review used InvokeAI `64ff2c600f04d220e470fdaeec570bd402af42a7`.
+`invokeai/app/api/routers/model_manager.py` calls the install service in
+`invokeai/app/services/model_install/model_install_default.py`, which sends
+validated files to `invokeai/app/services/download/download_default.py`.
+`invokeai/app/services/model_install/install_staging_ledger.py` restricts
+reuse by claim, recovery state and pinned revision. For this case Studio
+uses the signed runtime cache's own incomplete-entry rule. Launcher
+`c267bdb439519216b277a7a8c6ad408b9d79efce` runs frozen `uv sync` from
+`src/main/install-manager.ts` and waits for command settlement through
+`src/lib/command-runner.ts`.
+
+R1 passed the corrupt-body refusal, retained-cache selection and healthy
+bootstrap and LaMa transfers. Its 420-second qualification observer ran out
+while `uv` was still assembling the runtime. `uv` reported 6 min 20 s for
+preparation of 67 packages. The first AppImage closed normally. The second
+settled with code 127 after cancellation and had no cold-reopen result. R2
+uses a 540-second observer and a 570-second per-Main scope for the composed
+case within the same 600-second outer limit. These limits belong to the test.
+
+R2 installed the signed runtime and reached Ready. The AppImage wrapper then
+returned 127 while removing its extracted application directory. The composed
+case and the overlapping neighbor used the same AppImage and temporary root.
+Their recorded renderer URLs show the same intervening extraction directory.
+The upstream AppImage runtime derives that location from the image bytes and
+the temporary root. R3 runs the exact R2 AppImage bytes through direct FUSE
+and schedules the separate neighbor outside the FUSE lifetimes.
+[AppImage runtime](https://github.com/AppImage/type2-runtime/blob/main/src/runtime/runtime.c)
+
+R3 passed the whole scenario on ext4 with direct X11 FUSE. The
+147,848,896-byte AppImage had SHA-256
+`37ece805b89c570ed14c8c1802f5845f412d163df8c24e8cefba859b9aabf696`.
+The provider fetched both signed envelopes on each review, with payload
+requests gated by confirmation. It rejected the 64,140,578-byte wrong body
+and fetched the correct archive and LaMa only after the new consent. The
+old marker and its directory kept their identity. The verified archive and
+both envelopes appeared in the expected `-1` cache. The retry passed
+CPU and CUDA qualification. Cold restart kept the healthy pointer and
+opened the original `.igs`, whose digest stayed exact. The saved Project
+and SQLite rows stayed intact apart from the observed open/index timestamps.
+All three AppImage processes closed with code zero and their read-only FUSE
+mounts cleared. The independent readback matched the AppImage, both test
+signatures, all 4,541 extracted entries, 24 SQLite tables and 27 recorded
+exited process identities. The separate corrupt-only control, 216 focused
+tests, typecheck, application build and scoped lint passed.
+
+Use the signed online bootstrap packager and run the smoke case with
+`IMAGEGEN_LINUX_PACKAGE_RUNTIME_SETUP_CONTROL=retry-corrupt` and
+`IMAGEGEN_LINUX_PACKAGE_FUSE=1` on X11. The run uses a `retry-corrupt`
+profile and `package-proof.json` with the exact AppImage and ASAR hashes.
+Keep the native reports, failed marker, `.igs`, SQLite snapshots and
+cleanup receipt in `runs/packaged-runtime-setup/20261204-cache-retry-r3`.
+The three retired runs released 35,823,054,848 allocated bytes after the
+owned processes and mounts cleared.
+The test envelopes and loopback endpoint provide local evidence for the
+shipping cache owner. Hosted production delivery remains a separate check.
+
 ### Packaged configuration
 
 Supply two files from the publisher's approved public inputs. App trust uses
