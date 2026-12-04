@@ -124,6 +124,21 @@ requests or runtime slots. Electron exited normally. This case used
 extract-and-run. The full packaged `success` case remains pending, as do the
 shipping channel, publisher identity and other host rows.
 
+Run `20261204-online-negative-r1` reused the exact AppImage and bootstrap
+with fresh private Wayland profiles. `corrupt` served the full signed length
+with one byte changed and Main refused the SHA-256 mismatch before extraction.
+`cancel-keyboard` canceled a held transfer, re-opened the same profile and
+reported the unchanged uninstalled state. The stream closed in both cases.
+Only the incomplete cache marker was retained. No LaMa, runtime slot or
+installation journal was created. All three Electron lifetimes closed normally
+and no CUDA worker ran. The native reports are `corrupt/report.json` and
+`cancel-keyboard/report.json` in `runs/packaged-runtime-setup/20261204-online-v2-r1`.
+The controls reuse InvokeAI `64ff2c600f04d220e470fdaeec570bd402af42a7`'s lifecycle
+at `invokeai/app/api/routers/model_manager.py`,
+`invokeai/app/services/model_install/model_install_default.py` and
+`invokeai/app/services/download/download_default.py`. Signed archive identity
+is Studio's existing gate. [Native controls](../../scripts/fixtures/packaged-runtime-setup-controls.mjs)
+
 Keep `manager-proof.json`, the assembly logs and the two public runtime
 envelopes under `runs/release-preflight/20261204-bootstrap-r1`. The private
 candidate can be packaged with `prepare-packaged-runtime-setup.mjs <run>

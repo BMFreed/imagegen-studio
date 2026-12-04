@@ -49,7 +49,6 @@ const runtimeSetupCancelKeyboard = ['cancel-keyboard', 'cancel-repair-keyboard']
 const runtimeSetupKeyboard = runtimeSetupReviewKeyboard || runtimeSetupCancelKeyboard
 const runtimeSetupReload = runtimeSetupControl === 'cancel-reload'
 const runtimeSetupCancelRestart = runtimeSetupCancelKeyboard || runtimeSetupReload
-const runtimeSetupObserved = runtimeSetupKeyboard || runtimeSetupReload
 const protocolRepair = runtimeSetupControl === 'protocol-repair'
 const protocolRepairTrainedFlag = process.env.IMAGEGEN_LINUX_PACKAGE_PROTOCOL_REPAIR_TRAINED
 const protocolRepairTrained = protocolRepairTrainedFlag === '1'
@@ -70,6 +69,8 @@ const portableImport = process.env.IMAGEGEN_LINUX_PACKAGE_PORTABLE_IMPORT
 const portableLocate = process.env.IMAGEGEN_LINUX_PACKAGE_PORTABLE_LOCATE
 const portableChooser = portableImport ?? portableLocate
 const kdeChooser = process.env.IMAGEGEN_CHOOSER_KWIN_PID !== undefined
+const runtimeSetupObserved =
+  runtimeSetupKeyboard || runtimeSetupReload || (kdeChooser && runtimeSetupControl === 'corrupt')
 const setupAccessibility = process.env.IMAGEGEN_RUNTIME_SETUP_ATSPI
 const forceSetupAccessibility = setupAccessibility === 'forced'
 assert.ok(
@@ -226,7 +227,7 @@ assert.ok(
     portableChooser ||
     projectExport ||
     nativeWaylandKeyboard ||
-    runtimeSetupReload ||
+    runtimeSetupObserved ||
     workspaceChooser ||
     workspaceTrashRestore ||
     runtimeInstallationRecovery ||
@@ -3062,7 +3063,7 @@ try {
                     : runtimeSetupReload
                       ? 'Qualification AppImage reloads the renderer during a signed Setup transfer, cancels the same operation, and reopens without an installed runtime.'
                       : runtimeSetupControl
-                        ? 'Actual fused qualification AppImage through reviewed Setup with existing runtime owners and isolated loopback transfer.'
+                        ? 'Qualification AppImage exercises reviewed Setup with existing runtime owners and isolated loopback transfer.'
                         : trainedGeneration
                           ? 'Actual fused AppImage executes one trained installed-worker generation through public Generate, Add, Save and reopen.'
                           : historicalUpgrade

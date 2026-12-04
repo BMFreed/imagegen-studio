@@ -314,8 +314,8 @@ export async function preparePackagedRuntimeSetupControl({ root, mode, inputs, p
   const archiveBytes = inputs.archive.sizeBytes
   if (manifest.schemaVersion === 2) {
     assert.ok(
-      mode === 'review-keyboard' || mode === 'success' || mode === 'rollback',
-      'A signed bootstrap requires the review or lifecycle case.',
+      ['review-keyboard', 'corrupt', 'cancel-keyboard', 'success', 'rollback'].includes(mode),
+      'Choose a supported signed bootstrap case.',
     )
     assert.ok(archiveBytes > 0 && archiveBytes < 2 * 1024 ** 3)
   } else {
