@@ -285,3 +285,13 @@ fail-closed behavior for legacy, unknown or mismatched ownership. Any
 pre-activation retry must also match the previous active pointer exactly.
 The retained slot and Project data remain outside recovery deletion.
 [Controller](../../src/main/runtime/runtime-installation.ts) · [Assembly scope](../../src/main/runtime/offline-runtime-assembly.ts)
+
+CPU diagnostic `preexec-fd-gate-20261204-OGiLar` tested a separate launch
+descriptor on ext4 with real Linux process groups. Death before recording the
+group and after syncing the record but before sending the release byte both
+produced EOF without a descendant. After release, the observer saw the exact
+helper and descendant in the recorded group while their original parent was
+gone. The group disappeared after both settled. All three parent deaths had
+direct signal receipts and all seven observed identities physically exited.
+Only the bounded Python stand-in used this gate. Integration with the actual
+`uv` command and both packaged worker types still requires proof.

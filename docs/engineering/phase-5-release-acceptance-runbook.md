@@ -129,8 +129,7 @@ The qualification AppImage in `runs/packaged-runtime-setup/20261204-online-v2-r1
 showed the same Setup total in a fresh profile under private software-rendered
 KDE Wayland. The keyboard case opened and dismissed the review with no payload
 requests or runtime slots. Electron exited normally. This case used
-extract-and-run. The full packaged `success` case remains pending, as do the
-shipping channel, publisher identity and other host rows.
+extract-and-run.
 
 Run `20261204-online-negative-r1` reused the exact AppImage and bootstrap
 with fresh private Wayland profiles. `corrupt` served the full signed length
@@ -152,10 +151,40 @@ software-rendered KWin. The `incompatible` case supplied a driver `1.0`,
 SM 8.9 response to the existing host probe reader. The packaged Setup
 accepted Review and then refused `RUNTIME_HOST_DRIVER_UNSUPPORTED` before
 any GET or slot creation. Electron closed normally. This is a controlled
-below-floor driver response. The full `success` and `rollback` cases can now
-use the same private software-rendered desktop with the actual CUDA worker
-and the 360-second per-Main lifetime limit. Run those with CUDA visible and
-the isolated signed profile. [Smoke runner](../../scripts/smoke-linux-package.mjs)
+below-floor driver response. The full `success` and `rollback` cases use the
+same private software-rendered desktop with the actual CUDA worker and the
+360-second per-Main lifetime limit. Use CUDA and the isolated signed profile.
+[Smoke runner](../../scripts/smoke-linux-package.mjs)
+
+Run `20261204-online-interruption-r1/success-r2` passed the full local
+packaged `success` case on Ubuntu 26.04.1, x86-64 kernel 7.0.0-44, glibc 2.43,
+ext4, an RTX 4080 (SM 8.9, 16,376 MiB) and NVIDIA driver 615.71.09. The
+147,902,443-byte test AppImage ran with extract-and-run and private KWin.
+Setup reviewed 3,424,273,783 bytes. The two real `uv` installs used all 66
+signed PyPI URLs and the local worker wheel. Repair used the verified cached
+bootstrap and reacquired the deliberately absent LaMa file. Each new slot
+passed the ordinary CPU and CUDA qualification. Both cold reopens reported
+Ready, the first slot's recorded files stayed byte-identical across Repair,
+and all four AppImage lifetimes exited normally. The two installs used
+about 12.35 GB and 12.32 GB of net free space respectively at publication.
+
+Independent readback verified the AppImage and 17 source files, exact
+wheel URLs and versions, three pinned loopback transfers, both slots and
+the active pointer and journal. All 40 recorded process identities were
+gone. The preceding full attempt reached the four ordinary closes and was
+rejected by the source stability guard after the test's sibling interruption
+oracle changed during that run. R2 replayed the same AppImage with stable
+sources and exited zero. Cleanup reclaimed 24,721,920,000 allocated bytes
+from the rejected run and 11,877,564,416 from the passing run's duplicate
+caches, parked LaMa and scratch. Both R2 slots remain at their installed paths.
+The repaired interpreter then computed a CUDA tensor after cache cleanup and
+reported PyTorch `2.7.1+cu126`, CUDA `12.6`, and cuDNN `9.5.1`.
+
+These are local Setup and Repair receipts. Production GitHub runtime and
+AppImage delivery, trained generation from the new runtime, online-profile
+rollback, interrupted runtime retry and the independent host rows still
+need acceptance. Keep the two R2 slots for the next trained-worker control
+with the exact installed interpreter, then reassess retention.
 
 Keep `manager-proof.json`, the assembly logs and the two public runtime
 envelopes under `runs/release-preflight/20261204-bootstrap-r1`. The private
