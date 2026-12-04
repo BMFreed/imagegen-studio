@@ -1,10 +1,10 @@
 import { IGS_SRGB_ICC_SHA256 } from '../../shared/projects/color-profile.js'
 import { createEmptyProjectDocumentV1 } from '../../shared/projects/project-schema.js'
 
-import type { ChildProcessWithoutNullStreams } from 'node:child_process'
-
 import assert from 'node:assert/strict'
+import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process'
 import { createHash, pbkdf2, randomUUID } from 'node:crypto'
+import { once } from 'node:events'
 import { existsSync, realpathSync } from 'node:fs'
 import { chmod, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -452,6 +452,60 @@ test(
     })
   },
 )
+
+test('installation image worker waits for admission and retains the process fence until close is proven', async () => {
+  await withTemp(async (directory) => {
+    const runtimeRoot = path.join(directory, 'runtime')
+    const stagingBasePath = path.join(directory, 'staging')
+    await mkdir(runtimeRoot)
+    await mkdir(stagingBasePath)
+    const pythonExecutable = await fakeWorker(runtimeRoot)
+    const location = { pythonExecutable, runtimeRoot, stagingBasePath }
+    let permit!: () => void
+    let observedReady!: () => void
+    const admitted = new Promise<void>((resolve) => (permit = resolve))
+    const readyLine = new Promise<void>((resolve) => (observedReady = resolve))
+    let startResolved = false
+    let canConfirm = false
+    const starting = ProjectWorkerClient.start(location, {
+      launchProcess(input) {
+        assert.deepEqual(input.args, ['-I', '-m', 'imagegen_worker'])
+        assert.equal(input.stdin, 'pipe')
+        const child = spawn(input.executable, input.args, { cwd: input.cwd, env: input.env })
+        child.stdout.once('data', observedReady)
+        const closed = once(child, 'close')
+        return {
+          admitted,
+          child,
+          async waitForExit() {
+            await closed
+            if (!canConfirm) {
+              throw new Error('Controlled process scope remains unconfirmed.')
+            }
+          },
+        }
+      },
+    }).then((client) => {
+      startResolved = true
+      return client
+    })
+    try {
+      await Promise.race([readyLine, starting])
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      assert.equal(startResolved, false)
+      permit()
+      const client = await starting
+      await assert.rejects(client.close(), { code: 'WORKER_EXIT_UNCONFIRMED' })
+      assert.equal(ProjectWorkerClient.hasUnconfirmedExit(), true)
+      await assert.rejects(ProjectWorkerClient.start(location), { code: 'WORKER_EXIT_UNCONFIRMED' })
+    } finally {
+      permit()
+      canConfirm = true
+      await (await starting).close()
+    }
+    assert.equal(ProjectWorkerClient.hasUnconfirmedExit(), false)
+  })
+})
 
 test(
   'close rejects unconfirmed termination and can retry after a failed SIGKILL',

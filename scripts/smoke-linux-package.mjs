@@ -54,7 +54,9 @@ const runtimeSetupKeyboard = runtimeSetupReviewKeyboard || runtimeSetupCancelKey
 const runtimeSetupReload = runtimeSetupControl === 'cancel-reload'
 const runtimeSetupCancelRestart = runtimeSetupCancelKeyboard || runtimeSetupReload
 const runtimeSetupLifecycle = ['success', 'rollback'].includes(runtimeSetupControl)
-const runtimeSetupInterruptedAssembly = runtimeSetupControl === 'interrupt-before-wheel-sync'
+const runtimeSetupRecoverBeforeSync = runtimeSetupControl === 'recover-before-wheel-sync'
+const runtimeSetupInterruptedAssembly =
+  runtimeSetupRecoverBeforeSync || runtimeSetupControl === 'interrupt-before-wheel-sync'
 const protocolRepair = runtimeSetupControl === 'protocol-repair'
 const protocolRepairTrainedFlag = process.env.IMAGEGEN_LINUX_PACKAGE_PROTOCOL_REPAIR_TRAINED
 const protocolRepairTrained = protocolRepairTrainedFlag === '1'
@@ -501,6 +503,7 @@ assert.ok(
       'rollback',
       'protocol-repair',
       'interrupt-before-wheel-sync',
+      'recover-before-wheel-sync',
     ].includes(runtimeSetupControl) &&
       (!runtimeSetupInterruptedAssembly || kdeChooser) &&
       !trainedFixture &&
@@ -1453,6 +1456,17 @@ if (runtimeSetupObserved) {
       'src/renderer/components/RuntimeNotice.vue',
       'src/renderer/components/RuntimeSetupModal.vue',
     ].map((file) => path.join(repo, file)),
+  )
+}
+if (runtimeSetupRecoverBeforeSync) {
+  sourcePaths.push(
+    ...[
+      'src/main/runtime/offline-runtime-assembly.ts',
+      'src/main/runtime/runtime-installation.ts',
+      'src/main/runtime/runtime-process-gate.ts',
+      'src/main/projects/worker-client.ts',
+      'src/main/projects/generation-worker-client.ts',
+    ].map((filename) => path.join(repo, filename)),
   )
 }
 if (setupAccessibility)
@@ -2880,9 +2894,9 @@ try {
               closeNormally,
               confirmCut: confirmRuntimeAssemblyCut,
             })
-            assert.equal(lifetimes.length, 2)
+            assert.equal(lifetimes.length, runtimeSetupRecoverBeforeSync ? 3 : 2)
             assert.ok(lifetimes[0].crashPhysicalExit && !lifetimes[0].normalPhysicalExit)
-            assert.ok(lifetimes[1].normalPhysicalExit)
+            assert.ok(lifetimes.slice(1).every((state) => state.normalPhysicalExit))
             assert.ok(lifetimes.every((state) => !state.forcedCleanup))
           } else if (fullLifecycle) {
             result = await setupControl.runSuccess({ launch, closeNormally })
@@ -3214,7 +3228,9 @@ try {
                     : runtimeSetupReload
                       ? 'Qualification AppImage reloads the renderer during a signed Setup transfer, cancels the same operation, and reopens without an installed runtime.'
                       : runtimeSetupInterruptedAssembly
-                        ? 'Qualification AppImage interrupts Main before online wheel sync and reopens with the preparing attempt retained.'
+                        ? runtimeSetupRecoverBeforeSync
+                          ? 'Qualification AppImage reconciles an interrupted attempt and installs a distinct slot in the same profile.'
+                          : 'Qualification AppImage interrupts Main before online wheel sync and reopens with the preparing attempt retained.'
                         : runtimeSetupControl
                           ? 'Qualification AppImage exercises reviewed Setup with existing runtime owners and isolated loopback transfer.'
                           : trainedGeneration
@@ -3478,7 +3494,9 @@ console.log(
               : noobaiPreviewMode
                 ? `PASS packaged NoobAI ${noobaiPreviewMode} Preview and Cancel with normal physical close`
                 : runtimeSetupInterruptedAssembly
-                  ? 'PASS packaged runtime interruption preserves state, refuses Setup on restart, and closes normally'
+                  ? runtimeSetupRecoverBeforeSync
+                    ? 'PASS packaged interrupted Setup retries in the same profile and reopens Ready'
+                    : 'PASS packaged runtime interruption preserves state, refuses Setup on restart, and closes normally'
                   : runtimeSetupControl
                     ? `PASS packaged reviewed runtime Setup ${runtimeSetupControl} control and normal physical close`
                     : trained

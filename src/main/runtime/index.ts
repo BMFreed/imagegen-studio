@@ -20,6 +20,7 @@ import type { SmartPatchOutputWorker } from '../projects/smart-patch-generation-
 import type { ProjectWorkerLocation, ProjectWorkerOptions } from '../projects/worker-client.js'
 import type { EngineInstallPlan } from './engine-install-plan.js'
 import type { OutpaintInfillResolver } from './inference-auxiliary-resources.js'
+import type { RuntimeProcessLaunch } from './runtime-process-gate.js'
 
 import { GenerationWorkerClient } from '../projects/generation-worker-client.js'
 import { ProjectWorkerClient, ProjectWorkerError } from '../projects/worker-client.js'
@@ -146,13 +147,16 @@ interface PreparationLease {
 type StartQualificationClient = (
   location: GenerationWorkerLocation,
   environment: NodeJS.ProcessEnv,
-  options?: { signal?: AbortSignal },
+  options?: { launchProcess?: RuntimeProcessLaunch; signal?: AbortSignal },
 ) => Promise<QualificationClient>
 
 // The existing inference transport owns a bounded startup and physical close. Cancellation waits
 // for that startup to settle; it must not invent an unsupported AbortSignal option or race exit.
-const startQualificationClient: StartQualificationClient = async (location, environment) =>
-  await GenerationWorkerClient.start(location, { environment })
+const startQualificationClient: StartQualificationClient = async (location, environment, options) =>
+  await GenerationWorkerClient.start(location, {
+    environment,
+    launchProcess: options?.launchProcess,
+  })
 
 export type RuntimeInstallationReview = RuntimeInstallationReviewBase &
   (
@@ -171,6 +175,8 @@ export type RuntimeInstallationReview = RuntimeInstallationReviewBase &
 export interface RuntimeInstallationBackend {
   /** Process/transport seams used only by bounded integration checks. */
   assemble?: typeof assembleOfflineRuntime
+  /** Qualification assembly wrapper delegates every real subprocess to the supplied gate. */
+  assembleWithOwnedProcesses?: true
   /** Opt-in internal aggregate review over already obtained exact local runtime sources. */
   engine?: EngineInstallationBackend
   /** Verify the separately owned installed shared infill; this must not initiate downloads. */
@@ -1582,15 +1588,22 @@ export class RuntimeManager {
           return this.installationFailure('RUNTIME_INSTALL_CANCELED', 'Runtime setup was canceled.')
         }
         const runtimeId = `release-${randomUUID()}`
+        const ownsProcesses =
+          this.startClient === startQualificationClient &&
+          !this.installationBackend!.startProjectClient &&
+          (!this.installationBackend!.assemble ||
+            this.installationBackend!.assembleWithOwnedProcesses)
         const result = await new RuntimeInstallationController(this.roots).install({
           expectedPointerSha256: captured.pointerSha256,
           mode,
-          prepare: async () => {
+          ...(ownsProcesses && { ownedRuntimeId: runtimeId }),
+          prepare: async (admitProcess) => {
             this.recordInstallationStage(operationId, 'copying-runtime')
             const scope = {}
             telemetryOwner = scope
             try {
               return await (this.installationBackend!.assemble ?? assembleOfflineRuntime)({
+                ...(admitProcess && { admitProcess }),
                 allowNetwork: captured.metadata?.manifest.schemaVersion === 2,
                 onStage: (stage) => {
                   if (telemetryOwner === scope) {
@@ -1613,12 +1626,23 @@ export class RuntimeManager {
               telemetryOwner = null
             }
           },
-          qualify: async (prepared, phase) => {
+          qualify: async (prepared, phase, admitProcess) => {
             this.recordInstallationStage(
               operationId,
               phase === 'before-activation' ? 'checking-runtime' : 'checking-activation',
             )
-            await this.qualifyInstallation(prepared, release, controller.signal)
+            if (admitProcess && !prepared.gatePython) {
+              throw new RuntimeInstallationError(
+                'RUNTIME_INSTALL_PREPARATION_INVALID',
+                'The verified managed Python for runtime qualification is unavailable.',
+              )
+            }
+            await this.qualifyInstallation(
+              prepared,
+              release,
+              controller.signal,
+              prepared.gatePython && admitProcess ? admitProcess(prepared.gatePython) : undefined,
+            )
             if (engine) {
               await this.installationBackend!.ensureAuxiliaryReady()
             }
@@ -1877,6 +1901,7 @@ export class RuntimeManager {
     prepared: PreparedOfflineRuntime,
     release: VerifiedRuntimeRelease,
     signal: AbortSignal,
+    launchProcess?: RuntimeProcessLaunch,
   ): Promise<void> {
     const location = {
       pythonExecutable: prepared.pythonExecutable,
@@ -1885,7 +1910,11 @@ export class RuntimeManager {
     }
     const cpu = await (this.installationBackend?.startProjectClient ?? ProjectWorkerClient.start)(
       location,
-      { environment: { ...prepared.environment, CUDA_VISIBLE_DEVICES: '' }, signal },
+      {
+        environment: { ...prepared.environment, CUDA_VISIBLE_DEVICES: '' },
+        signal,
+        ...(launchProcess && { launchProcess }),
+      },
     )
     try {
       if (
@@ -1920,7 +1949,7 @@ export class RuntimeManager {
         scratchBasePath: path.join(this.roots.appDataDir, 'scratch'),
       },
       prepared.environment,
-      { signal },
+      { signal, ...(launchProcess && { launchProcess }) },
     )
     try {
       if (

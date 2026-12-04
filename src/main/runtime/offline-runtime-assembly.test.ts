@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import {
@@ -25,6 +26,7 @@ import {
   OfflineRuntimeAssemblyError,
   type OfflineRuntimeCommand,
   type OfflineRuntimeCommandResult,
+  retryUnconfirmedOfflineRuntimeCommandExits,
   runOfflineRuntimeCommand,
 } from './offline-runtime-assembly.js'
 import {
@@ -139,6 +141,70 @@ test('default command cancellation observes actual close before reporting a conf
     )
   } finally {
     if (safeToRemove) {
+      await rm(root, { force: true, recursive: true })
+    }
+  }
+})
+
+test('a command with process admission stays unconfirmed until its physically exited group is settled', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'igs-offline-admission-'))
+  let canSettle = false
+  let settlements = 0
+  let observedPid: number | undefined
+  try {
+    const logPath = path.join(root, 'command.log')
+    await writeFile(logPath, '', { flag: 'wx', mode: 0o600 })
+    await assert.rejects(
+      runOfflineRuntimeCommand({
+        args: ['-e', 'process.stdin.pipe(process.stdout)'],
+        cwd: root,
+        environment: { LANG: 'C.UTF-8', PATH: '/usr/bin:/bin' },
+        executable: process.execPath,
+        launchProcess: ({ args, cwd, env, executable, stdin }) => {
+          assert.equal(stdin, 'pipe')
+          const child = spawn(executable, [...args], {
+            cwd,
+            detached: true,
+            env,
+            shell: false,
+            stdio: [stdin, 'pipe', 'pipe'],
+          })
+          observedPid = child.pid
+          return {
+            admitted: Promise.resolve(),
+            child,
+            async waitForExit() {
+              settlements += 1
+              assert.equal(child.exitCode, 0)
+              if (!canSettle) {
+                throw new Error('Ledger identity could not be verified')
+              }
+            },
+          }
+        },
+        logPath,
+        stdin: 'exact verified requirements',
+      }),
+      (error: unknown) =>
+        error instanceof OfflineRuntimeAssemblyError &&
+        error.code === 'RUNTIME_ASSEMBLY_EXIT_UNCONFIRMED' &&
+        !error.exitConfirmed,
+    )
+    const pid = observedPid
+    assert.ok(pid)
+    assert.throws(
+      () => process.kill(pid, 0),
+      (error: unknown) => (error as NodeJS.ErrnoException).code === 'ESRCH',
+    )
+    assert.equal(await readFile(logPath, 'utf8'), 'exact verified requirements')
+    assert.equal(settlements, 1)
+    assert.equal(hasUnconfirmedOfflineRuntimeCommands(), true)
+    canSettle = true
+    assert.equal(await retryUnconfirmedOfflineRuntimeCommandExits(), true)
+    assert.equal(settlements, 2)
+  } finally {
+    canSettle = true
+    if (await retryUnconfirmedOfflineRuntimeCommandExits()) {
       await rm(root, { force: true, recursive: true })
     }
   }

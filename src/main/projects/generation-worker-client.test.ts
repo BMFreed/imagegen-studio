@@ -1,8 +1,9 @@
 import type { GenerationDenoisingProgress } from '../../shared/projects/generation-progress.js'
 
 import assert from 'node:assert/strict'
-import { ChildProcess, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { ChildProcess, type ChildProcessWithoutNullStreams, spawn } from 'node:child_process'
 import { pbkdf2, randomUUID } from 'node:crypto'
+import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -18,6 +19,7 @@ import {
   GenerationWorkerClient,
   GenerationWorkerError,
   type GenerationWorkerLocation,
+  type GenerationWorkerOptions,
 } from './generation-worker-client.js'
 import { buildQueuedOutpaintWorkerRequest } from './outpaint-worker-request.js'
 import { withAnimaDispatchClientFixture } from './test-fixtures/anima-dispatch.js'
@@ -1177,6 +1179,57 @@ test('close escalates to SIGKILL, and unconfirmed exit remains retryable', async
       retryChild.kill = actualKill
       await retry.close()
     }
+  })
+})
+
+test('installation CUDA startup failure retains a process-group fence after the child exits', async () => {
+  await withFixture(async ({ location }) => {
+    let launches = 0
+    let canConfirm = false
+    const startupOptions: GenerationWorkerOptions = {
+      ...options('done'),
+      launchProcess({ args, cwd, env, executable, stdin }) {
+        assert.equal(stdin, 'pipe')
+        const child = spawn(executable, args, { cwd, env })
+        const closed = once(child, 'close')
+        launches += 1
+        return {
+          admitted: canConfirm
+            ? Promise.resolve()
+            : Promise.reject(new Error('Admission refused.')),
+          child,
+          async waitForExit() {
+            await closed
+            if (!canConfirm) {
+              throw new Error('Controlled process scope remains unconfirmed.')
+            }
+          },
+        }
+      },
+    }
+    try {
+      await assert.rejects(
+        GenerationWorkerClient.start(location, startupOptions),
+        isCode('WORKER_EXIT_UNCONFIRMED'),
+      )
+      assert.equal(GenerationWorkerClient.hasUnconfirmedStartExit(), true)
+      await assert.rejects(
+        GenerationWorkerClient.start(location, startupOptions),
+        isCode('WORKER_EXIT_UNCONFIRMED'),
+      )
+      assert.equal(launches, 1)
+    } finally {
+      canConfirm = true
+      assert.equal(await GenerationWorkerClient.retryUnconfirmedStartExit(), true)
+    }
+    const client = await GenerationWorkerClient.start(location, startupOptions)
+    try {
+      assert.equal(client.ready.runtimeProfile, 'linux-nvidia')
+      assert.equal(launches, 2)
+    } finally {
+      await client.close()
+    }
+    assert.equal(GenerationWorkerClient.hasUnconfirmedStartExit(), false)
   })
 })
 

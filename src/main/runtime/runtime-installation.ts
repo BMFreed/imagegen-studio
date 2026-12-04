@@ -1,7 +1,9 @@
 /**
- * Invoke4875 install_staging_ledger's durable marker/PID-start claim adaptation. Runtime slots stay
- * at their final paths; a pointer is published only between two caller-owned, physically closed
- * qualification phases. No slot is collected.
+ * InvokeAI 64ff2c60 install_staging_ledger.py and model_install_default.py::start (called by
+ * model_manager_default.py / invoker.py / api/dependencies.py): durable claim, identity and
+ * serialized stale-owner reconciliation. Launcher c267bdb4 install-manager.ts / pty-utils.ts supply
+ * frozen sync and live cancellation. For detached subprocesses Studio also records the process
+ * group before execution. Runtime slots stay at their final paths.
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
@@ -15,6 +17,13 @@ import {
   OFFLINE_RUNTIME_INCOMPLETE_MARKER,
   OfflineRuntimeAssemblyError,
 } from './offline-runtime-assembly.js'
+import {
+  createRuntimeProcessLaunch,
+  readRuntimeProcessContext,
+  type RuntimeProcessGroup,
+  runtimeProcessGroupExited,
+  type RuntimeProcessLaunch,
+} from './runtime-process-gate.js'
 
 export const RUNTIME_INSTALLATION_JOURNAL = 'runtime-installation.json'
 export const RUNTIME_INSTALLATION_CLAIM = '.igs-runtime-install.claim.json'
@@ -24,16 +33,18 @@ const MAX_POINTER_BYTES = 16 * 1024
 const ID = /^[a-z0-9][\w.-]{0,127}$/i
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i
 const activeRoots = new Set<string>()
-
 export interface RuntimeInstallationInput {
   /** Undefined omits only this additional preview guard; execution always captures a pointer. */
   expectedPointerSha256?: string | null
   mode: 'install' | 'repair'
-  prepare: () => Promise<PreparedOfflineRuntime>
+  /** Only owners that launch every installation subprocess through the supplied gate set this. */
+  ownedRuntimeId?: string
+  prepare: (admitProcess?: AdmitRuntimeProcess) => Promise<PreparedOfflineRuntime>
   /** Must return only after all workers started by that phase physically exited. */
   qualify: (
     prepared: PreparedOfflineRuntime,
     phase: 'after-activation' | 'before-activation',
+    admitProcess?: AdmitRuntimeProcess,
   ) => Promise<void>
   signal?: AbortSignal
 }
@@ -47,6 +58,8 @@ export interface RuntimeInstallationResult {
   previousRuntimeId?: string
   runtimeId: string
 }
+
+type AdmitRuntimeProcess = (gatePython: string) => RuntimeProcessLaunch
 
 interface DirectoryIdentity {
   dev: bigint
@@ -94,6 +107,20 @@ interface Journal extends Claim {
   previousPointer: string | null
 }
 
+interface InstallationProcesses extends Claim {
+  group: RuntimeProcessGroup | null
+  namespace: string
+  previousPointer: string | null
+  runtimeId: string
+}
+
+interface InstallationProcessOwner {
+  admit: AdmitRuntimeProcess
+  assertIdle: () => Promise<void>
+  clear: () => Promise<void>
+  isIdle: () => Promise<boolean>
+}
+
 export class RuntimeInstallationError extends Error {
   constructor(
     readonly code:
@@ -129,6 +156,7 @@ export class RuntimeInstallationController {
     input = Object.freeze({ ...input })
     if (
       (input.mode !== 'install' && input.mode !== 'repair') ||
+      (input.ownedRuntimeId !== undefined && !validId(input.ownedRuntimeId)) ||
       typeof input.prepare !== 'function' ||
       typeof input.qualify !== 'function'
     ) {
@@ -152,6 +180,7 @@ export class RuntimeInstallationController {
       await publishClaim(this.claimPath(), claim, false, this.runtimeIdentity())
       let retainClaim = false
       let journal: Journal | undefined
+      let processes: InstallationProcessOwner | undefined
       let published = false
       try {
         const previous = await this.pointer()
@@ -170,12 +199,22 @@ export class RuntimeInstallationController {
           previousPointer: encode(previous),
         }
         await this.persist(journal)
-        const supplied = await input.prepare()
+        if (input.ownedRuntimeId !== undefined) {
+          if (input.ownedRuntimeId === runtimeIdOf(previous)) {
+            invalidPreparation()
+          }
+          processes = await this.ownProcesses(journal, input.ownedRuntimeId)
+        }
+        const supplied = await input.prepare(processes?.admit)
+        await processes?.assertIdle()
         const prepared = Object.freeze({
           ...supplied,
           environment: Object.freeze({ ...supplied.environment }),
         })
-        if (prepared.runtimeId === runtimeIdOf(previous)) {
+        if (
+          prepared.runtimeId === runtimeIdOf(previous) ||
+          (input.ownedRuntimeId !== undefined && prepared.runtimeId !== input.ownedRuntimeId)
+        ) {
           invalidPreparation()
         }
         await this.assertPrepared(prepared)
@@ -184,7 +223,8 @@ export class RuntimeInstallationController {
         journal.phase = 'qualifying'
         await this.persist(journal)
         canceled(input.signal)
-        await input.qualify(prepared, 'before-activation')
+        await input.qualify(prepared, 'before-activation', processes?.admit)
+        await processes?.assertIdle()
         canceled(input.signal)
         await this.assertPrepared(prepared)
         journal.phase = 'prepared'
@@ -203,7 +243,8 @@ export class RuntimeInstallationController {
         journal.phase = 'post-qualifying'
         await this.persist(journal)
         canceled(input.signal)
-        await input.qualify(prepared, 'after-activation')
+        await input.qualify(prepared, 'after-activation', processes?.admit)
+        await processes?.assertIdle()
         canceled(input.signal)
         await this.assertPointer(decode(journal.candidatePointer))
         journal.phase = 'complete'
@@ -214,9 +255,9 @@ export class RuntimeInstallationController {
           ...(previousRuntimeId ? { previousRuntimeId } : {}),
         }
       } catch (error) {
-        if (unconfirmed(error)) {
+        if (unconfirmed(error) || (processes && !(await processes.isIdle()))) {
           retainClaim = true
-          if (journal) {
+          if (journal && !(processes && processPhase(journal.phase))) {
             journal.phase = 'recovery-required'
             await this.persist(journal).catch(() => {})
           }
@@ -258,6 +299,9 @@ export class RuntimeInstallationController {
       } finally {
         if (!retainClaim) {
           await dropClaim(this.claimPath(), claim, this.runtimeIdentity())
+          await processes?.clear().catch(() => {
+            process.emitWarning('Resolved runtime process record cleanup could not be confirmed.')
+          })
         }
       }
     })
@@ -393,6 +437,112 @@ export class RuntimeInstallationController {
     return bytes!
   }
 
+  private async ownProcesses(
+    journal: Journal,
+    runtimeId: string,
+  ): Promise<InstallationProcessOwner> {
+    const { attemptId, owner, previousPointer, schemaVersion } = journal
+    const { bootId, namespace } = await readRuntimeProcessContext()
+    if (bootId !== owner.bootId) {
+      throw recoveryRequired()
+    }
+    const file = this.processPath(attemptId)
+    const directory = this.runtimeIdentity()
+    const idle: InstallationProcesses = {
+      attemptId,
+      group: null,
+      namespace,
+      owner,
+      previousPointer,
+      runtimeId,
+      schemaVersion,
+    }
+    let group: RuntimeProcessGroup | null = null
+    let expected: Buffer | null = null
+    let writing = false
+    const assertRecord = async () => {
+      if (!sameBytes(await readBounded(file, MAX_METADATA_BYTES, directory, true), expected)) {
+        throw recoveryRequired(false)
+      }
+    }
+    const write = async (
+      next: RuntimeProcessGroup | null,
+      previous: RuntimeProcessGroup | null,
+    ) => {
+      if (writing || group !== previous) {
+        throw recoveryRequired(false)
+      }
+      writing = true
+      try {
+        const bytes = jsonBytes({ ...idle, group: next })
+        await atomicReplace(
+          file,
+          bytes,
+          directory,
+          async () => {
+            await assertRecord()
+            const currentClaim = await readBounded(this.claimPath(), MAX_METADATA_BYTES, directory)
+            const currentJournal = await readBounded(
+              this.journalPath(),
+              MAX_METADATA_BYTES,
+              directory,
+            )
+            if (!currentClaim || !currentJournal || !sameClaim(parseClaim(currentClaim), idle)) {
+              throw recoveryRequired(false)
+            }
+            const phase = parseJournal(currentJournal, this.roots)
+            if (
+              !sameClaim(phase, idle) ||
+              phase.previousPointer !== previousPointer ||
+              !processPhase(phase.phase) ||
+              (phase.prepared && phase.prepared.runtimeId !== runtimeId)
+            ) {
+              throw recoveryRequired(false)
+            }
+          },
+          (handle) => handle.sync(),
+        )
+        expected = bytes
+        group = next
+      } finally {
+        writing = false
+      }
+    }
+    await write(null, null)
+    const assertIdle = async () => {
+      if (writing || group !== null) {
+        throw recoveryRequired(false)
+      }
+      await assertRecord()
+    }
+    return {
+      admit: (gatePython) =>
+        createRuntimeProcessLaunch(
+          gatePython,
+          async (observed) => {
+            await assertIdle()
+            if (observed.bootId !== bootId || observed.namespace !== namespace) {
+              throw recoveryRequired(false)
+            }
+            await write(observed, null)
+          },
+          async (observed) => {
+            await write(null, observed)
+          },
+        ),
+      assertIdle,
+      clear: async () => {
+        await assertIdle()
+        await removeMetadata(file, directory, assertRecord)
+      },
+      isIdle: async () =>
+        assertIdle().then(
+          () => true,
+          () => false,
+        ),
+    }
+  }
+
   private async persist(journal: Journal): Promise<void> {
     await this.assertStorage()
     await atomicReplace(this.journalPath(), jsonBytes(journal), this.runtimeIdentity())
@@ -401,6 +551,10 @@ export class RuntimeInstallationController {
   private async pointer(): Promise<Buffer | null> {
     await this.assertStorage()
     return readBounded(this.roots.pointerFile, MAX_POINTER_BYTES, this.runtimeIdentity())
+  }
+
+  private processPath(attemptId: string): string {
+    return path.join(this.roots.runtimeDir, `.igs-runtime-install-processes-${attemptId}.json`)
   }
 
   private async publishPointer(
@@ -415,6 +569,42 @@ export class RuntimeInstallationController {
     await (bytes === null
       ? removeMetadata(this.roots.pointerFile, this.runtimeIdentity(), guard)
       : atomicReplace(this.roots.pointerFile, bytes, this.runtimeIdentity(), guard))
+  }
+
+  private async recoverableProcesses(journal: Journal): Promise<Buffer | null> {
+    const file = this.processPath(journal.attemptId)
+    const directory = this.runtimeIdentity()
+    const bytes = await readBounded(file, MAX_METADATA_BYTES, directory, true)
+    if (!bytes) {
+      if (processPhase(journal.phase)) {
+        throw recoveryRequired()
+      }
+      return null
+    }
+    const value = parseInstallationProcesses(bytes)
+    if (
+      !sameClaim(value, journal) ||
+      value.previousPointer !== journal.previousPointer ||
+      (journal.prepared && journal.prepared.runtimeId !== value.runtimeId)
+    ) {
+      throw recoveryRequired()
+    }
+    try {
+      const { bootId, namespace } = await readRuntimeProcessContext()
+      if (
+        namespace !== value.namespace ||
+        bootId !== value.owner.bootId ||
+        (value.group && !(await runtimeProcessGroupExited(value.group)))
+      ) {
+        throw recoveryRequired()
+      }
+    } catch {
+      throw recoveryRequired()
+    }
+    if (!sameBytes(await readBounded(file, MAX_METADATA_BYTES, directory, true), bytes)) {
+      throw recoveryRequired()
+    }
+    return bytes
   }
 
   private async recoverInternal(): Promise<'none' | 'recovered'> {
@@ -479,23 +669,46 @@ export class RuntimeInstallationController {
       ) {
         throw recoveryRequired()
       }
+      // Any recorded owner must be checked before writing, including old activation
+      // checkpoints and a terminal journal whose crash left its claim on disk.
+      const resolvedProcesses = await this.recoverableProcesses(journal)
       if (!terminal(journal.phase)) {
-        if (!['activated', 'activating', 'prepared'].includes(journal.phase)) {
+        if (
+          !processPhase(journal.phase) &&
+          !['activated', 'activating', 'prepared'].includes(journal.phase)
+        ) {
           throw recoveryRequired()
         }
         const candidate = decode(journal.candidatePointer)
         const previous = decode(journal.previousPointer)
         const current = await this.pointer()
-        if (candidate !== null && sameBytes(current, candidate)) {
+        const beforeActivation = journal.phase === 'preparing' || journal.phase === 'qualifying'
+        if (!beforeActivation && candidate !== null && sameBytes(current, candidate)) {
           await this.rollback(journal)
         } else if (!sameBytes(current, previous)) {
           throw recoveryRequired()
         }
-        journal.phase = candidate !== null ? 'rolled-back' : 'failed'
+        journal.phase = !beforeActivation && candidate !== null ? 'rolled-back' : 'failed'
         await this.persist(journal)
       }
       if (claim) {
         await dropClaim(this.claimPath(), claim, this.runtimeIdentity())
+      }
+      if (resolvedProcesses !== null) {
+        const file = this.processPath(journal.attemptId)
+        const directory = this.runtimeIdentity()
+        await removeMetadata(file, directory, async () => {
+          if (
+            !sameBytes(
+              await readBounded(file, MAX_METADATA_BYTES, directory, true),
+              resolvedProcesses,
+            )
+          ) {
+            throw recoveryRequired()
+          }
+        }).catch(() => {
+          process.emitWarning('Resolved runtime process record cleanup could not be confirmed.')
+        })
       }
       return 'recovered'
     } finally {
@@ -597,6 +810,49 @@ function parseClaim(bytes: Buffer): Claim {
   }
   return value as unknown as Claim
 }
+
+function parseInstallationProcesses(bytes: Buffer): InstallationProcesses {
+  let value: unknown
+  try {
+    value = JSON.parse(bytes.toString('utf8'))
+  } catch {
+    throw recoveryRequired()
+  }
+  if (
+    !record(value) ||
+    keys(value) !== 'attemptId,group,namespace,owner,previousPointer,runtimeId,schemaVersion' ||
+    value.schemaVersion !== 1 ||
+    typeof value.attemptId !== 'string' ||
+    !UUID.test(value.attemptId) ||
+    !validOwner(value.owner) ||
+    !validId(value.runtimeId) ||
+    typeof value.namespace !== 'string' ||
+    !/^pid:\[\d{1,20}\]$/.test(value.namespace)
+  ) {
+    throw recoveryRequired()
+  }
+  if (value.group !== null) {
+    const group = value.group
+    if (
+      !record(group) ||
+      keys(group) !== 'bootId,namespace,pid,startTicks' ||
+      group.namespace !== value.namespace ||
+      group.bootId !== value.owner.bootId ||
+      !validOwner({ bootId: group.bootId, pid: group.pid, startTicks: group.startTicks }) ||
+      (group.pid as number) <= 1 ||
+      group.pid === value.owner.pid
+    ) {
+      throw recoveryRequired()
+    }
+  }
+  // The checkpoint is compared with the V1 journal's separately validated pointer bytes.
+  return value as unknown as InstallationProcesses
+}
+
+function processPhase(phase: Phase): boolean {
+  return phase === 'preparing' || phase === 'qualifying' || phase === 'post-qualifying'
+}
+
 function parseJournal(bytes: Buffer, roots: RuntimeRoots): Journal {
   let value: unknown
   try {
@@ -809,6 +1065,7 @@ async function readBounded(
   filePath: string,
   maximum: number,
   expected?: DirectoryIdentity,
+  privateRecord = false,
 ): Promise<Buffer | null> {
   return withDirectory(filePath, expected, async (anchored, check) => {
     let handle: fs.FileHandle
@@ -825,7 +1082,14 @@ async function readBounded(
     }
     try {
       const before = await handle.stat({ bigint: true })
-      if (!before.isFile() || before.size > BigInt(maximum)) {
+      if (
+        !before.isFile() ||
+        before.size > BigInt(maximum) ||
+        (privateRecord &&
+          (before.nlink !== 1n ||
+            before.uid !== BigInt(process.getuid?.() ?? -1) ||
+            (before.mode & 0o7777n) !== 0o600n))
+      ) {
         unsafe()
       }
       const bytes = Buffer.alloc(Number(before.size) + 1)
@@ -865,6 +1129,7 @@ async function atomicReplace(
   bytes: Buffer,
   expected?: DirectoryIdentity,
   guard?: () => Promise<void>,
+  sync = syncHandle,
 ): Promise<void> {
   if (bytes.length > MAX_METADATA_BYTES) {
     unsafe()
@@ -883,7 +1148,7 @@ async function atomicReplace(
       await guard?.()
       await check()
       await fs.rename(temporary, anchored)
-      await syncHandle(directory)
+      await sync(directory)
     } finally {
       await fs.unlink(temporary).catch((error: NodeJS.ErrnoException) => {
         if (error.code !== 'ENOENT') {

@@ -20,6 +20,7 @@ import path from 'node:path'
 import * as yauzl from 'yauzl'
 
 import type { RuntimeRoots } from './index.js'
+import type { RuntimeProcessLaunch } from './runtime-process-gate.js'
 import type {
   RuntimeReleaseManifest,
   RuntimeReleaseWheel,
@@ -42,6 +43,7 @@ const CONFIRM_EXIT_MS = 10_000
 interface OwnedCommandScope {
   child: ChildProcess
   closed: boolean
+  gate?: { settlement?: Promise<boolean>; verifyExit: () => Promise<void> }
   groupId: number | undefined
 }
 const unconfirmedChildren = new Map<ChildProcess, OwnedCommandScope>()
@@ -53,6 +55,7 @@ export interface OfflineRuntimeCommand {
   cwd: string
   environment: NodeJS.ProcessEnv
   executable: string
+  launchProcess?: RuntimeProcessLaunch
   /** Main-created log identity; re-opened descriptors must match before any child can write. */
   logIdentity?: Readonly<{ dev: string; ino: string }>
   logPath: string
@@ -76,6 +79,8 @@ export type OfflineRuntimeCommandRunner = (
 export interface AssembledOfflineRuntime {
   environment: NodeJS.ProcessEnv
   environmentRoot: string
+  /** Private base interpreter for the admission helper during CPU and CUDA qualification. */
+  gatePython?: string
   logPath: string
   manifestSha256: string
   pythonExecutable: string
@@ -116,7 +121,7 @@ export function hasUnconfirmedOfflineRuntimeCommands(): boolean {
 export async function retryUnconfirmedOfflineRuntimeCommandExits(): Promise<boolean> {
   for (const scope of unconfirmedChildren.values()) {
     signalOwnedScope(scope, 'SIGKILL')
-    if (await waitForScopeExit(scope, CONFIRM_EXIT_MS)) {
+    if ((await waitForScopeExit(scope, CONFIRM_EXIT_MS)) && (await waitForGateExit(scope))) {
       unconfirmedChildren.delete(scope.child)
     }
   }
@@ -125,6 +130,7 @@ export async function retryUnconfirmedOfflineRuntimeCommandExits(): Promise<bool
 
 /** Fresh final paths retain incomplete markers on every failure for the Main lifecycle owner. */
 export async function assembleOfflineRuntime(input: {
+  admitProcess?: (gatePython: string) => RuntimeProcessLaunch
   allowNetwork?: boolean
   commandRunner?: OfflineRuntimeCommandRunner
   onStage?: (stage: OfflineRuntimeAssemblyStage) => Promise<void> | void
@@ -215,6 +221,7 @@ export async function assembleOfflineRuntime(input: {
     if (!uv || !python) {
       payloadChanged()
     }
+    const launchProcess = input.admitProcess?.(python)
     const pythonExecutable = path.join(environmentRoot, 'bin', 'python')
     const environment: NodeJS.ProcessEnv = {
       CUDA_VISIBLE_DEVICES: '',
@@ -253,6 +260,7 @@ export async function assembleOfflineRuntime(input: {
             }
           : { ...environment },
         executable,
+        ...(launchProcess ? { launchProcess } : {}),
         logPath,
         signal,
         ...(network ? { stdin: networkRequirements, timeoutMs: ONLINE_SYNC_TIMEOUT_MS } : {}),
@@ -404,6 +412,7 @@ export async function assembleOfflineRuntime(input: {
     return {
       environment: workerEnvironment,
       environmentRoot,
+      ...(launchProcess ? { gatePython: python } : {}),
       logPath,
       manifestSha256,
       pythonExecutable,
@@ -496,17 +505,28 @@ export async function runOfflineRuntimeCommand(
     }
   }
   let child: ChildProcess
+  let gate: ReturnType<RuntimeProcessLaunch> | undefined
   try {
     assertNotCanceled(command.signal)
     // uv may launch its interpreter. An isolated group lets cancellation fence all
     // descendants from this invocation without signaling unrelated application work.
-    child = spawn(command.executable, [...command.args], {
+    const inputMode = stdin === undefined ? 'ignore' : 'pipe'
+    gate = command.launchProcess?.({
+      args: command.args,
       cwd: command.cwd,
-      detached: true,
       env: command.environment,
-      shell: false,
-      stdio: [stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+      executable: command.executable,
+      stdin: inputMode,
     })
+    child = gate
+      ? gate.child
+      : spawn(command.executable, [...command.args], {
+          cwd: command.cwd,
+          detached: true,
+          env: command.environment,
+          shell: false,
+          stdio: [inputMode, 'pipe', 'pipe'],
+        })
   } catch (error) {
     await descriptor.close()
     throw error
@@ -534,8 +554,12 @@ export async function runOfflineRuntimeCommand(
     unconfirmedChildren.set(child, scope)
     const observe = () => {
       if (ownedScopeHasExited(scope)) {
-        unconfirmedChildren.delete(child)
         void closeDescriptor().catch(() => {})
+        void settleGateExit(scope).then((settled) => {
+          if (settled) {
+            unconfirmedChildren.delete(child)
+          }
+        })
       } else {
         setTimeout(observe, 100).unref()
       }
@@ -553,11 +577,8 @@ export async function runOfflineRuntimeCommand(
       if (!ownedScopeHasExited(scope)) {
         retainUntilExit()
         rejectUnconfirmed?.(
-          new OfflineRuntimeAssemblyError(
-            'RUNTIME_ASSEMBLY_EXIT_UNCONFIRMED',
+          unconfirmedCommandExit(
             'A runtime command did not confirm physical exit. Its files were retained.',
-            [],
-            false,
           ),
         )
       }
@@ -619,17 +640,35 @@ export async function runOfflineRuntimeCommand(
     }
     return await new Promise<OfflineRuntimeCommandResult>((resolve, reject) => {
       rejectUnconfirmed = reject
+      let settling = false
       const checkExit = () => {
-        if (ownedScopeHasExited(scope)) {
+        if (!ownedScopeHasExited(scope)) {
+          if (scope.closed) {
+            stop(new Error('A runtime command left an owned descendant process running.'))
+          }
+          return
+        }
+        if (settling) {
+          return
+        }
+        settling = true
+        void waitForGateExit(scope).then((settled) => {
+          if (!settled) {
+            unconfirmedChildren.set(child, scope)
+            reject(
+              unconfirmedCommandExit(
+                'Runtime command admission did not settle. Its files were retained.',
+              ),
+            )
+            return
+          }
           unconfirmedChildren.delete(child)
           if (fault) {
             reject(fault)
           } else {
             resolve({ code: exitCode, exitConfirmed: true, stderr, stdout })
           }
-        } else if (scope.closed) {
-          stop(new Error('A runtime command left an owned descendant process running.'))
-        }
+        })
       }
       child.once('error', (error) => {
         fault ??= error
@@ -642,12 +681,32 @@ export async function runOfflineRuntimeCommand(
       checkExitTimer = setInterval(checkExit, 100)
       if (stdin !== undefined && child.stdin) {
         child.stdin.once('error', stop)
-        child.stdin.end(command.signal?.aborted ? undefined : stdin)
+      }
+      const sendInput = () => {
+        if (stdin !== undefined && !scope.closed) {
+          child.stdin?.end(command.signal?.aborted ? undefined : stdin)
+        }
+      }
+      if (gate) {
+        const launch = gate
+        const admission = launch.admitted
+          .then(sendInput)
+          .catch((error: unknown) =>
+            stop(error instanceof Error ? error : new Error('Runtime command admission failed.')),
+          )
+        scope.gate = {
+          verifyExit: async () => {
+            await launch.waitForExit()
+            await admission
+          },
+        }
+      } else {
+        sendInput()
       }
     })
   } catch (error) {
     if (error instanceof OfflineRuntimeAssemblyError && !error.exitConfirmed) {
-      deferredLogClose = true
+      deferredLogClose = !ownedScopeHasExited(scope)
     }
     throw error
   } finally {
@@ -1210,6 +1269,43 @@ function payloadChanged(): never {
     'RUNTIME_ASSEMBLY_PAYLOAD_CHANGED',
     'Verified runtime artifacts changed. Start a fresh install attempt.',
   )
+}
+
+function unconfirmedCommandExit(message: string) {
+  return new OfflineRuntimeAssemblyError('RUNTIME_ASSEMBLY_EXIT_UNCONFIRMED', message, [], false)
+}
+
+function settleGateExit(scope: OwnedCommandScope): Promise<boolean> {
+  const gate = scope.gate
+  if (!gate) {
+    return Promise.resolve(true)
+  }
+  return (gate.settlement ??= Promise.resolve()
+    .then(gate.verifyExit)
+    .then(
+      () => true,
+      () => {
+        delete gate.settlement
+        return false
+      },
+    ))
+}
+
+async function waitForGateExit(scope: OwnedCommandScope): Promise<boolean> {
+  if (!scope.gate) {
+    return true
+  }
+  let deadline: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      settleGateExit(scope),
+      new Promise<false>((resolve) => {
+        deadline = setTimeout(() => resolve(false), CONFIRM_EXIT_MS)
+      }),
+    ])
+  } finally {
+    clearTimeout(deadline)
+  }
 }
 
 function ownedScopeHasExited(scope: OwnedCommandScope): boolean {

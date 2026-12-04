@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
+import { once } from 'node:events'
 import * as fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -15,6 +17,7 @@ import {
   RUNTIME_INSTALLATION_RECOVERY_CLAIM,
   RuntimeInstallationController,
 } from './runtime-installation.js'
+import { readRuntimeProcessContext, type RuntimeProcessGroup } from './runtime-process-gate.js'
 
 const code = (expected: string) => (error: unknown) =>
   error instanceof Error && 'code' in error && error.code === expected
@@ -699,6 +702,177 @@ test('an interrupted qualifying phase cannot prove orphan exit from only a dead 
       false,
     )
   })
+})
+
+async function recordProcesses(
+  f: Fixture,
+  journal: Awaited<ReturnType<typeof crashPrecondition>>['journal'],
+  group: RuntimeProcessGroup | null = null,
+  overrides: Record<string, unknown> = {},
+) {
+  const { attemptId, owner, previousPointer, schemaVersion } = journal
+  const { namespace } = await readRuntimeProcessContext()
+  const file = path.join(f.roots.runtimeDir, `.igs-runtime-install-processes-${attemptId}.json`)
+  const bytes = JSON.stringify({
+    attemptId,
+    group,
+    namespace,
+    owner,
+    previousPointer,
+    runtimeId: journal.prepared.runtimeId,
+    schemaVersion,
+    ...overrides,
+  })
+  await fs.writeFile(file, bytes, { mode: 0o600 })
+  return { bytes, file }
+}
+
+test('a live detached installation group retains a dead Main attempt until the group exits', async () => {
+  await withFixture(async (f) => {
+    const prepared = await f.prepare()
+    const { journal } = await crashPrecondition(f, 'qualifying', prepared)
+    const child = spawn(process.execPath, ['-e', 'process.stdin.resume()'], {
+      detached: true,
+      stdio: ['pipe', 'ignore', 'ignore'],
+    })
+    const exited = once(child, 'close')
+    let processRecord: Awaited<ReturnType<typeof recordProcesses>>
+    try {
+      await once(child, 'spawn')
+      const pid = child.pid!
+      const stat = await fs.readFile(`/proc/${pid}/stat`, 'ascii')
+      const startTicks = stat.slice(stat.lastIndexOf(') ') + 2).split(' ')[19]
+      processRecord = await recordProcesses(f, journal, {
+        ...(await readRuntimeProcessContext()),
+        pid,
+        startTicks,
+      })
+      await assert.rejects(f.controller.recover(), code('RUNTIME_INSTALL_RECOVERY_REQUIRED'))
+      assert.equal(await fs.readFile(processRecord.file, 'utf8'), processRecord.bytes)
+      assert.deepEqual(await fs.readFile(f.roots.pointerFile), f.oldPointer)
+      assert.equal(await present(f.claim), true)
+    } finally {
+      child.stdin.end()
+      assert.deepEqual(await exited, [0, null])
+    }
+    assert.equal(await f.controller.recover(), 'recovered')
+    assert.equal(await present(processRecord.file), false)
+    assert.equal(await present(f.claim), false)
+    assert.equal(JSON.parse(await fs.readFile(f.journal, 'utf8')).phase, 'failed')
+    assert.deepEqual(await fs.readFile(f.roots.pointerFile), f.oldPointer)
+    assert.ok(await present(path.join(prepared.environmentRoot, OFFLINE_RUNTIME_INCOMPLETE_MARKER)))
+    await f.assertProtected()
+  })
+})
+
+test('a proven idle interrupted preparation can retry into a distinct slot', async () => {
+  await withFixture(async (f) => {
+    const prior = await f.prepare('interrupted')
+    const { journal } = await crashPrecondition(f, 'qualifying', prior)
+    await fs.writeFile(
+      f.journal,
+      JSON.stringify({
+        ...journal,
+        candidatePointer: null,
+        phase: 'preparing',
+        prepared: null,
+      }),
+    )
+    const { file } = await recordProcesses(f, journal)
+    const next = await f.prepare('retry')
+    const result = await f.controller.install({
+      mode: 'repair',
+      ownedRuntimeId: next.runtimeId,
+      prepare: async (admit) => {
+        assert.equal(typeof admit, 'function')
+        assert.deepEqual(await fs.readFile(f.roots.pointerFile), f.oldPointer)
+        assert.equal(await present(file), false)
+        return next
+      },
+      qualify: async () => {},
+    })
+    assert.equal(result.runtimeId, 'retry')
+    assert.deepEqual(await fs.readFile(f.roots.pointerFile), pointer(next))
+    assert.ok(await present(path.join(prior.pythonRoot, OFFLINE_RUNTIME_INCOMPLETE_MARKER)))
+    assert.deepEqual(
+      (await fs.readdir(f.roots.runtimeDir)).filter((name) =>
+        name.startsWith('.igs-runtime-install'),
+      ),
+      [],
+    )
+    await f.assertProtected()
+  })
+})
+
+test('post-activation recovery rolls back a proven idle candidate only from its exact pointer', async (t) => {
+  for (const candidateIsCurrent of [true, false]) {
+    await t.test(candidateIsCurrent ? 'candidate' : 'foreign pointer', async () =>
+      withFixture(async (f) => {
+        const prepared = await f.prepare()
+        const { journal } = await crashPrecondition(f, 'post-qualifying', prepared, {
+          candidateCurrent: true,
+        })
+        const { bytes, file } = await recordProcesses(f, journal)
+        if (candidateIsCurrent) {
+          assert.equal(await f.controller.recover(), 'recovered')
+          assert.deepEqual(await fs.readFile(f.roots.pointerFile), f.oldPointer)
+          assert.equal(await present(file), false)
+          assert.equal(JSON.parse(await fs.readFile(f.journal, 'utf8')).phase, 'rolled-back')
+        } else {
+          const foreign = 'Foreign pointer'
+          await fs.writeFile(f.roots.pointerFile, foreign)
+          await assert.rejects(f.controller.recover(), code('RUNTIME_INSTALL_RECOVERY_REQUIRED'))
+          assert.equal(await fs.readFile(f.roots.pointerFile, 'utf8'), foreign)
+          assert.equal(await fs.readFile(file, 'utf8'), bytes)
+        }
+        assert.ok(await present(prepared.pythonRoot))
+        await f.assertProtected()
+      }),
+    )
+  }
+})
+
+test('a replaced owner, previous pointer, slot or PID namespace cannot authorize recovery', async (t) => {
+  for (const overrides of [
+    { attemptId: randomUUID() },
+    { previousPointer: null },
+    { runtimeId: 'another-slot' },
+    { namespace: 'pid:[1]' },
+  ]) {
+    await t.test(Object.keys(overrides)[0], async () =>
+      withFixture(async (f) => {
+        const prepared = await f.prepare()
+        const { journal } = await crashPrecondition(f, 'qualifying', prepared)
+        const { bytes, file } = await recordProcesses(f, journal, null, overrides)
+        await assert.rejects(f.controller.recover(), code('RUNTIME_INSTALL_RECOVERY_REQUIRED'))
+        assert.deepEqual(await fs.readFile(f.roots.pointerFile), f.oldPointer)
+        assert.equal(await present(f.claim), true)
+        assert.equal(await fs.readFile(file, 'utf8'), bytes)
+      }),
+    )
+  }
+})
+
+test('a tracked attempt from another PID namespace cannot release its claim in any activation phase', async (t) => {
+  for (const phase of ['prepared', 'activating', 'activated', 'complete']) {
+    await t.test(phase, async () =>
+      withFixture(async (f) => {
+        const prepared = await f.prepare()
+        const { journal } = await crashPrecondition(f, phase, prepared, {
+          candidateCurrent: phase === 'activated' || phase === 'complete',
+        })
+        const { bytes, file } = await recordProcesses(f, journal, null, { namespace: 'pid:[1]' })
+        const journalBytes = await fs.readFile(f.journal)
+        const claimBytes = await fs.readFile(f.claim)
+        const pointerBytes = await fs.readFile(f.roots.pointerFile)
+        await assert.rejects(f.controller.recover(), code('RUNTIME_INSTALL_RECOVERY_REQUIRED'))
+        assert.deepEqual(await fs.readFile(f.roots.pointerFile), pointerBytes)
+        assert.deepEqual(await fs.readFile(f.journal), journalBytes)
+        assert.deepEqual(await fs.readFile(f.claim), claimBytes)
+        assert.equal(await fs.readFile(file, 'utf8'), bytes)
+      }),
+    )
+  }
 })
 
 test('corrupt claim or journal is retained and is never reset as an empty installation', async (t) => {

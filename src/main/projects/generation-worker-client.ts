@@ -61,6 +61,7 @@ import { constants } from 'node:fs'
 import { access, lstat, realpath } from 'node:fs/promises'
 import path from 'node:path'
 
+import type { RuntimeProcessLaunch } from '../runtime/runtime-process-gate.js'
 import type { GenerationWorkerRequest, GenerationWorkerTransport } from './generation-processor.js'
 import type {
   IllustriousGenerationRequestV1,
@@ -131,6 +132,8 @@ export interface GenerationWorkerLocation {
 
 export interface GenerationWorkerOptions {
   environment?: NodeJS.ProcessEnv
+  /** Private runtime-installation launch authority. */
+  launchProcess?: RuntimeProcessLaunch
   requestTimeoutMs?: number
   /** Normally two seconds; injectable so process-exit tests do not sleep for several seconds. */
   shutdownWaitMs?: number
@@ -208,6 +211,7 @@ export class GenerationWorkerClient implements GenerationWorkerTransport {
   private exitResolve!: () => void
   private forcedTermination = false
   private inferenceOwner: InferenceWorkerOwner | undefined
+  private processGroupExitConfirmed = false
   private readyMessage: GenerationWorkerReady | null = null
   private readonly requestTimeoutMs: number
   // A failed kill must not release files a still-running child may consume. A late physical
@@ -229,10 +233,15 @@ export class GenerationWorkerClient implements GenerationWorkerTransport {
   private startupResolve!: (ready: GenerationWorkerReady) => void
   private startupTimer: ReturnType<typeof setTimeout> | null = null
   private stdoutBytes = Buffer.alloc(0)
+  private get exitConfirmed(): boolean {
+    return this.exitObserved && (!this.processLaunch || this.processGroupExitConfirmed)
+  }
+
   private constructor(
     private readonly child: ChildProcessWithoutNullStreams,
     scratchBasePath: string,
     options: GenerationWorkerOptions,
+    private readonly processLaunch?: ReturnType<RuntimeProcessLaunch>,
   ) {
     this.scratchBasePath = scratchBasePath
     this.requestTimeoutMs = deadline(options.requestTimeoutMs, 30 * 60_000, 'requestTimeoutMs')
@@ -333,20 +342,31 @@ export class GenerationWorkerClient implements GenerationWorkerTransport {
               scratchBasePath,
             ]
           : ['-I', '-m', 'imagegen_worker.inference_main']
-      const child = spawn(executable, args, {
+      const env = {
+        ...(options.environment ?? { LANG: 'C.UTF-8' }),
+        // An inference job must never turn a missing pinned component into an implicit download.
+        HF_HUB_OFFLINE: '1',
+        TRANSFORMERS_OFFLINE: '1',
+      }
+      const processLaunch = options.launchProcess?.({
+        args,
         cwd: runtimeRoot,
-        env: {
-          ...(options.environment ?? { LANG: 'C.UTF-8' }),
-          // An inference job must never turn a missing pinned component into an implicit download.
-          HF_HUB_OFFLINE: '1',
-          TRANSFORMERS_OFFLINE: '1',
-        },
-        stdio: ['pipe', 'pipe', 'pipe'],
-        windowsHide: true,
+        env,
+        executable,
+        stdin: 'pipe',
       })
-      const client = new GenerationWorkerClient(child, scratchBasePath, options)
+      // The gate supplies all three protocol streams for a pipe-mode worker launch.
+      const child = processLaunch
+        ? (processLaunch.child as ChildProcessWithoutNullStreams)
+        : spawn(executable, args, {
+            cwd: runtimeRoot,
+            env,
+            stdio: ['pipe', 'pipe', 'pipe'],
+            windowsHide: true,
+          })
+      const client = new GenerationWorkerClient(child, scratchBasePath, options, processLaunch)
       try {
-        const ready = await client.startupPromise
+        const [ready] = await Promise.all([client.startupPromise, processLaunch?.admitted])
         if (client.closed) {
           throw new GenerationWorkerError('PROTOCOL_ERROR', 'The worker stopped during startup.')
         }
@@ -398,10 +418,16 @@ export class GenerationWorkerClient implements GenerationWorkerTransport {
     this.closePromise ??= this.closeOne().catch((error: unknown) => {
       // A late OS exit or a retry of SIGKILL must remain observable after an unconfirmed close.
       this.closePromise = null
+      if (this.processLaunch) {
+        GenerationWorkerClient.unconfirmedStartChildren.add(this)
+      }
       throw error
     })
     await this.closePromise
     await this.releaseRegionalLeases()
+    if (this.processLaunch) {
+      GenerationWorkerClient.unconfirmedStartChildren.delete(this)
+    }
   }
 
   async composeTarget(input: ComposeTargetInput): Promise<ComposeTargetResult> {
@@ -823,7 +849,7 @@ export class GenerationWorkerClient implements GenerationWorkerTransport {
     } finally {
       try {
         if (lease) {
-          if (!dispatched || completed || this.exitObserved) {
+          if (!dispatched || completed || this.exitConfirmed) {
             try {
               await lease.dispose()
             } catch (cleanupError) {
@@ -1201,6 +1227,17 @@ export class GenerationWorkerClient implements GenerationWorkerTransport {
         )
       }
     }
+    if (this.processLaunch) {
+      try {
+        await this.processLaunch.waitForExit()
+      } catch {
+        throw new GenerationWorkerError(
+          'WORKER_EXIT_UNCONFIRMED',
+          'The generation worker process group has not confirmed exit.',
+        )
+      }
+      this.processGroupExitConfirmed = true
+    }
   }
 
   private exchange(
@@ -1262,6 +1299,11 @@ export class GenerationWorkerClient implements GenerationWorkerTransport {
     if (!this.exitObserved) {
       this.exitObserved = true
       this.exitResolve()
+      if (this.processLaunch) {
+        // A direct child exit alone does not release the installation's group or input leases.
+        GenerationWorkerClient.unconfirmedStartChildren.add(this)
+        return
+      }
       GenerationWorkerClient.unconfirmedStartChildren.delete(this)
       void this.releaseRegionalLeases().catch(() => {
         // Keep a retryable owner if filesystem cleanup itself fails after a late exit.
@@ -1443,7 +1485,7 @@ export class GenerationWorkerClient implements GenerationWorkerTransport {
   }
 
   private async releaseRegionalLeases(): Promise<void> {
-    if (!this.exitObserved) {
+    if (!this.exitConfirmed) {
       return
     }
     for (const lease of this.retainedRegionalLeases) {

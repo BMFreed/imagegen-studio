@@ -358,4 +358,74 @@ leader, both real qualification workers, and admission after proven exit.
 Use signed schema 1 and 2. A replaced pointer, active owner, PID reuse or
 namespace ambiguity, malformed record or failed rollback must preserve the
 retained attempt. Confirm a fresh Setup/Repair in the same profile on a
-recoverable cut. The current native result still covers safe refusal only.
+recoverable cut. The earlier native result above covers safe refusal.
+
+## Runtime process admission and recovery
+
+Studio base `3846a7d4`. The fresh donor check used InvokeAI
+`64ff2c600f04d220e470fdaeec570bd402af42a7` and Launcher
+`c267bdb439519216b277a7a8c6ad408b9d79efce` at the paths above. For worker
+startup and shutdown it also read
+`invokeai/app/services/session_processor/session_processor_default.py` and its
+`invoker.py` and `api/dependencies.py` callers. Invoke's claims and repair
+lifecycle leave no durable detached child admission after the launcher dies.
+Studio uses the verified app-managed interpreter to implement that boundary.
+
+The sidecar is private to the attempt and keeps existing V1 journal and
+claim formats. Before executing a command, Main waits for the helper's exact
+Linux process and namespace identity and syncs the sidecar file and directory.
+An authorization byte and EOF on the separate descriptor permits execution.
+All assembly commands and the two installed workers on each side of activation
+use this gate. Before settlement Main checks child close and absence of the
+recorded group. The qualifying CUDA worker retains its direct Main parent and
+existing scratch lease.
+[Launch gate](../../src/main/runtime/runtime-process-gate.ts) · [Controller](../../src/main/runtime/runtime-installation.ts) · [Assembly](../../src/main/runtime/offline-runtime-assembly.ts)
+
+Startup adjudicates exact claim, journal, previous pointer and sidecar under
+the existing recovery guard. For a tracked attempt the namespace and group
+checks apply even during activation or terminal-claim cleanup. An interrupted
+pre-activation attempt keeps its old pointer and slots, and a fresh Review
+still requires consent. The post-activation path can roll back only the exact
+candidate pointer or recognize the unchanged previous pointer. Live or unknown
+groups, incompatible namespaces and mismatched records preserve the attempt.
+Legacy early or post-qualification records keep their prior refusal. The
+new reader does not retrofit an older running AppImage. A cut before sidecar
+publication, a changed boot or a stale interrupted recovery guard can still
+require manual review. Group absence applies to the recorded process group
+in the verified namespace.
+
+An independent review found a missing namespace check in `prepared`,
+`activating`, `activated` and terminal-claim cleanup. All four regression
+branches initially failed with a missing refusal. After the fix they passed
+while preserving the exact pointer, journal, claim and sidecar. The focused
+matrix with verified configuration files and LaMa passed 303 tests with no
+skips. It includes a real detached group whose live presence prevents an
+otherwise stale attempt from being reclaimed, plus exact-pointer rollback
+and real gate subprocess tests. This is a separate control from packaged
+worker execution.
+
+Run `20261204-process-recovery-r2` used the same 147,922,371-byte qualification
+AppImage for both native controls on ext4 and the reference RTX 4080. The mode
+was extract-and-run with private KWin. In `recover-before-wheel-sync`, the
+fixture stopped only Main after the real gated venv preparation. The durable
+record was idle. On restart Main marked the attempt failed and preserved the
+old slot, its markers and Python link. A fresh explicit Setup showed the
+3,154,463,513 bytes of signed wheels and reused the saved bootstrap and LaMa.
+Only the initial two loopback transfers occurred. The retry installed all 66
+PyPI wheels with `uv`, passed both CPU and CUDA qualification passes, and
+published a distinct slot. It showed Ready after a third native start. Both
+later lifetimes closed normally. During retry a live sample bound the actual
+`uv pip sync` process and group to the signed runtime; the group exited.
+
+The paired `interrupt-before-wheel-sync` control withheld the new admission
+record. The same binary preserved the old attempt and refused a retry with
+`RUNTIME_INSTALL_RECOVERY_REQUIRED`. Its reopened lifetime closed normally.
+Independent readback verified both reports, the AppImage and ASAR, 22 source
+pins, all 66 signed wheel URLs, and physical exit of 50 recorded process
+identities and the retry's `uv` group. Cleanup released 14,299,738,112
+allocated bytes. The exact test AppImage, compact reports and metadata
+snapshots remain available. The retained trained profile was untouched.
+
+These runs exercise the clean-profile cut before wheel sync. Interruption
+during live sync, a fault in either qualification phase, repeated recovery
+interruption and publication through the shipping channel remain separate.

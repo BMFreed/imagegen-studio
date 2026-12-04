@@ -28,6 +28,7 @@ import { preflightRuntimeHost } from '../../src/main/runtime/runtime-host-prefli
 import {
   RUNTIME_INSTALLATION_CLAIM,
   RUNTIME_INSTALLATION_JOURNAL,
+  RUNTIME_INSTALLATION_RECOVERY_CLAIM,
 } from '../../src/main/runtime/runtime-installation.js'
 import { runtimeReleaseRequirements } from '../../src/main/runtime/runtime-release.js'
 
@@ -53,6 +54,7 @@ interface SetupConfig {
   interruptBeforeWheelSync?: true
   port: number
   postActivationCudaFault: boolean
+  recoverBeforeWheelSync?: true
   repairDataRoot?: string
   runtimeEnvelope: BytePin
   schemaVersion: 1
@@ -114,6 +116,15 @@ export async function createPackagedRuntimeSetupManager(
     assert.match(path.basename(run), /^interrupt-before-wheel-sync(?:-r(?:[2-9]|[1-9]\d+))?$/)
     assert.equal((await lstat(run)).mode & 0o777, 0o700)
   }
+  if (config.recoverBeforeWheelSync) {
+    assert.match(path.basename(run), /^recover-before-wheel-sync(?:-r(?:[2-9]|[1-9]\d+))?$/)
+    assert.equal((await lstat(run)).mode & 0o777, 0o700)
+  }
+  const receiptPath = path.join(run, 'setup-v2-cut.json')
+  const recordedCut = config.recoverBeforeWheelSync
+    ? await readRecoveryCut(receiptPath, roots, uid)
+    : undefined
+  let resumeApproved = false
 
   const readPin = async (pin: BytePin, maxBytes: number) => {
     assertChild(artifacts, pin.path)
@@ -156,9 +167,27 @@ export async function createPackagedRuntimeSetupManager(
     assemble: async (input) => {
       const availableBytesBefore = await availableBytes(roots.runtimeDir)
       try {
+        if (recordedCut) {
+          assert.ok(resumeApproved)
+          resumeApproved = false
+          assert.equal(input.release.manifest.schemaVersion, 2)
+          assert.equal(input.release.manifest.releaseId, recordedCut.releaseId)
+          assert.notEqual(input.runtimeId, recordedCut.runtimeId)
+          assert.ok(input.admitProcess)
+        }
+        const cut =
+          config.interruptBeforeWheelSync || (config.recoverBeforeWheelSync && !recordedCut)
         const prepared = await assembleOfflineRuntime(
-          config.interruptBeforeWheelSync
-            ? { ...input, commandRunner: await interruptBeforeWheelSync(input, run, uid) }
+          cut
+            ? {
+                ...input,
+                commandRunner: await interruptBeforeWheelSync(
+                  input,
+                  run,
+                  uid,
+                  Boolean(config.recoverBeforeWheelSync),
+                ),
+              }
             : input,
         )
         await repairFault?.captureCandidate(prepared)
@@ -172,6 +201,7 @@ export async function createPackagedRuntimeSetupManager(
         throw error
       }
     },
+    ...(config.recoverBeforeWheelSync && { assembleWithOwnedProcesses: true as const }),
     ensureAuxiliaryReady: async () => {
       await resources.resolveVerifiedOutpaintInfill()
     },
@@ -187,7 +217,15 @@ export async function createPackagedRuntimeSetupManager(
           }
         },
       },
-      loadMetadata: () => Promise.resolve(selection),
+      loadMetadata: async () => {
+        if (recordedCut) {
+          // Main reaches the signed metadata provider only after production journal recovery.
+          resumeApproved = false
+          await assertRecoveredCut(receiptPath, roots, uid, recordedCut)
+          resumeApproved = true
+        }
+        return selection
+      },
     },
   }
   if (config.unsupportedDriverProbe) {
@@ -226,10 +264,12 @@ async function interruptBeforeWheelSync(
   input: Parameters<typeof assembleOfflineRuntime>[0],
   run: string,
   uid: number,
+  recover: boolean,
 ): Promise<OfflineRuntimeCommandRunner> {
   const { release, roots, runtimeId, signal } = input
   assert.equal(release.manifest.schemaVersion, 2)
   assert.equal(input.allowNetwork, true)
+  assert.equal(Boolean(input.admitProcess), recover)
   assert.ok(signal && !signal.aborted)
   assert.equal(roots.appDataDir, path.join(run, 'data/imagegen-studio'))
   assert.ok(runtimeId.startsWith('release-') && uuid.test(runtimeId.slice('release-'.length)))
@@ -267,6 +307,7 @@ async function interruptBeforeWheelSync(
     assert.strictEqual(command.signal, signal)
     assert.ok(!signal.aborted)
     assert.equal(command.cwd, bootstrap)
+    assert.equal(Boolean(command.launchProcess), recover)
     const preparation = preparationCommands[completedCommands]
     if (preparation) {
       assert.equal(command.stdin, undefined)
@@ -335,6 +376,21 @@ async function interruptBeforeWheelSync(
     })
     assert.deepEqual(environmentMarker.value, marker)
     assert.deepEqual(pythonMarker.value, marker)
+    const processRecord = recover
+      ? await cutJsonWitness(runtimeProcessRecordPath(roots, attemptId), uid)
+      : undefined
+    if (processRecord) {
+      const namespace = await readlink('/proc/self/ns/pid')
+      assert.match(namespace, /^pid:\[[1-9]\d*\]$/)
+      assert.equal(processRecord.witness.mode & 0o777, 0o600)
+      assert.deepEqual(processRecord.value, {
+        ...claim.value,
+        group: null,
+        namespace,
+        previousPointer: null,
+        runtimeId,
+      })
+    }
 
     assert.equal(await realpath(path.dirname(venvPython)), path.dirname(venvPython))
     const link = await lstat(venvPython, { bigint: true })
@@ -362,6 +418,11 @@ async function interruptBeforeWheelSync(
       pid: process.pid,
       pointerAbsent: true,
       pointerPath: roots.pointerFile,
+      ...(processRecord && {
+        processRecord: processRecord.witness,
+        processRecordValue: processRecord.value,
+        recoverBeforeWheelSync: true,
+      }),
       pythonMarker: pythonMarker.witness,
       pythonSymlink: {
         device: String(link.dev),
@@ -401,6 +462,107 @@ async function interruptBeforeWheelSync(
     }
     process.kill(process.pid, 'SIGKILL')
     return await new Promise<never>(() => {})
+  }
+}
+
+function runtimeProcessRecordPath(roots: RuntimeRoots, attemptId: string): string {
+  return path.join(roots.runtimeDir, `.igs-runtime-install-processes-${attemptId}.json`)
+}
+
+async function readRecoveryCut(receiptPath: string, roots: RuntimeRoots, uid: number) {
+  const present = await lstat(receiptPath).then(
+    () => true,
+    (error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') {
+        throw error
+      }
+      return false
+    },
+  )
+  if (!present) {
+    return undefined
+  }
+
+  const receipt = await cutJsonWitness(receiptPath, uid)
+  const { value, witness } = receipt
+  assert.equal(witness.mode & 0o777, 0o600)
+  assert.equal(value.schemaVersion, 1)
+  assert.equal(value.phase, 'preparing')
+  assert.equal(value.recoverBeforeWheelSync, true)
+  assert.equal(value.wheelSyncStarted, false)
+  assert.equal(value.pointerAbsent, true)
+  assert.equal(value.pointerPath, roots.pointerFile)
+  const { attemptId, owner, pid, releaseId, runtimeId } = value
+  assert.ok(typeof attemptId === 'string' && uuid.test(attemptId))
+  assert.ok(typeof releaseId === 'string' && /^[a-z0-9][\w.-]{0,127}$/i.test(releaseId))
+  assert.ok(
+    typeof runtimeId === 'string' &&
+      runtimeId.startsWith('release-') &&
+      uuid.test(runtimeId.slice('release-'.length)),
+  )
+  assertRecord(owner)
+  assert.ok(typeof pid === 'number' && Number.isSafeInteger(pid) && pid > 1)
+  assert.equal(owner.pid, pid)
+  assert.ok(typeof owner.startTicks === 'string' && /^[1-9]\d*$/.test(owner.startTicks))
+  assert.equal(owner.bootId, (await readFile('/proc/sys/kernel/random/boot_id', 'ascii')).trim())
+  const processRecordPath = runtimeProcessRecordPath(roots, attemptId)
+  assertRecord(value.processRecord)
+  assert.equal(value.processRecord.path, processRecordPath)
+  assert.deepEqual(value.processRecordValue, {
+    attemptId,
+    group: null,
+    namespace: await readlink('/proc/self/ns/pid'),
+    owner,
+    previousPointer: null,
+    runtimeId,
+    schemaVersion: 1,
+  })
+  const idleBytes = Buffer.from(`${JSON.stringify(value.processRecordValue)}\n`)
+  assert.equal(value.processRecord.sizeBytes, idleBytes.length)
+  assert.equal(value.processRecord.sha256, createHash('sha256').update(idleBytes).digest('hex'))
+  return { ...receipt, attemptId, owner, processRecordPath, releaseId, runtimeId }
+}
+
+async function assertRecoveredCut(
+  receiptPath: string,
+  roots: RuntimeRoots,
+  uid: number,
+  cut: NonNullable<Awaited<ReturnType<typeof readRecoveryCut>>>,
+) {
+  assert.deepEqual(await readRecoveryCut(receiptPath, roots, uid), cut)
+  const { attemptId, owner, processRecordPath, releaseId, runtimeId } = cut
+  const journal = await cutJsonWitness(
+    path.join(roots.runtimeDir, RUNTIME_INSTALLATION_JOURNAL),
+    uid,
+  )
+  assert.deepEqual(journal.value, {
+    attemptId,
+    candidatePointer: null,
+    mode: 'install',
+    owner,
+    phase: 'failed',
+    prepared: null,
+    previousPointer: null,
+    schemaVersion: 1,
+  })
+  for (const filename of [
+    path.join(roots.runtimeDir, RUNTIME_INSTALLATION_CLAIM),
+    path.join(roots.runtimeDir, RUNTIME_INSTALLATION_RECOVERY_CLAIM),
+    processRecordPath,
+    roots.pointerFile,
+  ]) {
+    await assert.rejects(lstat(filename), { code: 'ENOENT' })
+  }
+  for (const [directory, expected] of [
+    [roots.environmentsDir, cut.value.environmentMarker],
+    [roots.pythonDir, cut.value.pythonMarker],
+  ] as const) {
+    const marker = await cutJsonWitness(
+      path.join(directory, runtimeId, OFFLINE_RUNTIME_INCOMPLETE_MARKER),
+      uid,
+    )
+    assert.deepEqual(marker.witness, expected)
+    assert.deepEqual(marker.value, { releaseId, runtimeId, schemaVersion: 1 })
   }
 }
 
@@ -615,6 +777,7 @@ function readConfig(bytes: Buffer): SetupConfig {
         'interruptBeforeWheelSync',
         'port',
         'postActivationCudaFault',
+        'recoverBeforeWheelSync',
         'repairDataRoot',
         'runtimeEnvelope',
         'schemaVersion',
@@ -644,6 +807,14 @@ function readConfig(bytes: Buffer): SetupConfig {
         value.postActivationCudaFault !== true),
   )
   assert.ok(
+    value.recoverBeforeWheelSync === undefined ||
+      (value.recoverBeforeWheelSync === true &&
+        value.interruptBeforeWheelSync === undefined &&
+        value.repairDataRoot === undefined &&
+        value.unsupportedDriverProbe !== true &&
+        value.postActivationCudaFault !== true),
+  )
+  assert.ok(
     value.repairDataRoot === undefined ||
       (typeof value.repairDataRoot === 'string' &&
         value.unsupportedDriverProbe !== true &&
@@ -654,6 +825,7 @@ function readConfig(bytes: Buffer): SetupConfig {
     interruptBeforeWheelSync: value.interruptBeforeWheelSync,
     port,
     postActivationCudaFault: value.postActivationCudaFault === true,
+    recoverBeforeWheelSync: value.recoverBeforeWheelSync,
     repairDataRoot: value.repairDataRoot,
     runtimeEnvelope: readPin(value.runtimeEnvelope),
     schemaVersion: 1,

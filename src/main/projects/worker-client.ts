@@ -18,6 +18,8 @@ import { access, type FileHandle, lstat, open, readdir, realpath } from 'node:fs
 import path from 'node:path'
 import { inflateSync } from 'node:zlib'
 
+import type { RuntimeProcessLaunch } from '../runtime/runtime-process-gate.js'
+
 import { verifyInferenceAuxiliaryFile } from '../runtime/inference-auxiliary-resources.js'
 import { validateSrgbPngStream, validateSrgbWebpStream } from './igs-package.js'
 import { decodeDerivedProjectMaskPng, readProjectMaskSource } from './project-mask.js'
@@ -59,6 +61,8 @@ export interface ProjectWorkerLocation {
 
 export interface ProjectWorkerOptions {
   environment?: NodeJS.ProcessEnv
+  /** Private runtime-installation launch authority. */
+  launchProcess?: RuntimeProcessLaunch
   requestTimeoutMs?: number
   shutdownWaitMs?: number
   signal?: AbortSignal
@@ -459,6 +463,7 @@ export class ProjectWorkerClient {
     private readonly child: ChildProcessWithoutNullStreams,
     stagingBasePath: string,
     options: ProjectWorkerOptions,
+    private readonly processLaunch?: ReturnType<RuntimeProcessLaunch>,
   ) {
     this.stagingBasePath = stagingBasePath
     this.requestTimeoutMs = deadline(options.requestTimeoutMs, 120_000, 'requestTimeoutMs')
@@ -567,29 +572,34 @@ export class ProjectWorkerClient {
       if (options.signal?.aborted) {
         throw new ProjectWorkerError('CLOSED', 'The image worker startup was canceled.')
       }
-      const child = spawn(executable, ['-I', '-m', 'imagegen_worker'], {
+      const args = ['-I', '-m', 'imagegen_worker']
+      const env = options.environment ?? { LANG: 'C.UTF-8' }
+      const processLaunch = options.launchProcess?.({
+        args,
         cwd: runtimeRoot,
-        env: options.environment ?? { LANG: 'C.UTF-8' },
-        stdio: ['pipe', 'pipe', 'pipe'],
-        windowsHide: true,
+        env,
+        executable,
+        stdin: 'pipe',
       })
-      const client = new ProjectWorkerClient(child, stagingBasePath, options)
+      // The gate supplies all three protocol streams for a pipe-mode worker launch.
+      const child = processLaunch
+        ? (processLaunch.child as ChildProcessWithoutNullStreams)
+        : spawn(executable, args, {
+            cwd: runtimeRoot,
+            env,
+            stdio: ['pipe', 'pipe', 'pipe'],
+            windowsHide: true,
+          })
+      const client = new ProjectWorkerClient(child, stagingBasePath, options, processLaunch)
       try {
-        const ready = await client.startupPromise
+        const [ready] = await Promise.all([client.startupPromise, processLaunch?.admitted])
         if (client.closed) {
           throw new ProjectWorkerError('PROTOCOL_ERROR', 'The image worker stopped during startup.')
         }
         client.readyMessage = ready
         return client
       } catch (error) {
-        try {
-          await client.close()
-        } catch (closeError) {
-          if (!client.exitObserved) {
-            ProjectWorkerClient.unconfirmedExitChildren.add(client)
-          }
-          throw closeError
-        }
+        await client.close()
         throw error
       }
     } finally {
@@ -609,7 +619,7 @@ export class ProjectWorkerClient {
       // An unconfirmed termination keeps the slot occupied; a later call can observe a delayed
       // exit or retry SIGKILL instead of inheriting a permanently rejected close promise.
       this.closePromise = null
-      if (!this.exitObserved) {
+      if (!this.exitObserved || this.processLaunch) {
         ProjectWorkerClient.unconfirmedExitChildren.add(this)
       }
       throw error
@@ -1025,6 +1035,17 @@ export class ProjectWorkerClient {
         )
       }
     }
+    if (this.processLaunch) {
+      try {
+        await this.processLaunch.waitForExit()
+      } catch {
+        throw new ProjectWorkerError(
+          'WORKER_EXIT_UNCONFIRMED',
+          'The image worker process group has not confirmed exit.',
+        )
+      }
+      ProjectWorkerClient.unconfirmedExitChildren.delete(this)
+    }
   }
 
   private async exclusive<T>(operation: () => Promise<T>): Promise<T> {
@@ -1074,7 +1095,6 @@ export class ProjectWorkerClient {
   }
 
   private observeExit(): void {
-    ProjectWorkerClient.unconfirmedExitChildren.delete(this)
     if (this.abortListener) {
       this.abortSignal?.removeEventListener('abort', this.abortListener)
       this.abortListener = null
@@ -1083,6 +1103,12 @@ export class ProjectWorkerClient {
     if (!this.exitObserved) {
       this.exitObserved = true
       this.exitResolve()
+      if (this.processLaunch) {
+        // The direct child exit leaves its install-time process group to verify.
+        ProjectWorkerClient.unconfirmedExitChildren.add(this)
+      } else {
+        ProjectWorkerClient.unconfirmedExitChildren.delete(this)
+      }
     }
   }
 
