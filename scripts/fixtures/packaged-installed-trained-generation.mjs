@@ -143,17 +143,30 @@ async function readOwned(filename, maximum) {
   }
 }
 
-async function assertModelFiles(files, identity, engineRun, ownedEmbedding) {
+async function assertModelFiles(files, identity, engineRun, ownedEmbedding, acquiredCheckpoint) {
   for (const file of files) {
     assert.ok(path.isAbsolute(file.path) && path.normalize(file.path) === file.path)
-    if (file.path === ownedEmbedding) assert.equal(file.role, 'standaloneEmbedding')
+    const acquired = file.path === acquiredCheckpoint
+    if (acquired) {
+      assert.equal(file.role, 'checkpoint')
+      assert.equal(
+        file.path,
+        path.join(
+          engineRun,
+          'data/imagegen-studio/models',
+          file.sha256.slice(0, 2),
+          `${file.sha256}.safetensors`,
+        ),
+      )
+    } else if (file.path === ownedEmbedding) assert.equal(file.role, 'standaloneEmbedding')
     else assert.equal(inside(engineRun, file.path), false)
     assert.equal(path.extname(file.path), '.safetensors')
     assert.equal(await realpath(file.path), file.path)
     assert.match(file.sha256, exactHash)
     const before = await lstat(file.path, { bigint: true })
     assert.ok(before.isFile() && before.size === BigInt(file.byteSize))
-    if (file.path === ownedEmbedding) {
+    if (acquired) assert.equal(before.mode & 0o777n, 0o600n)
+    if (acquired || file.path === ownedEmbedding) {
       assert.ok(before.uid === BigInt(process.getuid()) && before.nlink === 1n)
     }
     assert.deepEqual(statFields(before), file.stat)
@@ -1719,6 +1732,7 @@ export async function runTrainedGeneration({
     identity,
     trained.engineRun,
     trained.ownedEmbedding,
+    trained.acquiredCheckpoint,
   )
 
   records.push({

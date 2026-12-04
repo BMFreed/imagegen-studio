@@ -322,6 +322,61 @@ Setup, restart and Repair. Use the existing runtime Setup qualification
 runner and keep candidate trust out of the shipping configuration.
 [Native fixture](../../scripts/prepare-packaged-runtime-setup.mjs) · [Native Setup controls](./phase-5-packaged-runtime-setup-research.md)
 
+### Cold Setup, live model acquisition and first generation
+
+Run `20261204-online-clean-install-r2` used one ext4 profile and the same
+147,849,192-byte qualification AppImage throughout. Its SHA-256 was
+`b48c9a4974ab3fd324699237b76d2a98809a9554a7d1035e2671edeaef77589d`.
+Setup reviewed 3,424,273,783 download bytes, assembled the signed schema 2
+runtime with pinned PyPI wheels, and reopened the new slot Ready on the RTX 4080. The private Wayland launcher stopped before AppImage startup when its
+portal tried to connect before KWin exposed a usable session. The successful
+run used X11 and extract-and-run with the verified package.
+
+The continuation checked the empty catalog in the sealed Setup database and
+the absence of the expected model shard. Model Manager then downloaded
+CivitAI model 833294, version 1022833, file 928571 through its public review
+and confirmation.
+The 6,938,040,416-byte transfer completed in 364.21 seconds. The managed file
+matched SHA-256 `ff827fc34584853257d6de64b8bc3e34156814f6b0cfd1a5112a5e9164806df1`.
+The provider metadata receipt records the exact source's usage flags. The
+catalog and completed installation reopened after credential removal.
+
+On the same slot and catalog, one CUDA job used the fresh EPS resource and
+the default Epsilon objective. Generate, Add, Save and cold reopen preserved
+the exact Raster, frozen source, seed zero and accepted-result index. The
+installed inference worker peaked at 7,312 MiB across 25 samples matched by
+PID, start time and cgroup. The test received zero additional Setup requests.
+Independent readback verified both test runtime signatures, AppImage and
+model bytes, SQLite, `.igs` and six normal lifetime exits covering 55 recorded
+process identities. It verified the 66 external wheel declarations from the
+signed manifest. Public runtime publication and the independent host remain
+separate release checks.
+
+For replay, finish `install-only` on a fresh profile and confirm both normal
+exits. Continue with the same AppImage using the online-trained report and
+SHA-256 inputs, `IMAGEGEN_LINUX_PACKAGE_ONLINE_TRAINED_LIVE_MODEL=1`, and a
+private credential file through `IMAGEGEN_LINUX_PACKAGE_NOOBAI_TOKEN_FILE`.
+The harness uses the existing real model acquisition and generation cases.
+The borrowed-model continuation remains useful for isolating the runtime and
+CUDA cases from the external model transfer.
+
+Fresh donor review used InvokeAI `64ff2c600f04d220e470fdaeec570bd402af42a7`.
+`invokeai/frontend/webv2/src/features/models/ui/add-models/useInstallActions.ts`
+calls `invokeai/frontend/webv2/src/features/models/data/api.ts`, which reaches
+`invokeai/app/api/routers/model_manager.py`. The install service in
+`invokeai/app/services/model_install/model_install_default.py` resolves the
+source before `_enqueue_remote_download`. The download owner in
+`invokeai/app/services/download/download_default.py` streams the selected
+file, then the installer publishes it. Launcher
+`c267bdb439519216b277a7a8c6ad408b9d79efce` builds its `InstallManager` from
+`src/main/install-manager.ts` and runs the pinned `uv sync --frozen` phase.
+Studio composes its existing production operations through test entry points.
+After physical exit and readback, cleanup retired the disposable AppImage,
+runtime, downloaded checkpoint and scratch paths. It recovered 19,944,660,992
+allocated bytes. The compact evidence and cleanup receipt live under
+`runs/packaged-runtime-setup/20261204-online-clean-install-r2`.
+[Online-trained driver](../../scripts/fixtures/packaged-online-runtime-trained.mjs) · [Live model installation](../../scripts/fixtures/packaged-noobai-install-ui.mjs)
+
 ### Packaged configuration
 
 Supply two files from the publisher's approved public inputs. App trust uses
@@ -919,6 +974,19 @@ systemd-run --user --wait --pipe --collect --working-directory="$PWD" \
 ```
 
 ### Fixture-enabled runtime preflight
+
+After the online installation and recovery changes, a full regression run
+on `2727aeee` covered the 479 files selected by `app:test` in ten disjoint
+partitions. The stock run reported 8,527 passes and 120 skips. The older
+opt-in runner stopped before launch because its catalog of gated cases
+predated five online-publisher and runtime cases. The updated runner used
+the same stock receipts, the 17 pinned configuration files and the pinned
+LaMa file. Two fixture partitions matched all 119 applicable skipped titles
+to passes. The verified total is 8,646 passes, one inapplicable platform skip
+and zero failures. All process groups settled and temporary paths were
+retired. The native clean-source continuation above exercises the additional
+AppImage harness. See `verified-release-suite.json`
+under `runs/candidate-regression/20261204-release-current-r1`.
 
 All 66 fixture-disabled titles above appear as explicit passes in the
 retained Stage 2 runtime opt-in run at

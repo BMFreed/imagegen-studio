@@ -44,6 +44,11 @@ const trainedFixture = process.env.IMAGEGEN_LINUX_PACKAGE_TRAINED_FIXTURE
 const onlineTrainedReport = process.env.IMAGEGEN_LINUX_PACKAGE_ONLINE_TRAINED_REPORT
 const onlineTrainedSha256 = process.env.IMAGEGEN_LINUX_PACKAGE_ONLINE_TRAINED_SHA256
 assert.equal(onlineTrainedReport !== undefined, onlineTrainedSha256 !== undefined)
+const onlineTrainedLiveModelFlag = process.env.IMAGEGEN_LINUX_PACKAGE_ONLINE_TRAINED_LIVE_MODEL
+const onlineTrainedLiveModel = onlineTrainedLiveModelFlag === '1'
+assert.ok(
+  onlineTrainedLiveModelFlag === undefined || (onlineTrainedLiveModel && onlineTrainedReport),
+)
 const onlinePortableVFlag = process.env.IMAGEGEN_LINUX_PACKAGE_ONLINE_PORTABLE_V
 const onlinePortableV = onlinePortableVFlag === '1'
 assert.ok(onlinePortableVFlag === undefined || onlinePortableV)
@@ -544,6 +549,7 @@ assert.ok(
 assert.equal(
   noobaiTokenFile !== undefined,
   noobaiPreviewMode === 'live' ||
+    onlineTrainedLiveModel ||
     Boolean(
       noobaiInstall ||
       componentRepair ||
@@ -939,6 +945,7 @@ if (onlineTrainedReport !== undefined) {
     reportFile: onlineTrainedReport,
     reportSha256: onlineTrainedSha256,
     identity,
+    acquireModel: onlineTrainedLiveModel,
   })
   engine = {
     dataRoot: trained.fixture.appData,
@@ -1023,6 +1030,7 @@ for (const key of [
   'ELECTRON_RUN_AS_NODE',
   'IMAGEGEN_LINUX_PACKAGE_RECOVERY_PUBLICATION',
   'IMAGEGEN_LINUX_PACKAGE_NOOBAI_TOKEN_FILE',
+  'CIVITAI_TOKEN',
   'IMAGEGEN_LINUX_PACKAGE_NOOBAI_CATALOG',
   'IMAGEGEN_DEV_SERVER_URL',
   'IMAGEGEN_TEST_IMAGE_WORKER',
@@ -1150,6 +1158,9 @@ if (onlineTrainedReport !== undefined) {
       'src/main/models/model-repository.ts',
     ].map((filename) => path.join(repo, filename)),
   )
+}
+if (onlineTrainedLiveModel) {
+  sourcePaths.push(path.join(repo, 'scripts/fixtures/packaged-noobai-install-ui.mjs'))
 }
 const trainedCrash = trained?.rasterCrashRecovery || trained?.queueCrashRecovery
 if (trained?.ownedEmbedding)
@@ -2560,7 +2571,7 @@ async function observeApplicationRecovery(state, expected) {
 
 async function readNoobaiCredential() {
   try {
-    if (componentReinstall) {
+    if (componentReinstall || onlineTrainedLiveModel) {
       assert.ok(canonicalAbsolute(noobaiTokenFile))
       assert.equal(await realpath(noobaiTokenFile), noobaiTokenFile)
       const handle = await open(noobaiTokenFile, constants.O_RDONLY | constants.O_NOFOLLOW)
@@ -3095,6 +3106,7 @@ async function runOwnedProjectProfile() {
 
 let refusedSetupServer
 let unexpectedSetupRequests = 0
+let onlineModelInstall
 try {
   if (onlineTrainedReport !== undefined) {
     refusedSetupServer = createServer((_request, response) => {
@@ -3105,6 +3117,28 @@ try {
       refusedSetupServer.once('error', reject)
       refusedSetupServer.listen(trained.setupConfigPort, '127.0.0.1', resolve)
     })
+  }
+  if (onlineTrainedLiveModel) {
+    const { runNoobaiInstall } = await import('./fixtures/packaged-noobai-install-ui.mjs')
+    const liveToken = await readNoobaiCredential()
+    const state = await launch('noobai-eps-install')
+    onlineModelInstall = await runNoobaiInstall({
+      root,
+      appData,
+      state,
+      closeNormally,
+      launch,
+      liveToken,
+    })
+    await writeFile(
+      path.join(root, 'online-model-install.json'),
+      `${JSON.stringify(onlineModelInstall, null, 2)}\n`,
+      {
+        flag: 'wx',
+        mode: 0o600,
+      },
+    )
+    trained = await trained.bindInstalledModel(onlineModelInstall)
   }
   if (runtimeSetupControl) {
     assert.equal(
@@ -3377,7 +3411,12 @@ try {
   }
   if (trainedGeneration) {
     if (onlineTrainedReport !== undefined) {
-      assert.equal(lifetimes.length, 2)
+      assert.deepEqual(
+        lifetimes.map(({ name }) => name),
+        onlineTrainedLiveModel
+          ? ['noobai-eps-install', 'noobai-eps-reopened', 'first', 'restarted']
+          : ['first', 'restarted'],
+      )
       assert.ok(lifetimes.every((state) => state.normalPhysicalExit && !state.forcedCleanup))
       assert.equal(unexpectedSetupRequests, 0, 'Use the installed runtime without Setup or Repair.')
       await trained.assertRuntimeUnchanged()
@@ -3398,8 +3437,11 @@ try {
     const jobWorkers = trained.queueCrashRecovery
       ? [trainedGeneration.canceledWorker, trainedGeneration.worker]
       : [trainedGeneration.worker]
+    const generationLifetimes = trained.queueCrashRecovery ? ['first', 'recovered'] : ['first']
     const gpuSamples = jobWorkers.flatMap((jobWorker, index) => {
-      const samples = lifetimes[index].gpuSamples
+      const state = lifetimes.find(({ name }) => name === generationLifetimes[index])
+      assert.ok(state, `Missing generation lifetime ${generationLifetimes[index]}.`)
+      const samples = state.gpuSamples
       assert.ok(
         samples.some(
           ({ gpuMiB, pid, startTicks, group }) =>
@@ -3608,6 +3650,7 @@ try {
             setupReport: onlineTrainedReport,
             setupReportSha256: onlineTrainedSha256,
             unexpectedSetupRequests,
+            ...(onlineModelInstall && { modelInstall: onlineModelInstall }),
           },
         }
       : {}),

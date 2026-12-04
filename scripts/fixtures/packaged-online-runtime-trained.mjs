@@ -197,6 +197,7 @@ export async function prepareOnlineRuntimeTrained({
   reportFile,
   reportSha256,
   identity,
+  acquireModel = false,
 }) {
   // The same AppData can be prepared once. A failed generation must not relabel this mutated DB
   // as the clean setup profile under a different output directory.
@@ -204,6 +205,7 @@ export async function prepareOnlineRuntimeTrained({
   const run = path.dirname(setupRoot)
   const dataRoot = path.join(setupRoot, 'data/imagegen-studio')
   const installOnly = path.basename(setupRoot) === 'install-only'
+  assert.ok(!acquireModel || installOnly, 'Live acquisition starts with a clean Setup profile.')
   if (installOnly) {
     assert.equal(path.dirname(run), setupRuns)
     assert.match(path.basename(run), cleanRunName)
@@ -441,9 +443,6 @@ export async function prepareOnlineRuntimeTrained({
     [model.ref.civitaiModelId, model.ref.civitaiVersionId, model.ref.civitaiFileId],
     [833294, 1022833, 928571],
   )
-  // The borrowed volume can be remounted. Keep the sealed hash and verify the actual inode
-  // and bytes, then pass that inode witness through the ordinary trained fixture's final check.
-  const source = { ...checkpoint, stat: statFields(await ownedFile(checkpointPath)) }
   const databasePath = path.join(dataRoot, 'database/app.sqlite')
   const databaseSha = installOnly ? closedDatabase.sha256 : setupDatabaseSha
   const beforeDatabase = await readOwned(databasePath, 8 * 1024 ** 2, databaseSha)
@@ -474,45 +473,7 @@ export async function prepareOnlineRuntimeTrained({
       assert.deepEqual(table.rows, [], name)
     }
   }
-  await verifyPackagedTrainedSources([source])
-  assert.deepEqual(
-    (await readOwned(databasePath, 8 * 1024 ** 2, databaseSha)).stat,
-    beforeDatabase.stat,
-  )
   await writeFile(beforeFile, beforeDatabase.bytes, { flag: 'wx', mode: 0o600 })
-  const publication = await registerBorrowedCheckpoint(dataRoot, databasePath, original, source)
-  const baseline = snapshotDatabase(databasePath, { closed: true })
-  const unchanged = structuredClone(baseline)
-  for (const [table, id] of [
-    ['model_resource', publication.resourceId],
-    ['model_resource_version', publication.versionId],
-    ['local_model_file', publication.fileId],
-  ]) {
-    assert.equal(unchanged.tables[table].rows.length, 1)
-    assert.equal(unchanged.tables[table].rows.pop().id, id)
-  }
-  assert.deepEqual(unchanged, before)
-  const [localFile] = baseline.tables.local_model_file.rows
-  assert.equal(localFile.managed_path, source.path)
-  assert.equal(localFile.sha256, source.sha256)
-  assert.equal(localFile.size_bytes, source.byteSize)
-  const fixture = {
-    family: original.family,
-    profile: original.profile,
-    appData: dataRoot,
-    runtimeId: active.pointer.runtimeId,
-    files: [source],
-    model: {
-      ...model,
-      resourceId: publication.resourceId,
-      versionId: publication.versionId,
-      ref: {
-        ...model.ref,
-        localModelId: publication.resourceId,
-        localVersionId: publication.versionId,
-      },
-    },
-  }
   const inputs = [
     packageInput,
     reportInput.pin,
@@ -525,19 +486,12 @@ export async function prepareOnlineRuntimeTrained({
     descriptor.pin,
     { ...beforeDatabase.pin, path: beforeFile },
   ]
-  await writeFile(
-    path.join(root, 'online-trained-preparation.json'),
-    `${JSON.stringify({ fixture, inputs, publication, runtime: runtimeInputs, closedDatabaseBefore: beforeDatabase.pin, setupConfigPath, setupConfigPort: config.port }, null, 2)}\n`,
-    { flag: 'wx', mode: 0o600 },
-  )
-  return {
-    fixture,
+  const prepared = {
+    fixture: { appData: dataRoot, runtimeId: active.pointer.runtimeId },
     databasePath,
-    baseline,
     python,
     pythonPath,
     engineRun: setupRoot,
-    protectedModels: [source],
     inputs,
     setupConfigPath,
     setupConfigPort: config.port,
@@ -545,4 +499,115 @@ export async function prepareOnlineRuntimeTrained({
       assert.deepEqual(await verifyRuntime(), runtimeInputs)
     },
   }
+  async function bindModel(source, publication, jobId) {
+    const baseline = snapshotDatabase(databasePath, { closed: true })
+    const unchanged = structuredClone(baseline)
+    assert.equal(baseline.tables.local_model_file.rows.length, 1)
+    const [localFile] = baseline.tables.local_model_file.rows
+    if (jobId !== undefined) publication = { ...publication, fileId: localFile.id }
+    assert.equal(localFile.managed_path, source.path)
+    assert.equal(localFile.sha256, source.sha256)
+    assert.equal(localFile.size_bytes, source.byteSize)
+    for (const [table, id] of [
+      ['model_resource', publication.resourceId],
+      ['model_resource_version', publication.versionId],
+      ['local_model_file', publication.fileId],
+    ]) {
+      assert.equal(unchanged.tables[table].rows.length, 1)
+      assert.equal(unchanged.tables[table].rows.pop().id, id)
+    }
+    if (jobId !== undefined) {
+      for (const [table, key, status] of [
+        ['model_install_job', 'id', 'completed'],
+        ['model_install_artifact', 'job_id', 'ready'],
+      ]) {
+        assert.equal(unchanged.tables[table].rows.length, 1)
+        const row = unchanged.tables[table].rows.pop()
+        assert.equal(row[key], jobId)
+        assert.equal(row.status, status)
+      }
+    }
+    assert.deepEqual(unchanged, before)
+    const fixture = {
+      ...prepared.fixture,
+      family: original.family,
+      profile: original.profile,
+      files: [source],
+      model: {
+        ...model,
+        resourceId: publication.resourceId,
+        versionId: publication.versionId,
+        ref: {
+          ...model.ref,
+          localModelId: publication.resourceId,
+          localVersionId: publication.versionId,
+        },
+      },
+    }
+    await writeFile(
+      path.join(root, 'online-trained-preparation.json'),
+      `${JSON.stringify({ fixture, inputs, publication, runtime: runtimeInputs, closedDatabaseBefore: beforeDatabase.pin, setupConfigPath, setupConfigPort: config.port, ...(jobId && { installedModelJobId: jobId }) }, null, 2)}\n`,
+      { flag: 'wx', mode: 0o600 },
+    )
+    return {
+      ...prepared,
+      fixture,
+      baseline,
+      protectedModels: [source],
+      ...(jobId && { acquiredCheckpoint: source.path }),
+    }
+  }
+  if (acquireModel) {
+    const modelShard = path.join(dataRoot, 'models', checkpointSha.slice(0, 2))
+    const managedPath = path.join(modelShard, `${checkpointSha}.safetensors`)
+    await ownedDirectory(path.dirname(modelShard))
+    await absence(modelShard)
+    return {
+      ...prepared,
+      async bindInstalledModel(installed) {
+        const { modelIdentity, published, catalog, sqlite, installation, reviewed } = installed
+        assert.deepEqual(modelIdentity, {
+          modelId: model.ref.civitaiModelId,
+          versionId: model.ref.civitaiVersionId,
+          fileId: model.ref.civitaiFileId,
+          sha256: checkpointSha,
+          sizeBytes: checkpointBytes,
+        })
+        assert.equal(reviewed.modelName, model.name)
+        assert.equal(reviewed.versionName, model.versionName)
+        assert.equal(installed.tokenRemoved, true)
+        assert.equal(installed.credentiallessCatalogReopen, true)
+        assert.equal(installed.normalPhysicalExits, 2)
+        assert.equal(published.path, managedPath)
+        assert.equal(published.sha256, checkpointSha)
+        assert.equal(published.bytes, checkpointBytes)
+        const source = {
+          ...checkpoint,
+          path: managedPath,
+          stat: statFields(await ownedFile(managedPath)),
+        }
+        await verifyPackagedTrainedSources([source])
+        assert.equal(sqlite.catalog.length, 1)
+        assert.equal(sqlite.catalog[0].managedPath, source.path)
+        await prepared.assertRuntimeUnchanged()
+        return bindModel(
+          source,
+          {
+            resourceId: catalog.resourceId,
+            versionId: catalog.localVersionId,
+          },
+          installation.id,
+        )
+      },
+    }
+  }
+  // Recheck the sealed borrowed bytes and their current inode in the registration lane.
+  const source = { ...checkpoint, stat: statFields(await ownedFile(checkpointPath)) }
+  await verifyPackagedTrainedSources([source])
+  assert.deepEqual(
+    (await readOwned(databasePath, 8 * 1024 ** 2, databaseSha)).stat,
+    beforeDatabase.stat,
+  )
+  const publication = await registerBorrowedCheckpoint(dataRoot, databasePath, original, source)
+  return bindModel(source, publication)
 }
