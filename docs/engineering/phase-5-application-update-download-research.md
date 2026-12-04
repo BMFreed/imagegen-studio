@@ -260,3 +260,62 @@ native fixture before its server teardown. The exact signed metadata,
 cache information and closed data snapshots were retained. Removing
 the owned package and application scratch reclaimed 1,365,925,888
 allocated bytes.
+
+## Retry and install after a damaged signed AppImage
+
+The local run `20261205-corrupt-application-install-r2` uses the ordinary
+installation on B's recovered path. B opens the saved Project and has
+clear startup recovery status. A's retained stage stays byte-identical.
+All three AppImages come from Studio `bd6cf00d` with local qualification
+signing, using private KDE Wayland and AppImage extract-and-run.
+
+Fresh source review used InvokeAI
+`64ff2c600f04d220e470fdaeec570bd402af42a7`,
+`docs/src/content/docs/start-here/installation.mdx`, and Launcher
+`c267bdb439519216b277a7a8c6ad408b9d79efce`.
+Launcher's `src/main/main-process-manager.ts` calls
+`src/main/updater.ts`, which awaits `downloadUpdate` before it offers
+Restart and Install. Studio uses the native `electron-updater 6.6.2`
+download and its own existing Review, Project close and signed activation
+owners. The new mode changes one loopback fixture response.
+
+1. Check reads C's signed version and notes without requesting its
+   AppImage. The first Download receives all 147,110,297 bytes with one
+   changed byte. Studio shows Download failed, refuses Review and Install,
+   publishes no verified C in the native cache and creates no stage for B.
+   The open dirty draft, saved archive, installed AppImage and A's
+   retained stage are preserved.
+2. Explicit Retry obtains the same signed release without another Check.
+   The served and promoted bytes match C's signed SHA-512. The verified
+   pending AppImage also matches SHA-256
+   `b9e58fd25f543d71c19416c5eec8e088a7dd9b7020ab4c4e548d8583d59e10af`.
+3. Review and Install start ordinary close. The fixture selects Save in
+   the real Project-close owner. The installed path matches C and its
+   retained backup matches B. Relaunched C opens the same saved Project
+   and revision with the edited prompt and original archive attachments.
+   All three AppImage lifetimes exit normally with code 0.
+
+R1 reached Download failed on the same packages. Its runner incorrectly
+required the digest error on stderr, where the release updater disables
+logging. R2 kept the exact candidate bytes and verified both complete
+responses, visible status, IPC refusals, cache state and the installed
+files. The application-updates and signing suite passed 705 tests with
+one unsupported-host skip and zero failures. The desktop build,
+qualifier syntax check and scoped lint passed.
+
+Independent readback verified all three embedded trust keys and their
+signed declarations, reproduced both served hashes from the packaged C,
+and matched the installed AppImage and previous backup. The three closed
+SQLite snapshots passed integrity and foreign-key checks and contained
+all 30 pinned migrations. The reopened C archive matches the saved B
+archive. The auditor confirmed exit of all 24 recorded process identities.
+Cleanup reclaimed 2,943,082,496 allocated bytes after retaining the
+reports, closed snapshots, application declarations and stage metadata.
+
+Prepare the fixture with
+`node --import tsx scripts/prepare-packaged-recovery-action.mjs "$run" --kde-install-next`.
+Run the [private KDE replay](./phase-5-packaged-recovery-kde-next-update-research.md#replay)
+with `--kde-install-next-after-corrupt-download` on the qualifier.
+Keep the native report, qualification declarations, process exits and
+three closed Project/SQLite pairs. The public channel and second native
+host remain release acceptance inputs.

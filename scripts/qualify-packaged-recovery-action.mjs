@@ -41,6 +41,7 @@ assert.ok(
           '--signed-historical-db29',
           '--kde-interrupt-download',
           '--kde-install-next',
+          '--kde-install-next-after-corrupt-download',
           '--kde-interrupted-install-next',
           '--kde-late-stage',
           '--kde-recover-next',
@@ -62,8 +63,12 @@ assert.ok(
 const kdeRecoverNext = rest[0] === '--kde-recover-next'
 const kdeLateStage = rest[0] === '--kde-late-stage'
 const kdeInterruptedInstallNext = rest[0] === '--kde-interrupted-install-next'
+const kdeCorruptInstallDownload = rest[0] === '--kde-install-next-after-corrupt-download'
 const kdeInstallNext =
-  rest[0] === '--kde-install-next' || kdeRecoverNext || kdeInterruptedInstallNext
+  rest[0] === '--kde-install-next' ||
+  kdeCorruptInstallDownload ||
+  kdeRecoverNext ||
+  kdeInterruptedInstallNext
 const historicalDb29 = rest[0] === '--signed-historical-db29'
 const onlineFrozenRetry = rest[0] === '--online-frozen-retry' || historicalDb29
 const installNext = rest[0] === '--install-next' || onlineFrozenRetry || kdeInstallNext
@@ -781,6 +786,7 @@ const requests = []
 const sockets = new Set()
 let offered = null
 let refuseArtifactDownload = kdeSaveDownloadRetry
+const installDownloadAttempts = kdeCorruptInstallDownload ? [] : null
 const heldDownload = kdeInterruptDownload
   ? {
       prefixBytes: 4 * 1024 * 1024,
@@ -850,6 +856,32 @@ const server = http.createServer((request, response) => {
     prefix.on('error', (error) => response.destroy(error))
     response.once('close', () => prefix.destroy())
     prefix.pipe(response, { end: false })
+    return
+  }
+  if (installDownloadAttempts && body === c && !record.range) {
+    const attempt = {
+      corrupted: installDownloadAttempts.length === 0,
+      bytes: 0,
+      sha512: null,
+      finished: false,
+    }
+    installDownloadAttempts.push(attempt)
+    const digest = createHash('sha512')
+    response.once('finish', () => {
+      attempt.finished = true
+    })
+    async function* observeBody(source) {
+      for await (const chunk of source) {
+        if (attempt.corrupted && attempt.bytes === 0) chunk[0] ^= 1
+        attempt.bytes += chunk.length
+        digest.update(chunk)
+        yield chunk
+      }
+      attempt.sha512 = digest.digest('base64')
+    }
+    void pipeline(createReadStream(body.filename, { start, end }), observeBody, response).catch(
+      (error) => response.destroy(error),
+    )
     return
   }
   void pipeline(createReadStream(body.filename, { start, end }), response).catch((error) =>
@@ -2571,6 +2603,9 @@ async function installFromRecoveredPath(recovered, modal, project, trainedBefore
 const report = {
   installNext,
   ...(heldDownload ? { downloadInterruption: { transfer: heldDownload } } : {}),
+  ...(installDownloadAttempts
+    ? { corruptInstallDownload: { attempts: installDownloadAttempts } }
+    : {}),
   ...(interruption ? { interruption } : {}),
   outcome: 'FAIL',
   retainedBefore: retained,
@@ -3067,6 +3102,107 @@ async function exerciseRecoveryDownloadRetry(page, updates, save, project, start
   await assert.rejects(fs.lstat(newPath), { code: 'ENOENT' })
   await page.screenshot({ path: path.join(run, 'recovery-download-retried.png') })
   return { failed, downloaded, failedRequests, retriedRequests: structuredClone(requests) }
+}
+
+async function retryCorruptInstallDownload(current, modal, project, requestOffset) {
+  const { page } = current
+  const evidence = report.corruptInstallDownload
+  const release = verifyApplicationReleaseAuthority(c.authority, manifest.trust)
+  const { filename, sizeBytes, sha512 } = release.artifact
+  const pending = path.join(root, 'cache/imagegen-studio-recovery-qualification/pending')
+  const verified = path.join(pending, filename)
+  const checkRequest = { method: 'GET', range: null, route: '/latest-linux.yml', status: 200 }
+  const artifactRequest = { method: 'GET', range: null, route: '/' + filename, status: 200 }
+  const before = {
+    application: await fileWitness(current.filename),
+    project: await fileWitness(project.filename),
+  }
+  assert.equal(before.project.sha256, project.before)
+  assert.deepEqual(requests.slice(requestOffset), [checkRequest])
+  const checked = await call(page, 'applicationUpdates', 'getStatus')
+  assert.equal(checked.status, 'available')
+  assert.equal(checked.availableVersion, release.version)
+  assert.equal(checked.verification, 'signed-release')
+  assert.equal(checked.releaseNotes, JSON.parse(c.authority.releaseNotesJson))
+
+  await modal.getByRole('button', { name: 'Download', exact: true }).click()
+  await expect(modal.getByText('Download failed', { exact: true })).toBeVisible({
+    timeout: 120_000,
+  })
+  for (const name of ['Review installation', 'Install and restart']) {
+    await expect(modal.getByRole('button', { name, exact: true })).toHaveCount(0)
+  }
+  const failed = await call(page, 'applicationUpdates', 'getStatus')
+  assert.deepEqual(failed, { ...checked, status: 'download-error' })
+  assert.deepEqual(requests.slice(requestOffset), [checkRequest, artifactRequest])
+  const [first] = evidence.attempts
+  assert.equal(evidence.attempts.length, 1)
+  assert.equal(first.corrupted, true)
+  assert.equal(first.bytes, sizeBytes)
+  assert.equal(first.finished, true)
+  assert.ok(first.sha512 && first.sha512 !== sha512)
+  const review = await invoke(page, 'applicationUpdates', 'reviewInstallation', release.version)
+  assert.equal(review.ok, false)
+  assert.equal(review.error.code, 'APPLICATION_UPDATE_PREVIEW_FAILED')
+  const install = await invoke(page, 'applicationUpdates', 'install', release.version)
+  assert.equal(install.ok, false)
+  assert.equal(install.error.code, 'APPLICATION_UPDATE_INSTALL_FAILED')
+  assert.deepEqual(await call(page, 'applicationUpdates', 'getRecoveryStatus'), { status: 'clear' })
+  const { tab } = await call(page, 'projects', 'open', project.id)
+  assert.equal(tab.dirty, true)
+  assert.equal(tab.generationDraft.positivePrompt.text, project.prompt)
+  const assertPreserved = async () => {
+    assert.deepEqual(await fileWitness(current.filename), before.application)
+    assert.deepEqual(await fileWitness(project.filename), before.project)
+    await assert.rejects(fs.lstat(stageFor(current.filename)), { code: 'ENOENT' })
+    assert.deepEqual(await retainedState(), retained)
+    assert.ok((await events()).every(({ name }) => name !== 'relaunch'))
+  }
+  await assertPreserved()
+  await assert.rejects(fs.lstat(verified), { code: 'ENOENT' })
+  const cacheInfo = path.join(pending, 'update-info.json')
+  const afterFailure = await fs.readFile(cacheInfo, 'utf8').then(JSON.parse, (error) => {
+    if (error.code !== 'ENOENT') throw error
+    return null
+  })
+  assert.notEqual(afterFailure?.fileName, filename)
+  evidence.refusal = {
+    before,
+    checked,
+    failed,
+    expectedSha512: sha512,
+    review,
+    install,
+    cacheInfo: afterFailure,
+  }
+  await page.screenshot({ path: path.join(run, 'next-signed-release-download-refused.png') })
+
+  await modal.getByRole('button', { name: 'Retry download', exact: true }).click()
+  await expect(modal.getByRole('button', { name: 'Review installation', exact: true })).toBeEnabled(
+    {
+      timeout: 120_000,
+    },
+  )
+  const downloaded = await call(page, 'applicationUpdates', 'getStatus')
+  assert.deepEqual(downloaded, {
+    ...checked,
+    status: 'downloaded',
+    downloadedBytes: sizeBytes,
+    totalBytes: sizeBytes,
+  })
+  assert.deepEqual(requests.slice(requestOffset), [checkRequest, artifactRequest, artifactRequest])
+  assert.deepEqual(evidence.attempts.slice(1), [
+    { corrupted: false, bytes: sizeBytes, sha512, finished: true },
+  ])
+  const artifact = await fileWitness(verified)
+  assert.equal(artifact.sizeBytes, sizeBytes)
+  assert.equal(artifact.sha256, c.sha256)
+  assert.equal(await hash(verified, 'sha512'), sha512)
+  const info = JSON.parse(await fs.readFile(cacheInfo, 'utf8'))
+  assert.equal(info.fileName, filename)
+  assert.equal(info.sha512, sha512)
+  await assertPreserved()
+  evidence.retry = { artifact, cacheInfo: info, downloaded }
 }
 
 async function exerciseInterruptedDownload() {
@@ -3969,7 +4105,12 @@ async function exerciseRecoveryAction() {
     }
     if (installNext) await editPositivePrompt(second, projectId, prompt)
     offered = c
-    const next = await openUpdates(second)
+    const requestOffset = requests.length
+    const projectForInstall = { before: projectSha, filename: project, id: projectId, prompt }
+    const next = await openUpdates(second, kdeCorruptInstallDownload ? 'available' : 'download')
+    if (kdeCorruptInstallDownload) {
+      await retryCorruptInstallDownload(recovered, next, projectForInstall, requestOffset)
+    }
     const review = next.getByRole('button', { name: 'Review installation', exact: true })
     await expect(review).toBeEnabled({ timeout: 120_000 })
     downloadedC = await call(second, 'applicationUpdates', 'getStatus')
@@ -3981,7 +4122,11 @@ async function exerciseRecoveryAction() {
       await expect(
         next.getByRole('button', { name: 'Install and restart', exact: true }),
       ).toBeEnabled({
-        timeout: trained ? 90_000 : kdeRecoverNext || kdeInterruptedInstallNext ? 45_000 : 5_000,
+        timeout: trained
+          ? 90_000
+          : kdeRecoverNext || kdeInterruptedInstallNext || kdeCorruptInstallDownload
+            ? 45_000
+            : 5_000,
       })
     } catch (error) {
       if ((kdeRecoverNext || kdeInterruptedInstallNext) && !second.isClosed()) {
@@ -4005,12 +4150,7 @@ async function exerciseRecoveryAction() {
           downloadedC,
         )
       }
-      installed = await installFromRecoveredPath(
-        recovered,
-        next,
-        { before: projectSha, filename: project, id: projectId, prompt },
-        trainedBefore,
-      )
+      installed = await installFromRecoveredPath(recovered, next, projectForInstall, trainedBefore)
       assert.notEqual(installed.current.ino, materialized.ino)
       assert.deepEqual(await fileWitness(newPath), installed.current)
       if (kdeRecoverNext) {
@@ -4192,6 +4332,10 @@ try {
       report.retainedBefore = retained
     }
     await exerciseRecoveryAction()
+    if (kdeCorruptInstallDownload) {
+      assert.equal(lifetimes.length, 3)
+      assert.ok(lifetimes.every((state) => state.normalCode === 0 && state.scopeExit?.confirmed))
+    }
     if (kdeInterruptedInstallNext) {
       assert.equal(lifetimes.length, 4)
       const [interrupted, ...closed] = lifetimes
@@ -4260,6 +4404,7 @@ try {
       kdeSaveCurrentFeedError ||
       kdeSaveCurrentOffline ||
       kdeInterruptDownload ||
+      kdeCorruptInstallDownload ||
       kdeInterruptedInstallNext
         ? { start }
         : {}),

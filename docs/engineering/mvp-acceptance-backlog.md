@@ -735,6 +735,10 @@ collect when the production delivery inputs and test hosts are available.
       cache owner selected a new entry, preserved the incomplete marker and
       reopened both the Ready runtime and the original saved Project.
       [Same-profile Setup retry](./phase-5-release-acceptance-runbook.md#same-profile-setup-retry-after-a-corrupt-bootstrap)
+      A damaged signed AppImage was refused without staging. Explicit
+      Retry then completed ordinary Install → relaunch and opened the
+      saved Project on the exact signed successor.
+      [Application download retry and install](./phase-5-application-update-download-research.md#retry-and-install-after-a-damaged-signed-appimage)
       The two worker cuts also passed locally. The CPU cut preserved the
       original pointer and marked the attempt failed. The CUDA cut after
       activation restored the prior pointer and marked the attempt rolled

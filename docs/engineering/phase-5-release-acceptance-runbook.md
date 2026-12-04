@@ -854,6 +854,13 @@ root. The default smoke asserts that Setup is unavailable. Use the actual
 shipping AppImage and the native steps in the table for the positive hosted
 Setup and Updates cases.
 
+The local damaged AppImage replay now completes Retry through ordinary
+Install and relaunch. It rejects a one-byte difference at the declared
+size, preserves the open Project through the refusal and installs the
+exact healthy signed successor after an explicit retry. Replay on the
+shipping channel with the same refusal and preservation criteria.
+[Damaged AppImage replay](./phase-5-application-update-download-research.md#retry-and-install-after-a-damaged-signed-appimage)
+
 The local portability replay exercises exact Cyberfalafel v1.2 relink
 with v1.1 set as Default, CUDA V-prediction on the retained online Repair
 slot, and both accepted Rasters across Save and cold reopen. Replay this
