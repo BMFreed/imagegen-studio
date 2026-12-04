@@ -229,10 +229,12 @@ allocated bytes by retiring the unused first Setup slot and test scratch.
 The active repaired slot and its Project stay for the next recovery comparison.
 The original AppImage, checkpoint and signed runtime transport remain pinned.
 
-Production GitHub delivery, online-profile rollback, in-flight runtime
-interruption, frozen Retry after a shipping upgrade and the independent host
-rows still need acceptance. The retained model registration provides local inference evidence.
-Production model acquisition and relink have their own acceptance rows.
+Production GitHub delivery, frozen Retry on the online-installed runtime
+across a signed AppImage upgrade, and the independent host rows still need
+acceptance. The local live-group refusal and same-profile retry now have a
+native online receipt. The two worker cuts use the offline transport with
+the same wheel identities, Python and uv payloads. Model acquisition and relink
+have their own acceptance rows.
 [Native continuation](../../scripts/fixtures/packaged-online-runtime-trained.mjs)
 
 Keep `manager-proof.json`, the assembly logs and the two public runtime
@@ -275,6 +277,35 @@ AppImage, final `linux-unpacked` and the builder's unsigned native channel
 metadata. Use the latter to inspect the builder's selected filename and channel.
 The package command performs no publication. The release channel file is
 produced separately by the signing command below. [Shipping packager](../../scripts/package-shipping-appimage.mjs)
+
+### Linux desktop identity
+
+The stock and shipping-profile packages use the repository's existing square
+Studio SVG. They preserve the launcher filename `imagegen-studio.desktop`
+and set Electron's desktop name to that same entry. The current InvokeAI
+`64ff2c600f04d220e470fdaeec570bd402af42a7` installation guide delegates
+Linux desktop distribution to the Launcher. Launcher
+`c267bdb439519216b277a7a8c6ad408b9d79efce` uses its own icon from `build/`
+through `electron-builder.config.ts` and the Linux package job in
+`.github/workflows/build.yml`. Studio uses the explicit
+`linux.syncDesktopName` support in its electron-builder version to align
+the launcher entry and the running window.
+
+`20261204-desktop-identity-r1` under `runs/release-preflight` verified the
+GitHub shipping-profile AppImage at SHA-256
+`b7ff22a4641fcc40fe04671d3486d5b2ac42ddd5d8801cb3281941eecb35f0f5`.
+It uses the development version and qualification public trust. The embedded
+desktop entry passed `desktop-file-validate`, and the embedded SVG exactly
+matched the repository asset. The AppImage points `.DirIcon` at that SVG
+and exposes it in the scalable hicolor icon directory. The ASAR contains
+`desktopName=imagegen-studio.desktop`. An actual window in private KWin
+advertised `app_id=imagegen-studio` during a direct read-only FUSE launch.
+The same package in authenticated Xvfb reported X11
+`WM_CLASS=imagegen-studio` on the window owned by the captured Electron
+Main. Both matched `StartupWMClass` in the packaged entry, closed normally
+and passed physical exit checks. The FUSE mount cleared after close.
+Retain `desktop-artifact.json`, `wayland.native.json`, `x11.native.json`
+and `native-wrapper-exits.json`.
 
 ### GitHub Releases channel
 
@@ -540,6 +571,21 @@ download/expansion, so budget those bytes, retained slots and rollback separatel
 The local Setup and Repair replay started Setup with 52,260,839,424 free bytes.
 [Measured local consumption](./phase-5-pinned-stock-candidate-research.md#setup-and-repair-with-the-rebuilt-candidate-on-ext4)
 
+Before choosing the userspace boundary, inspect the exact AppImage's native
+members as well as the signed runtime profile. The shipping-profile rehearsal
+in `20261204-desktop-identity-r1` requires `GLIBC_2.34` and
+`GLIBCXX_3.4.29` in the packaged Linux/x64 SQLite module loaded at Main
+startup. The bundled Electron executable directly requests up to
+`GLIBC_2.25`, and the KWallet helper requests `GLIBC_2.34`. The current
+AppImage loads libc and libstdc++ from the host. A glibc 2.28 machine can meet
+the signed runtime's glibc admission check while failing to start this
+desktop build. Match members from the exact AppImage, then record
+`readelf -W -d -V` dependencies and version needs for each tested executable
+and native addon. The direct ELF requirements inform host selection.
+The host run must also exercise loader resolution, the desktop libraries
+and the admitted CUDA workload.
+[Readback procedure](#linux-desktop-identity) · [SQLite startup owner](../../src/main/index.ts)
+
 ### Run the packaged acceptance cases
 
 Use a fresh dedicated profile and disposable AppImage path for the clean cases.
@@ -548,16 +594,16 @@ runtime and model identities for upgrade cases. Keep live user profiles outside
 fault fixtures. Use [artifact lifecycle](./artifact-lifecycle.md) for sizing,
 process ownership, retention and guarded cleanup.
 
-| Case                                       | Pass condition                                                                                                                                                                                                                                                                                                                                                                    | Existing control                                                                                                                                                                                                        |
-| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Clean launch and Setup                     | Actual AppImage opens on the clean host without depending on system Python. Explicit Setup downloads and verifies the reviewed runtime and auxiliary resource. Cold restart reports Ready. Install an exact model through its published source and complete Generate → Add → Save → reopen on the installed CUDA worker.                                                          | [Native launch](./phase-5-stock-appimage-fuse-research.md) · [Setup/Repair](./phase-5-packaged-runtime-setup-repair-research.md)                                                                                        |
-| Upgrade existing data                      | Check shows the signed version and notes. Download admits the exact AppImage. Install goes through the normal Project/queue close flow and native relaunch. Check pre-migration SQLite backup, saved `.igs`, presets, resources, exact accepted provenance and previous known-good runtime.                                                                                       | [SQLite restore and rebuild replay](./phase-5-packaged-sqlite-manual-recovery-research.md) · [Signed AppImage CUDA upgrade](./phase-5-signed-appimage-cuda-research.md)                                                 |
-| Damaged download                           | In a qualification fixture supply a wrong body under the exact declared size and exercise an interrupted transfer. Both app and runtime owners reject invalid bytes before install/activation. A healthy explicit retry on a new admitted attempt completes with exact bytes and retains prior data.                                                                              | [App download controls](./phase-5-application-update-download-research.md) · [Runtime damaged body and Cancel](./phase-5-packaged-runtime-setup-research.md#executed-results)                                           |
-| Interrupted app activation                 | On an isolated signed pair, interrupt at the existing activation boundary. Old path refuses installation. A verified fresh copy opens the exact saved Project, then a later signed update installs. Failed ownership checks preserve the Project draft, stage and backup. Archive under proven exclusive offline access.                                                          | [Native recovery qualification](./phase-5-packaged-recovery-kde-next-update-research.md#native-interruption-and-ownership-refusals) · [Offline archive procedures](../features/application-updates.md)                  |
-| Interrupted runtime preparation            | After a real interruption and verified process exit, the same profile admits an explicit healthy Setup/Repair while preserving the previous pointer and Project data. Live or uncertain ownership preserves the attempt and blocks conflicting work.                                                                                                                              | [Native same-profile pre-wheel-sync retry and legacy refusal](./phase-5-packaged-runtime-installation-recovery-research.md#runtime-process-admission-and-recovery). In-flight sync and worker interruption remain open. |
-| Runtime Repair and rollback                | Inspect incompatible installed worker refusal on the upgraded app with Generate and Retry disabled, then run explicit signed Repair. The exact new slot passes installed CPU/CUDA probes, and a real post-upgrade job executes in that slot. A candidate failure restores the previous validated pointer and preserves the prior environment.                                     | [Protocol Repair and trained replay](./phase-5-packaged-runtime-protocol-repair-research.md#trained-cuda-control-on-the-repaired-slot) · [Rollback](./phase-5-packaged-runtime-rollback-research.md)                    |
-| Model and Project portability              | Exercise NoobAI EPS and V and exact CivitAI model/resource versions across clean install and upgrade. Reopen or relink a moved `.igs`, preserve source labels, accepted Raster and legacy queue/provenance, and verify frozen Retry and incompatible-worker refusal. Record terms and each exact resource, including optional VAE/LoRA/TI where the exercised contract admits it. | [NoobAI release matrix](../specs/01-implementation-roadmap.md#noobai-полная-поддержка-в-рамках-mvp) · [Pinned candidate](./phase-5-pinned-stock-candidate-research.md)                                                  |
-| Packaged UI, accessibility and performance | Replay supported Project, Models and export paths, queue close and recovery. Confirm keyboard, focus and screen reader behavior during Setup and Updates. Record workload and measured Home timing. On the local Ryzen 5 7600X, the agreed Home limits for 256 cards are 13 s first index and 4 s indexed restart from visible Home.                                              | [Local UI and data acceptance](./mvp-acceptance-backlog.md#local-candidate) · [Reference PC timing](./phase-5-packaged-home-scale-research.md#stock-appimage-timing-on-the-reference-pc)                                |
+| Case                                       | Pass condition                                                                                                                                                                                                                                                                                                                                                                    | Existing control                                                                                                                                                                                                                                                                                                                                                                             |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Clean launch and Setup                     | Actual AppImage opens on the clean host without depending on system Python. Explicit Setup downloads and verifies the reviewed runtime and auxiliary resource. Cold restart reports Ready. Install an exact model through its published source and complete Generate → Add → Save → reopen on the installed CUDA worker.                                                          | [Native launch](./phase-5-stock-appimage-fuse-research.md) · [Setup/Repair](./phase-5-packaged-runtime-setup-repair-research.md)                                                                                                                                                                                                                                                             |
+| Upgrade existing data                      | Check shows the signed version and notes. Download admits the exact AppImage. Install goes through the normal Project/queue close flow and native relaunch. Check pre-migration SQLite backup, saved `.igs`, presets, resources, exact accepted provenance and previous known-good runtime. Run frozen Retry using the inherited online-installed worker.                         | [SQLite restore and rebuild replay](./phase-5-packaged-sqlite-manual-recovery-research.md) · [Signed AppImage CUDA upgrade](./phase-5-signed-appimage-cuda-research.md) · [Separate frozen Retry control](./phase-5-packaged-live-queue-recovery-research.md)                                                                                                                                |
+| Damaged download                           | In a qualification fixture supply a wrong body under the exact declared size and exercise an interrupted transfer. Both app and runtime owners reject invalid bytes before install/activation. A healthy explicit retry on a new admitted attempt completes with exact bytes and retains prior data.                                                                              | [App download controls](./phase-5-application-update-download-research.md) · [Runtime damaged body and Cancel](./phase-5-packaged-runtime-setup-research.md#executed-results)                                                                                                                                                                                                                |
+| Interrupted app activation                 | On an isolated signed pair, interrupt at the existing activation boundary. Old path refuses installation. A verified fresh copy opens the exact saved Project, then a later signed update installs. Failed ownership checks preserve the Project draft, stage and backup. Archive under proven exclusive offline access.                                                          | [Native recovery qualification](./phase-5-packaged-recovery-kde-next-update-research.md#native-interruption-and-ownership-refusals) · [Offline archive procedures](../features/application-updates.md)                                                                                                                                                                                       |
+| Interrupted runtime preparation            | After a real interruption and verified process exit, the same profile admits an explicit healthy Setup/Repair while preserving the previous pointer and Project data. Live or uncertain ownership preserves the attempt and blocks conflicting work.                                                                                                                              | [Pre-sync retry](./phase-5-packaged-runtime-installation-recovery-research.md#runtime-process-admission-and-recovery) · [Live-group refusal and retry](./phase-5-packaged-runtime-installation-recovery-research.md#refusal-while-the-recorded-group-is-live) · [CPU and CUDA cuts](./phase-5-packaged-runtime-installation-recovery-research.md#cut-at-the-worker-qualification-boundaries) |
+| Runtime Repair and rollback                | Inspect incompatible installed worker refusal on the upgraded app with Generate and Retry disabled, then run explicit signed Repair. The exact new slot passes installed CPU/CUDA probes, and a real post-upgrade job executes in that slot. A candidate failure restores the previous validated pointer and preserves the prior environment.                                     | [Protocol Repair and trained replay](./phase-5-packaged-runtime-protocol-repair-research.md#trained-cuda-control-on-the-repaired-slot) · [Rollback](./phase-5-packaged-runtime-rollback-research.md)                                                                                                                                                                                         |
+| Model and Project portability              | Exercise NoobAI EPS and V and exact CivitAI model/resource versions across clean install and upgrade. Reopen or relink a moved `.igs`, preserve source labels, accepted Raster and legacy queue/provenance, and verify frozen Retry and incompatible-worker refusal. Record terms and each exact resource, including optional VAE/LoRA/TI where the exercised contract admits it. | [NoobAI release matrix](../specs/01-implementation-roadmap.md#noobai-полная-поддержка-в-рамках-mvp) · [Pinned candidate](./phase-5-pinned-stock-candidate-research.md)                                                                                                                                                                                                                       |
+| Packaged UI, accessibility and performance | Replay supported Project, Models and export paths, queue close and recovery. Confirm keyboard, focus and screen reader behavior during Setup and Updates. Record workload and measured Home timing. On the local Ryzen 5 7600X, the agreed Home limits for 256 cards are 13 s first index and 4 s indexed restart from visible Home.                                              | [Local UI and data acceptance](./mvp-acceptance-backlog.md#local-candidate) · [Reference PC timing](./phase-5-packaged-home-scale-research.md#stock-appimage-timing-on-the-reference-pc)                                                                                                                                                                                                     |
 
 For the offline stock smoke control, pass a stock AppImage built without the
 shipping runtime source. Use a canonical new `smoke_run` under the artifact
@@ -669,8 +715,8 @@ Step 5 still needs the chosen public HTTPS channel and runtime origin, approved
 app and runtime public keys, and signing in the publisher's environment.
 Step 6 needs the published bytes and at least the reference row plus the
 selected support-boundary host. Step 7 needs linked receipts from those
-production cases. Builder diagnostics about the default app icon and launcher
-association remain visible in the package log for the release UI review.
+production cases. The later desktop identity rehearsal checked the corrected
+icon and launcher metadata. [Desktop identity](#linux-desktop-identity)
 
 ### Offline publisher qualification
 

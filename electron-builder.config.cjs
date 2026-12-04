@@ -31,6 +31,8 @@ module.exports = {
     target: [{ target: 'AppImage', arch: ['x64'] }],
     category: 'Graphics',
     artifactName: '${name}-${version}-${arch}.${ext}',
+    icon: 'docs/assets/brand/imagegen-studio-logo.svg',
+    syncDesktopName: true,
     extraResources: [{ from: 'dist/native/igs-wallet-bootstrap', to: 'igs-wallet-bootstrap' }],
   },
   publish: null,

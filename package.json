@@ -1,5 +1,6 @@
 {
   "name": "imagegen-studio",
+  "desktopName": "imagegen-studio.desktop",
   "private": true,
   "type": "module",
   "main": "dist/main/main.cjs",
