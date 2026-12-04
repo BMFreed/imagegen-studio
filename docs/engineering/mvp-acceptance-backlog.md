@@ -689,9 +689,10 @@ collect when the production delivery inputs and test hosts are available.
       existing data, damaged download and interrupted update recovery. Verify
       actual post-upgrade generation with the installed worker and models.
       Local packaged online Setup and Repair passed on the reference RTX 4080.
-      The interruption before wheel sync preserves the attempt and refuses a
-      conflicting retry. Recovery in the same profile remains open.
-      [Release criteria](../specs/01-implementation-roadmap.md#фаза-5-первый-linuxnvidia-релиз) · [Local Setup and Repair](./phase-5-release-acceptance-runbook.md#upstream-wheel-delivery-feasibility) · [Native interruption](./phase-5-packaged-runtime-installation-recovery-research.md#signed-online-setup-interrupted-during-preparation)
+      The same repaired slot generated and reopened one accepted NoobAI EPS
+      result. The interruption before wheel sync preserves the attempt and
+      refuses a conflicting retry. Recovery in the same profile remains open.
+      [Release criteria](../specs/01-implementation-roadmap.md#фаза-5-первый-linuxnvidia-релиз) · [Local trained control](./phase-5-release-acceptance-runbook.md#trained-generation-from-the-online-installed-slot) · [Native interruption](./phase-5-packaged-runtime-installation-recovery-research.md#signed-online-setup-interrupted-during-preparation)
 - [ ] **7. Record release acceptance.** Save the AppImage, runtime and model
       identities and the results for supported scenarios. Update each promise
       and its matrix row together when the production flow passes.

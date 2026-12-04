@@ -176,15 +176,45 @@ rejected by the source stability guard after the test's sibling interruption
 oracle changed during that run. R2 replayed the same AppImage with stable
 sources and exited zero. Cleanup reclaimed 24,721,920,000 allocated bytes
 from the rejected run and 11,877,564,416 from the passing run's duplicate
-caches, parked LaMa and scratch. Both R2 slots remain at their installed paths.
+caches, parked LaMa and scratch. Both R2 slots stayed at their installed paths
+through the trained continuation.
 The repaired interpreter then computed a CUDA tensor after cache cleanup and
 reported PyTorch `2.7.1+cu126`, CUDA `12.6`, and cuDNN `9.5.1`.
 
-These are local Setup and Repair receipts. Production GitHub runtime and
-AppImage delivery, trained generation from the new runtime, online-profile
-rollback, interrupted runtime retry and the independent host rows still
-need acceptance. Keep the two R2 slots for the next trained-worker control
-with the exact installed interpreter, then reassess retention.
+### Trained generation from the online-installed slot
+
+Run `20261204-online-interruption-r1/trained-noobai-eps` continued the exact
+`success-r2` profile with the same AppImage SHA-256. It checked the repaired
+pointer, both existing slots and all installed worker members. A qualification
+step registered the exact retained NoobAI EPS checkpoint `833294/1022833/928571`
+in the closed SQLite profile, using the original 6,938,040,416-byte file and
+the existing catalog writer. The registration added only the expected three
+catalog rows. The loopback transfer listener recorded zero Setup requests.
+
+Through public Generate, the retained CUDA worker ran one 256×256 TXT request
+with three Euler/Normal steps, CFG 4, seed 0 and embedded VAE. Explicit Add and
+Save produced a Project with one accepted Raster. A second cold launch opened
+the same `.igs` bytes and accepted provenance. Both SQLite snapshots retained
+the exact frozen input and completed job. Both AppImage lifetimes closed
+normally on X11 with extract-and-run. Independent readback matched the exact
+worker PID, start ticks and scope to 29 CUDA samples with a 7,318 MiB peak.
+The 12 GiB native and 2 GiB controller caps used zero swap. The result pixel
+SHA-256 was `b0a7f2626f8c2f262a8252ce2926df706d3618a62cf43de3c9f8aff8e9cb39ef`.
+The earlier repaired-profile control shared the exact target and prompt and
+sampling values. Its decoded result differs by up to 4 of 255 per channel,
+with a mean absolute difference of 0.112. This replay verifies the current
+saved Raster and its own frozen inputs. Cross-build pixel replay is open.
+
+After both processes and the worker exited, cleanup released 6,115,131,392
+allocated bytes by retiring the unused first Setup slot and test scratch.
+The active repaired slot and its Project stay for the next recovery comparison.
+The original AppImage, checkpoint and signed runtime transport remain pinned.
+
+Production GitHub delivery, online-profile rollback, interrupted runtime retry,
+frozen Retry after a shipping upgrade, and the independent host rows still need
+acceptance. The retained model registration provides local inference evidence.
+Production model acquisition and relink have their own acceptance rows.
+[Native continuation](../../scripts/fixtures/packaged-online-runtime-trained.mjs)
 
 Keep `manager-proof.json`, the assembly logs and the two public runtime
 envelopes under `runs/release-preflight/20261204-bootstrap-r1`. The private

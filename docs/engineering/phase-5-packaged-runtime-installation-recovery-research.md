@@ -293,5 +293,69 @@ produced EOF without a descendant. After release, the observer saw the exact
 helper and descendant in the recorded group while their original parent was
 gone. The group disappeared after both settled. All three parent deaths had
 direct signal receipts and all seven observed identities physically exited.
-Only the bounded Python stand-in used this gate. Integration with the actual
-`uv` command and both packaged worker types still requires proof.
+
+Follow-up `ug-1204-pqlLtm` used the retained signed CPython 3.12.13 and
+`uv 0.11.11` on ext4. Parent death before the durable registration and death
+after `fsync` both closed the gate before `uv` created its target venv. An
+incorrect byte refused, and the correct byte alone kept the process in
+Python. On EOF after authorization, `execve` reached the exact signed `uv`
+executable with the same PID, start ticks, process group and namespace. The
+normal case used the separate stdin channel to sync exactly the signed
+worker wheel into a new private venv with hash enforcement, no index and no
+source build. Network tracing observed zero internet sockets. These commands
+ran in a bounded diagnostic with their original installed inputs. The
+AppImage's durable admission and the real CPU/CUDA qualification workers
+still need integration and interruption tests.
+
+### Process admission for a retry in the same profile
+
+Source review on `90e1da50` includes InvokeAI `64ff2c600f04d220e470fdaeec570bd402af42a7`
+at `invokeai/app/services/model_install/install_staging_ledger.py`,
+`model_install_default.py::start`, `_restore_incomplete_installs`, and their
+`model_manager_default.py`, `invoker.py` and `api/dependencies.py` callers.
+Read `working_memory_calibration_store.py::_os_lock` and
+`working_memory_calibration_default.py::_file_lock` for stable descriptor
+ownership. Launcher `c267bdb439519216b277a7a8c6ad408b9d79efce` uses
+`src/main/install-manager.ts` and the in-memory PTY through
+`src/lib/command-runner.ts` and `src/lib/pty-utils.ts`. These mechanisms
+support atomic publication, claims and live cancellation. Detached command
+admission across Main death requires an additional mechanism in Studio.
+
+The legacy V1 claim and journal readers validate exact keys, including on
+terminal journals. Preserve their shapes for existing AppImages. An
+attempt-bound process record can add the ownership needed by new Main. A
+missing, replaced, unknown or mismatched record keeps the existing refusal.
+Use the signed managed Python after the copy and byte checks to admit each
+private process on a descriptor separate from stdin. Commit the process
+group identity durably before delivering permission to execute. The helper
+can replace itself with the exact command, retaining the original PID,
+working directory, argument boundaries and protocol streams. The CUDA
+worker's parent identity and existing scratch lease continue to apply.
+[Assembly](../../src/main/runtime/offline-runtime-assembly.ts) · [CPU worker](../../src/main/projects/worker-client.ts) · [CUDA worker](../../src/main/projects/generation-worker-client.ts)
+
+Instrument all subprocesses with candidate access, including version and
+Python probes, venv creation, both forms of wheel sync, dependency checks,
+and the CPU and CUDA qualification passes on each side of activation. The
+read-only host preflight runs before the attempt owns a slot. In recovery,
+absence of a recorded process group is meaningful only in the same proven
+kernel and PID namespace and for commands whose descendants stay in that
+group. A stand-in's group exit cannot establish confinement for `uv` or the
+installed workers. If a command can leave that group, require reliable
+containment and exit evidence for its entire cohort. Never signal an old
+numeric PID or group from the persisted record.
+
+Before activation, a recoverable attempt must still have its exact previous
+pointer. A guarded rollback after tentative activation can restore the
+prior pointer only from the exact published candidate. Keep both slots on
+disk. After reconciliation, retry goes through a new Review and writes a new
+slot. Releasing a stale installation claim and reclaiming a stale recovery
+claim are separate boundaries. Test another interruption during recovery
+before changing the existing refusal for its stale sweep claim.
+
+Required controls include death before and after the durable record, EOF
+without permission, a released live `uv` command, a descendant surviving its
+leader, both real qualification workers, and admission after proven exit.
+Use signed schema 1 and 2. A replaced pointer, active owner, PID reuse or
+namespace ambiguity, malformed record or failed rollback must preserve the
+retained attempt. Confirm a fresh Setup/Repair in the same profile on a
+recoverable cut. The current native result still covers safe refusal only.

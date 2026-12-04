@@ -21,6 +21,7 @@ import {
   unlink,
   writeFile,
 } from 'node:fs/promises'
+import { createServer } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -39,6 +40,9 @@ import {
 
 const execute = promisify(execFile)
 const trainedFixture = process.env.IMAGEGEN_LINUX_PACKAGE_TRAINED_FIXTURE
+const onlineTrainedReport = process.env.IMAGEGEN_LINUX_PACKAGE_ONLINE_TRAINED_REPORT
+const onlineTrainedSha256 = process.env.IMAGEGEN_LINUX_PACKAGE_ONLINE_TRAINED_SHA256
+assert.equal(onlineTrainedReport !== undefined, onlineTrainedSha256 !== undefined)
 const runtimeSetupControl = process.env.IMAGEGEN_LINUX_PACKAGE_RUNTIME_SETUP_CONTROL
 const runtimeSetupReviewKeyboard = ['review-keyboard', 'review-repair-keyboard'].includes(
   runtimeSetupControl,
@@ -55,7 +59,7 @@ const protocolRepair = runtimeSetupControl === 'protocol-repair'
 const protocolRepairTrainedFlag = process.env.IMAGEGEN_LINUX_PACKAGE_PROTOCOL_REPAIR_TRAINED
 const protocolRepairTrained = protocolRepairTrainedFlag === '1'
 assert.ok(protocolRepairTrainedFlag === undefined || (protocolRepair && protocolRepairTrained))
-const boundedTrained = Boolean(trainedFixture || protocolRepairTrained)
+const boundedTrained = Boolean(trainedFixture || onlineTrainedReport || protocolRepairTrained)
 const noobaiPreviewMode = process.env.IMAGEGEN_LINUX_PACKAGE_NOOBAI_PREVIEW
 const noobaiInstall = process.env.IMAGEGEN_LINUX_PACKAGE_NOOBAI_INSTALL
 const noobaiComponentModes = ['lora', 'embedding', 'vae']
@@ -260,22 +264,23 @@ assert.ok(
 )
 assert.equal(process.env.IMAGEGEN_WAYLAND_KEYBOARD_HELPER !== undefined, nativeWaylandKeyboard)
 const nativeMemoryGiB = boundedTrained ? 12 : 4
-const nativeDeadlineSeconds = trainedFixture
-  ? 420
-  : runtimeSetupControl &&
-      (!runtimeSetupObserved || runtimeSetupLifecycle || runtimeSetupInterruptedAssembly)
-    ? 360
-    : noobaiInstall
-      ? noobaiComponentInstall
-        ? 180
-        : 900
-      : noobaiMatrix
-        ? 360
-        : noobaiPreviewMode
+const nativeDeadlineSeconds =
+  trainedFixture || onlineTrainedReport
+    ? 420
+    : runtimeSetupControl &&
+        (!runtimeSetupObserved || runtimeSetupLifecycle || runtimeSetupInterruptedAssembly)
+      ? 360
+      : noobaiInstall
+        ? noobaiComponentInstall
           ? 180
-          : largeLayeredHomeScale
+          : 900
+        : noobaiMatrix
+          ? 360
+          : noobaiPreviewMode
             ? 180
-            : 120
+            : largeLayeredHomeScale
+              ? 180
+              : 120
 const boundedExecute = (command, args, options) =>
   execute(
     command,
@@ -311,6 +316,31 @@ assert.ok(
   trainedFixture === undefined || (installedEngineReport && historicalFixture === undefined),
 )
 const updateCheckMode = process.env.IMAGEGEN_LINUX_PACKAGE_UPDATE_CHECK
+if (onlineTrainedReport !== undefined) {
+  assert.match(onlineTrainedSha256, /^[0-9a-f]{64}$/)
+  assert.ok(
+    process.env.DISPLAY &&
+      !kdeChooser &&
+      [
+        trainedFixture,
+        installedEngineReport,
+        historicalFixture,
+        protocolFixture,
+        legacyNoobaiFixture,
+        privateDesktop,
+        projectExport,
+        continuityFixture,
+        runtimeSetupControl,
+        noobaiPreviewMode,
+        noobaiInstall,
+        noobaiMatrix,
+        updateCheckMode,
+        suppliedRecoveryPublication,
+        fuseMode,
+      ].every((mode) => mode === undefined),
+    'Use the bounded X11 desktop on a separate online Setup/Repair trained continuation.',
+  )
+}
 if (continuityFixture) {
   assert.ok(installedEngineReport && process.env.IMAGEGEN_CHOOSER_SYSTEMD_RUNTIME_DIR)
   assert.ok(
@@ -661,7 +691,7 @@ async function installedEngineFixture() {
 const protocolHarness = protocolFixture
   ? await import('./fixtures/packaged-worker-protocol.mjs')
   : null
-const engine = await installedEngineFixture()
+let engine = await installedEngineFixture()
 if (projectExport || continuityFixture) {
   const run = path.dirname(root)
   assert.equal(path.dirname(run), engine.run)
@@ -712,16 +742,19 @@ const history = await historical?.readHistoricalUpgrade({
   }),
 })
 const trainedProfile =
-  trainedFixture === undefined
+  trainedFixture === undefined && onlineTrainedReport === undefined
     ? null
     : await import('./fixtures/packaged-installed-trained-generation.mjs')
-const trained = await trainedProfile?.readTrainedGeneration({
-  filename: trainedFixture,
-  engine,
-  outputRoot: root,
-  appImage,
-  identity,
-})
+let trained =
+  trainedFixture === undefined
+    ? null
+    : await trainedProfile.readTrainedGeneration({
+        filename: trainedFixture,
+        engine,
+        outputRoot: root,
+        appImage,
+        identity,
+      })
 const legacyHarness = legacyNoobaiFixture
   ? await import('./fixtures/packaged-legacy-noobai.mjs')
   : null
@@ -822,6 +855,23 @@ assert.equal(await realpath(root), root)
 assert.deepEqual(await readdir(root), [], 'Use a fresh empty fixture, never live app data.')
 assert.equal(await realpath(appImage), appImage)
 assert.ok((await lstat(appImage)).isFile() && !(await lstat(appImage)).isSymbolicLink())
+
+if (onlineTrainedReport !== undefined) {
+  const { prepareOnlineRuntimeTrained } =
+    await import('./fixtures/packaged-online-runtime-trained.mjs')
+  trained = await prepareOnlineRuntimeTrained({
+    root,
+    appImage,
+    reportFile: onlineTrainedReport,
+    reportSha256: onlineTrainedSha256,
+    identity,
+  })
+  engine = {
+    dataRoot: trained.fixture.appData,
+    runtimeId: trained.fixture.runtimeId,
+    inputs: trained.inputs,
+  }
+}
 
 const cwd = path.join(root, 'empty-cwd')
 if (noobaiCatalog) {
@@ -978,6 +1028,18 @@ if (history) {
 }
 if (trained)
   sourcePaths.push(path.join(repo, 'scripts/fixtures/packaged-installed-trained-generation.mjs'))
+if (onlineTrainedReport !== undefined) {
+  sourcePaths.push(
+    ...[
+      'scripts/fixtures/packaged-online-runtime-trained.mjs',
+      'scripts/fixtures/packaged-installed-models.mjs',
+      'scripts/fixtures/packaged-runtime-setup-success.mjs',
+      'scripts/fixtures/application-state-upgrade-fixture.mjs',
+      'src/main/db/database.ts',
+      'src/main/models/model-repository.ts',
+    ].map((filename) => path.join(repo, filename)),
+  )
+}
 const trainedCrash = trained?.rasterCrashRecovery || trained?.queueCrashRecovery
 if (trained?.ownedEmbedding)
   sourcePaths.push(
@@ -1680,6 +1742,8 @@ async function launch(name, selectedAppImage = appImage, projectArguments = []) 
   const launchEnvironment = { ...environment }
   if (setupControl) {
     launchEnvironment.IMAGEGEN_PACKAGED_RUNTIME_SETUP_CONFIG = path.join(root, 'setup-config.json')
+  } else if (onlineTrainedReport !== undefined) {
+    launchEnvironment.IMAGEGEN_PACKAGED_RUNTIME_SETUP_CONFIG = trained.setupConfigPath
   } else {
     delete launchEnvironment.IMAGEGEN_PACKAGED_RUNTIME_SETUP_CONFIG
   }
@@ -2732,7 +2796,19 @@ async function runOwnedProjectProfile() {
   return { saved, restarted }
 }
 
+let refusedSetupServer
+let unexpectedSetupRequests = 0
 try {
+  if (onlineTrainedReport !== undefined) {
+    refusedSetupServer = createServer((_request, response) => {
+      ++unexpectedSetupRequests
+      response.writeHead(503).end()
+    })
+    await new Promise((resolve, reject) => {
+      refusedSetupServer.once('error', reject)
+      refusedSetupServer.listen(trained.setupConfigPort, '127.0.0.1', resolve)
+    })
+  }
   if (runtimeSetupControl) {
     assert.equal(
       path.dirname(path.dirname(root)),
@@ -2952,6 +3028,12 @@ try {
     assert.ok(lifetimes.every((state) => state.normalPhysicalExit && !state.forcedCleanup))
   }
   if (trainedGeneration) {
+    if (onlineTrainedReport !== undefined) {
+      assert.equal(lifetimes.length, 2)
+      assert.ok(lifetimes.every((state) => state.normalPhysicalExit && !state.forcedCleanup))
+      assert.equal(unexpectedSetupRequests, 0, 'Use the installed runtime without Setup or Repair.')
+      await trained.assertRuntimeUnchanged()
+    }
     if (trainedCrash) {
       assert.deepEqual(
         lifetimes.map(({ name }) => name),
@@ -3136,7 +3218,7 @@ try {
                         : runtimeSetupControl
                           ? 'Qualification AppImage exercises reviewed Setup with existing runtime owners and isolated loopback transfer.'
                           : trainedGeneration
-                            ? 'Actual fused AppImage executes one trained installed-worker generation through public Generate, Add, Save and reopen.'
+                            ? 'Packaged AppImage executes one trained installed-worker generation through public Generate, Add, Save and reopen.'
                             : historicalUpgrade
                               ? 'Actual fused AppImage upgrades an owned historical DB, renders a nonempty Project preview with the installed CPU worker and reopens the saved Project.'
                               : packagedProjectImageExport
@@ -3163,6 +3245,15 @@ try {
     ...(applicationUpdateSmoke ? { applicationUpdateCheck: applicationUpdateResult } : {}),
     ...(historicalUpgrade ? { historicalUpgrade } : {}),
     ...(trainedGeneration ? { trainedGeneration } : {}),
+    ...(onlineTrainedReport !== undefined
+      ? {
+          onlineTrained: {
+            setupReport: onlineTrainedReport,
+            setupReportSha256: onlineTrainedSha256,
+            unexpectedSetupRequests,
+          },
+        }
+      : {}),
     ...(runtimeSetupControl ? { runtimeSetupControl, runtimeSetup } : {}),
     ...(noobaiPreview ? { noobaiPreviewMode, noobaiPreview } : {}),
     ...(noobaiInstallation ? { noobaiInstallation } : {}),
@@ -3340,6 +3431,17 @@ try {
       failed ??= error
     }
     await writeJson('application-update-check.json', applicationUpdateSmoke.snapshot())
+  }
+  if (refusedSetupServer?.listening) {
+    const closed = new Promise((resolve, reject) => {
+      refusedSetupServer.close((error) => (error ? reject(error) : resolve()))
+    })
+    refusedSetupServer.closeAllConnections()
+    try {
+      await closed
+    } catch (error) {
+      failed ??= error
+    }
   }
 }
 if (failed) throw failed
